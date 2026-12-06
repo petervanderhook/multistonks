@@ -1,0 +1,3536 @@
+-- Multiplayer development mod for Steam 0.11.0.4 and GOG 0.11.0.3.
+native_probe_logging = file_exists("native-clock-probe.enabled")
+native_session_requested = file_exists("native-session-probe.enabled")
+write_probe = fun (message) {
+  if (native_probe_logging) {
+    let pending = ""
+    if (variable_global_exists("stonks_mp_native_log")) {
+      let value = variable_global_get("stonks_mp_native_log")
+      if (is_string(value)) {
+        pending = value
+      }
+    }
+    if (string_length(pending) > 30000) {
+      pending = string_copy(pending, string_length(pending) - 29999, 30000)
+    }
+    variable_global_set("stonks_mp_native_log", pending + string_copy(message, 1, 8192) + chr(10))
+  } else {
+  let handle = file_text_open_append("stonks-multiplayer-probe.log")
+  if (handle >= 0) {
+    do {
+    file_text_write_string(handle, message)
+    file_text_writeln(handle)
+    } catch error {
+      file_text_close(handle)
+      return
+    }
+    file_text_close(handle)
+  }
+  }
+  -- The native queue is already printed by the bridge in bounded batches.
+  -- Printing each message here too duplicates synchronous console work.
+  if (!native_probe_logging) {
+    show_debug_message("[STONKS Multiplayer] " + message)
+  }
+}
+
+title_screen_active = fun () {
+  return is_undefined(mods_get_date()) and instance_exists(asset_get_index("o_pc_menu"))
+      and !instance_exists(asset_get_index("o_options"))
+}
+
+native_session_available = fun () {
+  return variable_global_exists("stonks_mp_native_available")
+      and variable_global_get("stonks_mp_native_available") == 1
+      and variable_global_exists("stonks_mp_native_api_version")
+      and variable_global_get("stonks_mp_native_api_version") >= 3
+}
+
+native_hex = fun (text, length) {
+  if (!is_string(text) or string_length(text) != length) {
+    return false
+  }
+  let index = 1
+  while (index <= length) {
+    if (string_pos(string_char_at(text, index), "0123456789abcdef") == 0) {
+      return false
+    }
+    index += 1
+  }
+  return true
+}
+
+send_native_command = fun (command) {
+  let request = 0
+  if (variable_global_exists("stonks_mp_native_request_id")) {
+    let previous = variable_global_get("stonks_mp_native_request_id")
+    if (is_real(previous) and previous >= 0 and previous < 9007199254740990 and previous == floor(previous)) {
+      request = previous
+    }
+  }
+  request += 1
+  multiplayer.native_expected_request = request
+  multiplayer.native_status_seen = ""
+  variable_global_set("stonks_mp_native_request_id", request)
+  variable_global_set("stonks_mp_native_command", command)
+}
+
+short_title_note = fun (text, width) {
+  if (string_width(text) <= width) {
+    return text
+  }
+  let words = string_split(text, " ")
+  let line = ""
+  let index = 0
+  while (index < array_length(words)) {
+    let candidate = words[index]
+    if (line != "") {
+      candidate = line + " " + candidate
+    }
+    if (string_width(candidate + "...") > width) {
+      return line + "..."
+    }
+    line = candidate
+    index += 1
+  }
+  return line
+}
+
+title_menu_instance = fun () {
+  return instance_find(asset_get_index("o_pc_menu"), 0)
+}
+
+install_native_multiplayer_item = fun () {
+  let menu = title_menu_instance()
+  if (!instance_exists(menu) or !variable_instance_exists(menu, "menu_items")) {
+    return
+  }
+  let items = variable_instance_get(menu, "menu_items")
+  if (!is_array(items) or array_length(items) < 4 or array_length(items) > 16) {
+    return
+  }
+  let index = 0
+  let insert_at = array_length(items)
+  while (index < array_length(items)) {
+    let item = items[index]
+    if (!is_struct(item) or !variable_struct_exists(item, "id")
+        or !variable_struct_exists(item, "label") or !variable_struct_exists(item, "has_submenu")) {
+      return
+    }
+    if (item.id == "mp_multiplayer") {
+      item.has_submenu = true
+      items[index] = item
+      variable_instance_set(menu, "menu_items", items)
+      multiplayer.native_menu_index = index
+      return
+    }
+    if (item.id == "exit") {
+      insert_at = index
+    }
+    index += 1
+  }
+  array_insert(items, insert_at, { id: "mp_multiplayer", label: "Multiplayer", has_submenu: true })
+  variable_instance_set(menu, "menu_items", items)
+  multiplayer.native_menu_index = insert_at
+  write_probe("native Multiplayer menu item installed")
+}
+
+mp_setup_defaults = fun () {
+  return { schema: 1, player_name: "Player", game_name: "My game", pace: 1,
+      difficulty: 1, companies: "12", starting_cash: "750000", dividends: 0, market: 0, players: 1 }
+}
+
+mp_setup_ensure = fun () {
+  if (multiplayer.setup_loaded) {
+    return
+  }
+  multiplayer.setup_loaded = true
+  multiplayer.setup_draft = mp_setup_defaults()
+  if (variable_global_exists("stonks_mp_setup_draft")) {
+    let saved = variable_global_get("stonks_mp_setup_draft")
+    if (is_struct(saved) and variable_struct_exists(saved, "schema") and saved.schema == 1) {
+      let names = ["player_name", "game_name", "companies", "starting_cash"]
+      let index = 0
+      while (index < array_length(names)) {
+        let field = names[index]
+        if (variable_struct_exists(saved, field) and mp_setup_text_valid(field, variable_struct_get(saved, field))) {
+          variable_struct_set(multiplayer.setup_draft, field, variable_struct_get(saved, field))
+        }
+        index += 1
+      }
+      let enums = ["pace", "difficulty", "dividends", "market", "players"]
+      let limits = [4, 3, 2, 2, 3]
+      index = 0
+      while (index < array_length(enums)) {
+        let field = enums[index]
+        if (variable_struct_exists(saved, field)) {
+          let value = variable_struct_get(saved, field)
+          if (is_real(value) and value == floor(value) and value >= 0 and value < limits[index]) {
+            variable_struct_set(multiplayer.setup_draft, field, value)
+          }
+        }
+        index += 1
+      }
+    }
+  }
+}
+
+mp_setup_save_draft = fun () {
+  -- Local non-secret preferences only. A draft never authorizes world rules.
+  variable_global_set("stonks_mp_setup_draft", multiplayer.setup_draft)
+}
+
+mp_title_open = fun (page) {
+  mp_setup_ensure()
+  multiplayer.title_menu = true
+  multiplayer.title_page = page
+  multiplayer.restore_native_submenu = false
+  multiplayer.native_edit_field = ""
+  multiplayer.native_edit_original = ""
+  variable_global_set("stonks_mp_custom_title_open", 1)
+}
+
+mp_title_close = fun () {
+  let was_setup = multiplayer.title_menu
+  multiplayer.restore_native_choice = 0
+  if (multiplayer.title_page == "join") {
+    multiplayer.restore_native_choice = 1
+  }
+  if (multiplayer.session_role == "guest") {
+    reject_session("Left the multiplayer session.")
+  }
+  multiplayer.title_menu = false
+  multiplayer.native_edit_field = ""
+  multiplayer.native_edit_original = ""
+  multiplayer.native_join_credential = ""
+  variable_global_set("stonks_mp_custom_title_open", 0)
+  multiplayer.restore_native_submenu = was_setup
+}
+
+mp_title_mouse = fun () {
+  let width = display_get_gui_width()
+  let height = display_get_gui_height()
+  let scale = min(width / 480, height / 270)
+  return { x: (device_mouse_x_to_gui(0) - (width - 480 * scale) / 2) / scale,
+      y: (device_mouse_y_to_gui(0) - (height - 270 * scale) / 2) / scale }
+}
+
+mp_title_button = fun (x, y, width, label, enabled, selected) {
+  let mouse = mp_title_mouse()
+  let hover = mouse.x >= x and mouse.x <= x + width and mouse.y >= y and mouse.y <= y + 17
+  let lit = enabled and (hover or selected)
+  draw_set_alpha(0.82)
+  draw_set_color(make_color_rgb(6, 17, 21))
+  if (lit) {
+    draw_set_alpha(1)
+    draw_set_color(c_white)
+  }
+  draw_roundrect(x, y, x + width, y + 17, false)
+  draw_set_alpha(1)
+  draw_set_color(c_white)
+  draw_roundrect(x, y, x + width, y + 17, true)
+  if (lit) {
+    draw_set_color(c_black)
+  }
+  if (!enabled) {
+    draw_set_alpha(0.45)
+  }
+  draw_set_valign(fa_middle)
+  draw_text(x + 5, y + 8.5, label)
+  draw_set_valign(fa_top)
+  draw_set_alpha(1)
+}
+
+mp_title_field = fun (x, y, width, label, field) {
+  draw_set_color(c_white)
+  draw_set_valign(fa_bottom)
+  draw_text(x, y + 8, label)
+  draw_set_valign(fa_top)
+  let active = multiplayer.native_edit_field == field
+  let value = mp_setup_get_text(field)
+  if (field == "invite") {
+    value = "Paste private invite"
+    if (string_length(multiplayer.native_join_credential) > 0) {
+      value = string_repeat("*", min(18, string_length(multiplayer.native_join_credential)))
+          + " " + string(string_length(multiplayer.native_join_credential)) + "/96"
+    }
+  }
+  draw_set_alpha(0.82)
+  draw_set_color(make_color_rgb(3, 12, 16))
+  draw_rectangle(x, y + 10, x + width, y + 28, false)
+  draw_set_alpha(1)
+  draw_set_color(c_gray)
+  if (active) {
+    draw_set_color(c_white)
+  }
+  draw_rectangle(x, y + 10, x + width, y + 28, true)
+  draw_set_color(c_white)
+  if (active and field != "invite") {
+    while (string_width(value + "|") > width - 9 and string_length(value) > 0) {
+      value = string_delete(value, 1, 1)
+    }
+    value += "|"
+  } else {
+    value = short_title_note(value, width - 9)
+  }
+  draw_set_valign(fa_middle)
+  draw_text(x + 4, y + 19, value)
+  draw_set_valign(fa_top)
+}
+
+mp_title_note = fun (x, y, width, height, text) {
+  let ink = c_white
+  scribble(text).starting_format(font_get_name(draw_get_font()), ink).wrap(width, height, false)
+      .align(fa_left, fa_top).draw(x, y)
+}
+
+mp_title_panel = fun (left, top, right, bottom) {
+  draw_set_alpha(0.86)
+  draw_set_color(make_color_rgb(6, 17, 21))
+  draw_roundrect(left, top, right, bottom, false)
+  draw_set_alpha(1)
+  draw_set_color(c_white)
+  draw_roundrect(left, top, right, bottom, true)
+}
+
+mp_title_label = fun (x, y, text) {
+  draw_set_color(c_white)
+  draw_set_valign(fa_bottom)
+  draw_text(x, y + 8, text)
+  draw_set_valign(fa_top)
+}
+
+draw_title_probe = fun () {
+  if (multiplayer.drawn_title_frame == multiplayer.title_frame
+      or !title_screen_active() or !mods_is_enabled("mods/stonks_multiplayer.meow")) {
+    return
+  }
+  multiplayer.drawn_title_frame = multiplayer.title_frame
+  install_native_multiplayer_item()
+  if (!multiplayer.title_menu) {
+    multiplayer.title_native_font = draw_get_font()
+    return
+  }
+  mp_setup_ensure()
+  let old_color = draw_get_color()
+  let old_alpha = draw_get_alpha()
+  let old_horizontal = draw_get_halign()
+  let old_vertical = draw_get_valign()
+  let old_font = draw_get_font()
+  let old_matrix = matrix_get(matrix_world)
+  draw_set_alpha(1)
+  draw_set_halign(fa_left)
+  draw_set_valign(fa_top)
+  do {
+    if (!is_undefined(multiplayer.title_native_font)) {
+      draw_set_font(multiplayer.title_native_font)
+    }
+    let width = display_get_gui_width()
+    let height = display_get_gui_height()
+    let origin_x = 0
+    let origin_y = 0
+    if (!multiplayer.title_gui) {
+      let camera = view_get_camera(0)
+      width = camera_get_view_width(camera)
+      height = camera_get_view_height(camera)
+      origin_x = camera_get_view_x(camera)
+      origin_y = camera_get_view_y(camera)
+    }
+    let scale = min(width / 480, height / 270)
+    matrix_set(matrix_world, matrix_build(origin_x + (width - 480 * scale) / 2,
+        origin_y + (height - 270 * scale) / 2, 0, 0, 0, 0, scale, scale, 1))
+    draw_set_alpha(0.93)
+    draw_set_color(make_color_rgb(2, 9, 13))
+    draw_rectangle(0, 0, 480, 270, false)
+    draw_set_alpha(1)
+    mp_title_panel(12, 12, 468, 257)
+    draw_set_color(c_white)
+    let page = multiplayer.title_page
+    let heading = "Multiplayer"
+    if (page == "host" or page == "rules") {
+      heading += " / Host"
+    } else if (page == "join") {
+      heading += " / Join"
+    }
+    mp_title_label(23, 22, heading)
+    mp_title_button(378, 19, 76, "Back [Esc]", true, false)
+    if (page == "choose") {
+      mp_title_panel(24, 52, 231, 190)
+      mp_title_panel(245, 52, 456, 190)
+      mp_title_label(35, 63, "Host a game")
+      mp_title_note(35, 83, 182, 64, "Create a private server. Everyone shares its date, companies and game rules.")
+      mp_title_button(35, 160, 183, "Host [H]", true, false)
+      mp_title_label(256, 63, "Join a game")
+      mp_title_note(256, 83, 184, 64, "Use the host's address and private invite. Your character belongs to that server.")
+      mp_title_button(256, 160, 186, "Join [J]", true, false)
+    } else if (page == "host" or page == "rules") {
+      mp_title_button(24, 45, 114, "Connection", true, page == "host")
+      mp_title_button(145, 45, 114, "World rules", true, page == "rules")
+      if (page == "host") {
+        mp_title_field(27, 76, 200, "Your name", "player_name")
+        mp_title_field(27, 113, 200, "Game name", "game_name")
+        mp_title_field(27, 150, 92, "Port", "port")
+        let players = ["3 players", "4 players", "8 players"]
+        mp_title_button(129, 160, 98, players[multiplayer.setup_draft.players], multiplayer.session_role == "", false)
+        mp_title_panel(244, 76, 454, 190)
+        mp_title_note(255, 86, 188, 84, "Trusted invites only.\n\nLocal test: names, limit and rules are drafts.")
+      } else {
+        let pace = ["40%", "60% (40% slower)", "80%", "100%"]
+        let difficulty = ["Easy", "Normal", "Hard"]
+        let dividends = ["Monthly", "Yearly"]
+        let market = ["Historical", "Random"]
+        mp_title_label(27, 79, "Time flow")
+        mp_title_button(27, 91, 200, pace[multiplayer.setup_draft.pace], multiplayer.session_role == "", false)
+        mp_title_label(251, 79, "Difficulty")
+        mp_title_button(251, 91, 200, difficulty[multiplayer.setup_draft.difficulty], multiplayer.session_role == "", false)
+        mp_title_field(27, 119, 200, "Companies (2-30)", "companies")
+        mp_title_field(251, 119, 200, "Starting cash", "starting_cash")
+        mp_title_label(27, 158, "Dividends")
+        mp_title_button(27, 170, 200, dividends[multiplayer.setup_draft.dividends], multiplayer.session_role == "", false)
+        mp_title_label(251, 158, "Market / RNG")
+        mp_title_button(251, 170, 200, market[multiplayer.setup_draft.market], multiplayer.session_role == "", false)
+      }
+    } else if (page == "join") {
+      mp_title_field(27, 51, 200, "Your name", "player_name")
+      mp_title_field(251, 51, 200, "Server address (IPv4)", "address")
+      mp_title_field(27, 89, 92, "Port", "port")
+      mp_title_field(129, 89, 322, "Private invite", "invite")
+      mp_title_button(329, 126, 122, "Paste invite", multiplayer.session_role == "", false)
+      mp_title_panel(27, 151, 451, 193)
+      let description = "Existing server characters will resume; new players will create one. Character setup is not enabled in this test build."
+      if (!is_undefined(multiplayer.guest_world)) {
+        let world = multiplayer.guest_world
+        description = "Connected market preview: " + string(world.date.year) + "-" + string(world.date.month)
+            + "-" + string(world.date.day) + ", " + string(array_length(world.companies))
+            + " companies. Character gameplay is not enabled yet."
+      }
+      mp_title_note(36, 159, 405, 28, description)
+    }
+    let busy = multiplayer.session_role != ""
+    if (page == "host" or page == "rules") {
+      if (multiplayer.session_role == "host" and multiplayer.session_ready) {
+        mp_title_button(24, 224, 133, "Copy invite " + string(multiplayer.native_invite_index + 1) + "/7", true, false)
+        mp_title_button(165, 224, 102, "Leave server", true, false)
+      } else {
+        mp_title_button(24, 224, 143, "Host connection", !busy and native_session_available(), false)
+      }
+    } else if (page == "join") {
+      let label = "Join connection"
+      if (multiplayer.session_role == "guest") {
+        label = "Leave server"
+      }
+      mp_title_button(24, 224, 143, label, multiplayer.session_role == "guest" or (!busy and native_session_available()), false)
+    }
+    let note = multiplayer.session_note
+    if (!native_session_available()) {
+      note = "Native multiplayer connection is unavailable in this build."
+    } else if (multiplayer.native_edit_field != "") {
+      note = "Type or paste. Enter: finish / Esc: cancel / Tab: next field."
+    } else if (page == "rules" and !busy) {
+      note = "Draft rules; not applied yet. Message/call timers stay unchanged."
+    }
+    mp_title_label(27, 203, short_title_note(note, 424))
+    if (!multiplayer.saw_title_layer) {
+      multiplayer.saw_title_layer = true
+      write_probe("title layer rendered")
+    }
+  } catch error {
+    if (!multiplayer.title_draw_failed) {
+      multiplayer.title_draw_failed = true
+      write_probe("multiplayer setup draw failed")
+    }
+  }
+  draw_set_font(old_font)
+  draw_set_color(old_color)
+  draw_set_alpha(old_alpha)
+  draw_set_halign(old_horizontal)
+  draw_set_valign(old_vertical)
+  matrix_set(matrix_world, old_matrix)
+}
+
+title_menu_top = fun () {
+  return 19
+}
+
+install_title_probe = fun () {
+  write_probe("title layer starting")
+  let title_layer = layer_get_id("STONKS Multiplayer Prototype")
+  write_probe("title layer lookup " + string(title_layer))
+  if (title_layer == -1) {
+    title_layer = layer_create(-5000, "STONKS Multiplayer Prototype")
+  }
+  write_probe("title layer id " + string(title_layer))
+  if (native_session_requested == 1) {
+    layer_script_end(title_layer, -1)
+  } else {
+    layer_script_end(title_layer, draw_title_probe)
+  }
+  multiplayer.saw_title_layer = false
+  write_probe("title layer callback installed")
+}
+
+probe_binding = fun (name, value) {
+  write_probe(name + " callable/undefined " + string(is_callable(value)) + "/" + string(is_undefined(value)))
+}
+
+probe_apis = fun () {
+  probe_binding("file_text_open_append", file_text_open_append)
+  probe_binding("mods_get_date", mods_get_date)
+  probe_binding("room_get_name", room_get_name)
+  probe_binding("layer_get_id", layer_get_id)
+  probe_binding("layer_create", layer_create)
+  probe_binding("layer_script_end", layer_script_end)
+  probe_binding("steam_initialised", steam_initialised)
+  probe_binding("steam_lobby_create", steam_lobby_create)
+  probe_binding("steam_lobby_get_member_count", steam_lobby_get_member_count)
+  probe_binding("steam_net_messages_send", steam_net_messages_send)
+  probe_binding("steam_net_messages_receive_on_channel", steam_net_messages_receive_on_channel)
+  probe_binding("network_create_server", network_create_server)
+  probe_binding("network_connect_async", network_connect_async)
+  probe_binding("network_send_packet", network_send_packet)
+  probe_binding("AsyncWrapper", AsyncWrapper)
+  probe_binding("http_request", http_request)
+  probe_binding("mods_diagnostics_text", mods_diagnostics_text)
+  probe_binding("object_add", object_add)
+  probe_binding("method", method)
+  probe_binding("event_perform_object", event_perform_object)
+  probe_binding("script_execute", script_execute)
+  probe_binding("mp_steam_initialised", mp_steam_initialised)
+  probe_binding("mp_steam_lobby_create", mp_steam_lobby_create)
+  probe_binding("mp_steam_net_messages_send", mp_steam_net_messages_send)
+  probe_binding("mp_steam_net_messages_receive_on_channel", mp_steam_net_messages_receive_on_channel)
+  if (is_callable(mp_steam_initialised)) {
+    write_probe("developer Steam bridge revision " + string(mp_steam_bridge_revision))
+    write_probe("developer Steam bridge initialised " + string(mp_steam_initialised()))
+  }
+  write_probe("api capability probe finished")
+}
+
+read_clock_fields = fun (control) {
+  let names = ["time_speed", "time_speed_now", "time_stop", "b_pause", "day_tick",
+      "day_tick_force", "day_tick_wait", "mydatetime", "timerfull", "little_pause", "timer", "sirist", "myday", "gameday"]
+  let fields = []
+  let index = 0
+  while (index < array_length(names)) {
+    let name = names[index]
+    if (variable_instance_exists(control, name)) {
+      let value = variable_instance_get(control, name)
+      if (is_real(value) or is_bool(value)) {
+        array_push(fields, "control." + name + "=" + string(value))
+      }
+    }
+    if (variable_global_exists(name)) {
+      let value = variable_global_get(name)
+      if (is_real(value) or is_bool(value)) {
+        array_push(fields, "global." + name + "=" + string(value))
+      }
+    }
+    index += 1
+  }
+  return fields
+}
+
+probe_game_clock = fun () {
+  do {
+    let asset = asset_get_index("o_control")
+    let control = instance_find(asset, 0)
+    write_probe("clock probe objects: controller=" + string(instance_exists(control))
+        + " start=" + string(instance_exists(asset_get_index("o_startgame")))
+        + " pc_menu=" + string(instance_exists(asset_get_index("o_pc_menu")))
+        + " options=" + string(instance_exists(asset_get_index("o_options")))
+        + " save_slots=" + string(instance_exists(asset_get_index("o_saveslots"))))
+    let active_objects = []
+    let seen_objects = {}
+    let instance_index = 0
+    while (instance_index < instance_number(all)) {
+      let target = instance_find(all, instance_index)
+      let name = object_get_name(variable_instance_get(target, "object_index"))
+      if (!variable_struct_exists(seen_objects, name)) {
+        array_push(active_objects, name)
+        variable_struct_set(seen_objects, name, true)
+      }
+      instance_index += 1
+    }
+    write_probe("active game objects " + json_stringify(active_objects))
+    probe_binding("window_blocks_world", window_blocks_world)
+    probe_binding("window_world_freeze", window_world_freeze)
+    let camera = view_get_camera(0)
+    write_probe("game camera " + string(camera_get_view_x(camera)) + "," + string(camera_get_view_y(camera))
+        + " " + string(camera_get_view_width(camera)) + "x" + string(camera_get_view_height(camera)))
+    if (is_callable(window_blocks_world) and is_callable(window_count_freezing)) {
+      write_probe("clock managed windows blocked=" + string(window_blocks_world())
+          + " freezing=" + string(window_count_freezing()))
+    }
+    if (variable_global_exists("window_stack")) {
+      let windows = variable_global_get("window_stack")
+      write_probe("window stack type " + typeof(windows))
+      if (is_array(windows)) {
+        let slot = 0
+        while (slot < array_length(windows)) {
+          let window = windows[slot]
+          if (is_struct(window)) {
+            write_probe("window entry fields " + json_stringify(variable_struct_get_names(window)))
+          } else {
+            write_probe("window entry type " + typeof(window))
+          }
+          slot += 1
+        }
+      }
+    }
+    let navigation = ["podmenu", "activepodmenu", "menu", "menunow", "pc", "screen", "now", "num", "page", "tab", "tab_now", "what", "vkladka", "nomer", "pcu", "pcr", "focus", "focus_timer", "mouse_lock_x", "mouse_lock_y"]
+    let navigation_index = 0
+    while (navigation_index < array_length(navigation)) {
+      let name = navigation[navigation_index]
+      if (variable_global_exists(name)) {
+        let value = variable_global_get(name)
+        write_probe("navigation global " + name + "=" + string(value))
+      }
+      navigation_index += 1
+    }
+    let city_objects = ["o_city_main", "o_city_control", "o_city_bar", "o_city_arcade"]
+    let city_fields = ["x", "y", "vybrano", "goloca", "city_focus", "pad_focus_snap"]
+    let city_index = 0
+    while (city_index < array_length(city_objects)) {
+      let asset = asset_get_index(city_objects[city_index])
+      if (asset != -1) {
+      let city = instance_find(asset, 0)
+      if (instance_exists(city)) {
+        let state = {}
+        let field = 0
+        while (field < array_length(city_fields)) {
+          let name = city_fields[field]
+          if (variable_instance_exists(city, name)) {
+            let value = variable_instance_get(city, name)
+            if (is_real(value) or is_bool(value) or is_string(value)) {
+              variable_struct_set(state, name, value)
+            }
+          }
+          field += 1
+        }
+        write_probe("city input " + city_objects[city_index] + " " + json_stringify(state))
+      }
+      }
+      city_index += 1
+    }
+    if (instance_exists(control)) {
+      write_probe("clock fields " + json_stringify(read_clock_fields(control)))
+      write_probe("clock tab gates " + json_stringify({vybrano: global.vybrano, stop: global.stop,
+          stoptime: global.stoptime, totalbankrupt: global.totalbankrupt, windowopen: global.windowopen}))
+      write_probe("controller builtins image_index=" + string(variable_instance_get(control, "image_index"))
+          + " sprite=" + string(variable_instance_get(control, "sprite_index")))
+      let names = variable_instance_get_names(control)
+      let state = {}
+      let changes = []
+      let state_index = 0
+      while (state_index < array_length(names)) {
+        let name = names[state_index]
+        let value = variable_instance_get(control, name)
+        if (is_real(value) or is_bool(value) or typeof(value) == "ref") {
+          variable_struct_set(state, name, value)
+          if (!is_undefined(multiplayer.clock_probe_state) and variable_struct_exists(multiplayer.clock_probe_state, name)
+              and variable_struct_get(multiplayer.clock_probe_state, name) != value) {
+            array_push(changes, name + " " + string(variable_struct_get(multiplayer.clock_probe_state, name)) + " -> " + string(value))
+          }
+        }
+        state_index += 1
+      }
+      multiplayer.clock_probe_state = state
+      write_probe("controller state changes " + json_stringify(changes))
+      let layout = []
+      let field = 0
+      while (field < array_length(names)) {
+        let name = names[field]
+        if (string_pos("menu", name) > 0 or string_pos("button", name) > 0
+            or string_pos("tab", name) > 0 or string_pos("chart", name) > 0
+            or string_pos("b_", name) == 1) {
+          let value = variable_instance_get(control, name)
+          array_push(layout, name + " " + typeof(value))
+          if (is_struct(value)) {
+            array_push(layout, json_stringify(variable_struct_get_names(value)))
+          }
+        }
+        field += 1
+      }
+      write_probe("controller layout fields " + json_stringify(layout))
+      if (variable_instance_exists(control, "txtmenu")) {
+        write_probe("toolbar labels " + json_stringify(variable_instance_get(control, "txtmenu")))
+      }
+      if (variable_instance_exists(control, "maxmenu")) {
+        write_probe("toolbar limit " + string(variable_instance_get(control, "maxmenu")))
+      }
+    }
+    if (is_callable(time_stop_count) and is_callable(time_stop_owners_text)) {
+      write_probe("clock pause owner count " + string(time_stop_count()) + " " + string(time_stop_owners_text()))
+    }
+    let options = instance_find(asset_get_index("o_options"), 0)
+    if (instance_exists(options) and is_callable(time_stop_probe_text) and is_callable(time_stop_holds)) {
+      write_probe("clock Options owner " + string(time_stop_holds(options)) + " " + string(time_stop_probe_text(options)))
+    }
+    let popup = instance_find(asset_get_index("o_window_q"), 0)
+    if (instance_exists(popup) and is_callable(time_stop_holds)) {
+      let names = variable_instance_get_names(popup)
+      let matched = []
+      let index = 0
+      while (index < array_length(names)) {
+        let name = names[index]
+        let value = variable_instance_get(popup, name)
+        if (is_string(value)) {
+          if (name == "text" or name == "text_draw" or name == "title") {
+            write_probe("popup content " + name + " " + string_copy(value, 1, 800))
+          }
+          if (value == txt(312)) {
+            array_push(matched, name + "=holiday notice")
+          } else if (value == txt(455)) {
+            array_push(matched, name + "=load notice")
+          } else if (value == txt("save_mods_title")) {
+            array_push(matched, name + "=save mods notice")
+          }
+        }
+        index += 1
+      }
+      write_probe("clock popup owner " + string(time_stop_holds(popup))
+          + " notice fields " + json_stringify(matched))
+      let choices = ["scripts_array", "array_buttons", "buttons", "deistvie", "deistvie2", "deistvie3"]
+      index = 0
+      while (index < array_length(choices)) {
+        let name = choices[index]
+        if (variable_instance_exists(popup, name)) {
+          let value = variable_instance_get(popup, name)
+          write_probe("popup choice " + name + " type " + typeof(value))
+          if (is_real(value)) {
+            write_probe("popup choice number " + name + " " + string(value))
+          } else if (typeof(value) == "ref") {
+            write_probe("popup choice reference " + name + " " + script_get_name(value))
+          }
+          if (is_array(value)) {
+            let slot = 0
+            while (slot < array_length(value)) {
+              write_probe("popup choice item " + name + " " + string(slot) + " " + typeof(value[slot])
+                  + " callable " + string(is_callable(value[slot])))
+              if (is_string(value[slot])) {
+                write_probe("popup choice label " + string_copy(value[slot], 1, 40))
+              }
+              slot += 1
+            }
+          }
+        }
+        index += 1
+      }
+    }
+  } catch error {
+    write_probe("clock probe: could not read pause owners")
+  }
+}
+
+host_world_active = fun () {
+  -- The copy-local native development flag lets clock/UI integration be
+  -- exercised before Internet sessions are ready. Normal installs omit it.
+  if (multiplayer.development_clock_ui and !is_undefined(mods_get_date())) {
+    return true
+  }
+  return multiplayer.session_role == "host" and multiplayer.session_ready and !is_undefined(multiplayer.live_world)
+}
+
+keep_host_clock_at_normal_speed = fun () {
+  if (!host_world_active()) {
+    return
+  }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (instance_exists(control) and (variable_instance_get(control, "time_speed") != 2
+      or variable_instance_get(control, "time_speed_now") != 2)) {
+    variable_instance_set(control, "time_speed", 2)
+    variable_instance_set(control, "time_speed_now", 2)
+  }
+}
+
+restore_host_world_tab = fun () {
+  if (!is_undefined(multiplayer.world_step_tab)) {
+    if (global.vybrano == 0) {
+      global.vybrano = multiplayer.world_step_tab
+    }
+    multiplayer.world_step_tab = undefined
+  }
+}
+
+prepare_host_world_tab = fun () {
+  if (!host_world_active() or keyboard_check_pressed(vk_anykey) or mouse_check_button_pressed(mb_any)) {
+    return
+  }
+  -- Build 27092142 skips its complete world Step on these local tabs.
+  -- Restore before End Step input and Draw. Never call settlement separately.
+  if (global.vybrano == 4 or global.vybrano == 5 or global.vybrano == 31) {
+    multiplayer.world_step_tab = global.vybrano
+    global.vybrano = 0
+  }
+}
+
+news_timestamp = fun () {
+  let date = mods_get_date()
+  if (is_undefined(date)) {
+    return ""
+  }
+  let month = "0" + string(date.month)
+  let day = "0" + string(date.day)
+  let stamp = string(date.year) + "-" + string_copy(month, string_length(month) - 1, 2)
+      + "-" + string_copy(day, string_length(day) - 1, 2)
+  if (is_real(date.hour)) {
+    let hour_value = floor(date.hour)
+    let minute_value = floor((date.hour - hour_value) * 60)
+    if (hour_value != 0 or minute_value != 0) {
+      let hour = "0" + string(hour_value)
+      let minute = "0" + string(minute_value)
+      stamp += " " + string_copy(hour, string_length(hour) - 1, 2) + ":" + string_copy(minute, string_length(minute) - 1, 2)
+    }
+  }
+  return stamp
+}
+
+capture_insider_offer = fun () {
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control) or !variable_instance_exists(control, "yenprice")
+      or !variable_global_exists("prognoz") or !variable_global_exists("prognoz_pozitiv")
+      or !variable_global_exists("prognoz_know")) {
+    return undefined
+  }
+  let price = variable_instance_get(control, "yenprice")
+  let company = global.prognoz
+  if (!is_real(price) or !(price > 0 and price <= 1000000000000000)
+      or !is_real(company) or !(company >= 0 and company < global.numberofcompany and company == floor(company))
+      or company >= array_length(global.company_name) or company >= array_length(global.company_liq)
+      or !is_string(global.company_name[company]) or global.company_liq[company] == 1) {
+    return undefined
+  }
+  return { price: price, company: company, company_name: global.company_name[company],
+      direction: global.prognoz_pozitiv, known: global.prognoz_know }
+}
+
+valid_insider_offer = fun (quote) {
+  let current = capture_insider_offer()
+  return !is_undefined(current) and current.price == quote.price and current.company == quote.company
+      and current.company_name == quote.company_name and current.direction == quote.direction
+      and current.known == quote.known and global.money >= quote.price
+}
+
+copy_investment_offer = fun (offer) {
+  if (!is_struct(offer)) {
+    return undefined
+  }
+  let fields = ["companyname", "projectname", "summaa", "profit", "invprofit", "shans_invest", "randomfrase"]
+  let copy = {}
+  let index = 0
+  while (index < array_length(fields)) {
+    let field = fields[index]
+    if (!variable_struct_exists(offer, field)) {
+      return undefined
+    }
+    let value = variable_struct_get(offer, field)
+    if (!is_real(value) and !is_string(value)) {
+      return undefined
+    }
+    variable_struct_set(copy, field, value)
+    index += 1
+  }
+  if (!is_real(copy.summaa) or !(copy.summaa > 0 and copy.summaa <= 1000000000000000)) {
+    return undefined
+  }
+  if (!is_string(copy.companyname) or !is_string(copy.projectname) or !is_string(copy.randomfrase)
+      or !is_real(copy.profit) or !(copy.profit >= -1000000000000000 and copy.profit <= 1000000000000000)
+      or !is_real(copy.invprofit) or !(copy.invprofit >= -1000000000000000 and copy.invprofit <= 1000000000000000)
+      or !is_real(copy.shans_invest) or !(copy.shans_invest >= -1000000000000000 and copy.shans_invest <= 1000000000000000)) {
+    return undefined
+  }
+  return copy
+}
+
+pending_investment_offer = fun () {
+  let index = array_length(multiplayer.event_history) - 1
+  while (index >= 0) {
+    let notice = multiplayer.event_history[index]
+    if (notice.investment and notice.state == "pending" and get_timer() < notice.expires) {
+      return true
+    }
+    index -= 1
+  }
+  return false
+}
+
+classify_host_notice = fun (popup) {
+    -- Shared read-only eligibility for conversion and its early dim policy.
+    -- Do not depend on mp_news_ready here: native alarms still own content
+    -- initialization, and only the conversion caller may destroy a popup.
+    if (!instance_exists(popup)) {
+      return undefined
+    }
+    let phone_offer = variable_instance_exists(popup, "text") and variable_instance_get(popup, "text") == txt(73)
+    let interview_offer = variable_instance_exists(popup, "deistvie")
+        and (variable_instance_get(popup, "deistvie") == asset_get_index("ev_charity_journalist_interview")
+            or variable_instance_get(popup, "deistvie") == asset_get_index("journal"))
+        and variable_instance_exists(popup, "typenow") and variable_instance_get(popup, "typenow") == 1
+    let outing_confirmation = variable_instance_exists(popup, "deistvie")
+        and (variable_instance_get(popup, "deistvie") == asset_get_index("go_evening")
+            or variable_instance_get(popup, "deistvie") == asset_get_index("go_evening_with_amy"))
+    let activity_offer = variable_instance_exists(popup, "deistvie")
+        and (variable_instance_get(popup, "deistvie") == asset_get_index("go_tusich")
+            or outing_confirmation)
+        and variable_instance_exists(popup, "typenow") and variable_instance_get(popup, "typenow") == 1
+    let bound_arguments = []
+    let investor_offer = false
+    let share_offer = false
+    let investment_offer = false
+    let insider_quote = undefined
+    if (variable_instance_exists(popup, "deistvie")
+        and variable_instance_get(popup, "deistvie") == asset_get_index("yes_inside")) {
+      insider_quote = capture_insider_offer()
+    }
+    let no_arguments = true
+    if (variable_instance_exists(popup, "array_arguments_for_deistvie")) {
+      let arguments = variable_instance_get(popup, "array_arguments_for_deistvie")
+      no_arguments = is_undefined(arguments) or arguments == 0
+      if (is_array(arguments)) {
+        no_arguments = array_length(arguments) == 0
+        if (array_length(arguments) > 0 and array_length(arguments) <= 5) {
+          let safe = true
+          let item = 0
+          while (item < array_length(arguments)) {
+            if (!is_real(arguments[item]) and !is_string(arguments[item])) {
+              safe = false
+            }
+            item += 1
+          }
+          if (safe) {
+            bound_arguments = array_create(array_length(arguments))
+            array_copy(bound_arguments, 0, arguments, 0, array_length(arguments))
+            investor_offer = array_length(arguments) == 3 and variable_instance_exists(popup, "deistvie")
+                and variable_instance_get(popup, "deistvie") == asset_get_index("bar_investor_accept")
+                and is_real(arguments[0]) and is_real(arguments[1]) and is_string(arguments[2])
+            share_offer = array_length(arguments) == 5 and variable_instance_exists(popup, "deistvie")
+                and variable_instance_get(popup, "deistvie") == asset_get_index("sdelka2")
+                and is_real(arguments[0]) and is_real(arguments[1]) and is_real(arguments[2])
+                and is_string(arguments[3]) and is_real(arguments[4])
+          }
+        }
+        if (array_length(arguments) == 1 and variable_instance_exists(popup, "deistvie")
+            and variable_instance_get(popup, "deistvie") == asset_get_index("invest")) {
+          let snapshot = copy_investment_offer(arguments[0])
+          if (!is_undefined(snapshot)) {
+            bound_arguments = [snapshot]
+            investment_offer = true
+          }
+        }
+      }
+    }
+    let insider_offer = !is_undefined(insider_quote) and no_arguments
+    let choice_offer = phone_offer or interview_offer or activity_offer or investor_offer or share_offer or investment_offer or insider_offer
+    if (variable_instance_exists(popup, "text") and is_string(variable_instance_get(popup, "text"))
+        and variable_instance_exists(popup, "deistvie")
+        and (variable_instance_get(popup, "deistvie") == asset_get_index("Pusto")
+            or ((phone_offer or interview_offer or activity_offer) and no_arguments)
+            or investor_offer or share_offer or investment_offer or insider_offer)
+        and variable_instance_exists(popup, "deistvie3") and variable_instance_get(popup, "deistvie3") == 0
+        and variable_instance_exists(popup, "buttons") and variable_instance_get(popup, "buttons") == 0
+        and variable_instance_exists(popup, "scripts_array") and variable_instance_get(popup, "scripts_array") == 0
+        and variable_instance_exists(popup, "array_buttons") and variable_instance_get(popup, "array_buttons") == 0) {
+      return { phone: phone_offer, interview: interview_offer,
+        outing: outing_confirmation, activity: activity_offer,
+        investor: investor_offer, share: share_offer, investment: investment_offer,
+        insider: insider_quote, insider_offer: insider_offer,
+        choice: choice_offer, arguments: bound_arguments }
+    }
+    return undefined
+}
+
+update_legacy_news_dim_policy = fun () {
+  -- A failed/unknown predicate always retains native dimming. This only marks
+  -- a Draw0 policy; it never advances alarms, destroys windows or runs actions.
+  variable_global_set("stonks_mp_hide_legacy_dim", 0)
+  if (!host_world_active() or !variable_global_exists("stonks_mp_native_world_ready")
+      or !variable_global_exists("window_stack")) {
+    return
+  }
+  let world_ready = variable_global_get("stonks_mp_native_world_ready")
+  if (!is_real(world_ready) or world_ready != 1) {
+    return
+  }
+  let windows = variable_global_get("window_stack")
+  if (!is_array(windows) or array_length(windows) != 0) {
+    return
+  }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control) or !variable_instance_exists(control, "onlyload")) {
+    return
+  }
+  let replay = variable_instance_get(control, "onlyload")
+  if (!is_real(replay) or !(replay < 0)) {
+    return
+  }
+  let question_object = asset_get_index("o_window_q")
+  let count = instance_number(question_object)
+  if (!is_real(count) or !(count >= 1 and count <= 16 and count == floor(count))) {
+    return
+  }
+  let family_count = instance_number(asset_get_index("o_window"))
+  if (!variable_global_exists("stonks_mp_dim_family_reported")) {
+    variable_global_set("stonks_mp_dim_family_reported", 1)
+    write_probe("legacy dim family count questions=" + string(count) + " windows=" + string(family_count))
+  }
+  if (!is_real(family_count) or family_count != count) {
+    return
+  }
+  let index = 0
+  while (index < count) {
+    let popup = instance_find(question_object, index)
+    if (is_undefined(classify_host_notice(popup))) {
+      return
+    }
+    index += 1
+  }
+  variable_global_set("stonks_mp_hide_legacy_dim", 1)
+}
+
+replace_host_information_notices = fun () {
+  if (!host_world_active()) {
+    return
+  }
+  let count = instance_number(asset_get_index("o_window_q"))
+  let index = count - 1
+  while (index >= 0) {
+    let popup = instance_find(asset_get_index("o_window_q"), index)
+    let candidate = classify_host_notice(popup)
+    let ready = !multiplayer.development_clock_ui
+        or (variable_instance_exists(popup, "mp_news_ready") and variable_instance_get(popup, "mp_news_ready"))
+    if (ready and !is_undefined(candidate)) {
+      let phone_offer = candidate.phone
+      let interview_offer = candidate.interview
+      let outing_confirmation = candidate.outing
+      let activity_offer = candidate.activity
+      let investor_offer = candidate.investor
+      let share_offer = candidate.share
+      let investment_offer = candidate.investment
+      let insider_quote = candidate.insider
+      let insider_offer = candidate.insider_offer
+      let choice_offer = candidate.choice
+      let bound_arguments = candidate.arguments
+      if (investment_offer and pending_investment_offer()) {
+        instance_destroy(popup)
+      } else {
+      let title = "Notice"
+      if (variable_instance_exists(popup, "title") and is_string(variable_instance_get(popup, "title"))) {
+        title = variable_instance_get(popup, "title")
+      }
+      let duration = 30000000
+      if (interview_offer or activity_offer or investor_offer or investment_offer) {
+        duration = 60000000
+      }
+      if (share_offer or insider_offer) {
+        duration = 15000000
+      }
+      let answer_bind = undefined
+      if (variable_instance_exists(popup, "answer_bind")) {
+        answer_bind = variable_instance_get(popup, "answer_bind")
+      }
+      let decline = 0
+      if (variable_instance_exists(popup, "vidmova")) {
+        decline = variable_instance_get(popup, "vidmova")
+      }
+      let category = "News"
+      if (choice_offer) {
+        category = "Events"
+      }
+      if (activity_offer) {
+        category = "Invitations"
+      }
+      if (phone_offer or (is_struct(answer_bind) and variable_struct_exists(answer_bind, "caller"))) {
+        category = "Phone Calls"
+      }
+      let notice = {
+        id: multiplayer.news_sequence + 1,
+        calendar: news_calendar(),
+        title: title,
+        category: category,
+        invitation: activity_offer,
+        amy: title == txt(218),
+        stamp: news_timestamp(),
+        text: variable_instance_get(popup, "text"),
+        page_count: 1,
+        page: 0,
+        phone: phone_offer,
+        choice: choice_offer,
+        outing: outing_confirmation,
+        share: share_offer,
+        investment: investment_offer,
+        insider: insider_quote,
+        result_note: "",
+        duration: duration,
+        action: variable_instance_get(popup, "deistvie"),
+        arguments: bound_arguments,
+        decline: decline,
+        answer_bind: answer_bind,
+        state: "pending",
+        expires: get_timer() + duration
+      }
+      if (choice_offer) {
+        array_insert(multiplayer.notices, 0, notice)
+      } else {
+        array_push(multiplayer.notices, notice)
+      }
+      multiplayer.news_sequence = notice.id
+      news_insert_history(notice)
+      multiplayer.news_dirty = true
+      -- Navigation confirmations need visible choices immediately. Keep their
+      -- native companion/vehicle handler and deadline, with no world pause.
+      if (outing_confirmation) {
+        multiplayer.events_open = true
+        multiplayer.events_category = "Events"
+        multiplayer.events_selected = notice
+        multiplayer.events_page = 0
+        write_probe("outing confirmation opened with visible choices")
+      }
+      write_probe("host information notice moved to live overlay: " + title)
+      if (choice_offer) {
+        write_probe("news choice response window " + string(duration / 1000000) + " seconds")
+      }
+      instance_destroy(popup)
+      }
+    }
+    index -= 1
+  }
+}
+
+run_news_action = fun (notice, answer) {
+  if (!is_undefined(notice.answer_bind)) {
+    call_answer_apply(notice.answer_bind)
+  }
+  if (answer) {
+    script_execute_ext(notice.action, notice.arguments)
+  } else if (!is_undefined(notice.decline) and notice.decline != 0) {
+    script_execute(notice.decline)
+  }
+}
+
+expire_news_notice = fun (notice) {
+  if (notice.state != "pending") {
+    return
+  }
+  notice.state = "expired"
+  multiplayer.news_dirty = true
+  if (notice.choice) {
+    do {
+      run_news_action(notice, false)
+    } catch error {
+      write_probe("news expiry handler failed")
+    }
+    write_probe("news choice expired")
+  }
+}
+
+resolve_news_choice = fun (notice, answer) {
+  if (!notice.choice or notice.state != "pending") {
+    return
+  }
+  multiplayer.news_dirty = true
+  if (get_timer() >= notice.expires) {
+    expire_news_notice(notice)
+    return
+  }
+  if (answer and notice.share and !valid_news_share(notice.arguments)) {
+    notice.state = "unavailable"
+    notice.result_note = "Offer changed or insufficient funds."
+    do {
+      run_news_action(notice, false)
+    } catch error {
+      write_probe("unavailable share decline cleanup failed")
+    }
+    write_probe("news share rejected before native transaction")
+    return
+  }
+  if (answer and notice.investment
+      and (!is_real(global.money) or !(global.money >= notice.arguments[0].summaa))) {
+    notice.state = "unavailable"
+    notice.result_note = "Insufficient funds for this investment."
+    do {
+      run_news_action(notice, false)
+    } catch error {
+      write_probe("unavailable investment decline cleanup failed")
+    }
+    write_probe("news investment rejected before native debit")
+    return
+  }
+  if (answer and !is_undefined(notice.insider) and !valid_insider_offer(notice.insider)) {
+    notice.state = "unavailable"
+    notice.result_note = "Offer changed or insufficient funds."
+    do {
+      run_news_action(notice, false)
+    } catch error {
+      write_probe("unavailable insider decline cleanup failed")
+    }
+    write_probe("news insider rejected before native debit")
+    return
+  }
+  notice.state = "declined"
+  if (answer) {
+    notice.state = "accepted"
+    if (notice.phone) {
+      notice.state = "answered"
+    }
+    do {
+      run_news_action(notice, true)
+      if (notice.outing) {
+        multiplayer.events_open = false
+        multiplayer.events_selected = undefined
+      }
+      write_probe("news choice accepted")
+    } catch error {
+      notice.state = "failed"
+      write_probe("news answer handler failed")
+    }
+  } else {
+    do {
+      run_news_action(notice, false)
+      if (notice.outing) {
+        multiplayer.events_open = false
+        multiplayer.events_selected = undefined
+      }
+    } catch error {
+      notice.state = "failed"
+      write_probe("news decline handler failed")
+    }
+    write_probe("news choice declined")
+  }
+}
+
+valid_news_share = fun (arguments) {
+  if (array_length(arguments) != 5 or !is_callable(company_free_float) or !is_callable(money_round)) {
+    return false
+  }
+  let company = arguments[0]
+  let quantity = arguments[1]
+  let total = arguments[2]
+  if (!(company >= 0 and company < global.numberofcompany and company == floor(company))
+      or !(quantity >= 1 and quantity <= 1000000000 and quantity == floor(quantity))
+      or !(total > 0 and total <= 1000000000000000)
+      or company >= array_length(global.company_name) or company >= array_length(global.company_liq)
+      or global.company_liq[company] == 1 or global.company_name[company] != arguments[3]) {
+    return false
+  }
+  let available = company_free_float(company)
+  let cost = money_round(total * quantity / quantity)
+  -- Native share_deal_apply adds shares before debiting and can silently fill
+  -- partially. Require the whole original quantity and live affordability.
+  return available >= quantity and cost > 0 and cost <= 1000000000000000 and global.money >= cost
+}
+
+news_calendar = fun () {
+  let date = mods_get_date()
+  if (is_undefined(date)) {
+    return { year: 0, month: 1, day: 1, minute: 0, ordinal: 0 }
+  }
+  let minute = 0
+  if (is_real(date.hour)) {
+    minute = clamp(floor(date.hour * 60), 0, 1439)
+  }
+  return { year: date.year, month: date.month, day: date.day, minute: minute,
+      ordinal: date.year * 372 + (date.month - 1) * 31 + date.day - 1 }
+}
+
+news_month_days = fun (year, month) {
+  if (month == 2) {
+    if (year == floor(year / 4) * 4 and (year != floor(year / 100) * 100 or year == floor(year / 400) * 400)) {
+      return 29
+    }
+    return 28
+  }
+  if (month == 4 or month == 6 or month == 9 or month == 11) {
+    return 30
+  }
+  return 31
+}
+
+news_cutoff = fun (calendar) {
+  -- Three calendar months, clamping e.g. May 31 to February's last day.
+  -- Ordinals compare calendar components; they are not elapsed-day counts.
+  let month_index = calendar.year * 12 + calendar.month - 1 - 3
+  let year = floor(month_index / 12)
+  let month = month_index - year * 12 + 1
+  let day = min(calendar.day, news_month_days(year, month))
+  return year * 372 + (month - 1) * 31 + day - 1
+}
+
+news_pending = fun (notice) {
+  return notice.state == "pending" and get_timer() < notice.expires
+}
+
+news_insert_history = fun (notice) {
+  -- Keep ascending calendar/time/sequence order, including restored records.
+  let low = 0
+  let high = array_length(multiplayer.event_history)
+  let key = notice.calendar.ordinal * 1440 + notice.calendar.minute
+  while (low < high) {
+    let middle = floor((low + high) / 2)
+    let previous_notice = multiplayer.event_history[middle]
+    let previous_key = previous_notice.calendar.ordinal * 1440 + previous_notice.calendar.minute
+    if (previous_key < key or (previous_key == key and previous_notice.id <= notice.id)) {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  array_insert(multiplayer.event_history, low, notice)
+}
+
+news_prune_history = fun () {
+  let calendar = news_calendar()
+  if (calendar.year == 0) {
+    return
+  }
+  if (multiplayer.news_pruned_day != calendar.ordinal or array_length(multiplayer.event_history) > 32768) {
+    let cutoff = news_cutoff(calendar)
+    let index = array_length(multiplayer.event_history) - 1
+    while (index >= 0) {
+      let notice = multiplayer.event_history[index]
+      if (notice.state != "pending" and notice.calendar.ordinal < cutoff) {
+        if (multiplayer.events_selected == notice) {
+          multiplayer.events_selected = undefined
+        }
+        array_delete(multiplayer.event_history, index, 1)
+      }
+      index -= 1
+    }
+    -- Emergency bound, rather than the old 16/100-item rolling history.
+    -- Never discard an unanswered live offer to enforce the archive bound.
+    index = 0
+    while (array_length(multiplayer.event_history) > 32768 and index < array_length(multiplayer.event_history)) {
+      let notice = multiplayer.event_history[index]
+      if (notice.state != "pending") {
+        array_delete(multiplayer.event_history, index, 1)
+        multiplayer.news_capacity_warning = true
+      } else {
+        index += 1
+      }
+    }
+    multiplayer.news_pruned_day = calendar.ordinal
+  }
+}
+
+news_categories = fun () {
+  return ["All", "Phone Calls", "Invitations", "Events", "News", "Amy", "Expired"]
+}
+
+news_matches_category = fun (notice, category) {
+  if (category == "Expired") {
+    return !news_pending(notice)
+  }
+  if (!news_pending(notice)) {
+    return false
+  }
+  if (category == "All") {
+    return true
+  }
+  if (category == "Amy") {
+    return variable_struct_exists(notice, "amy") and notice.amy
+  }
+  if (category == "Invitations") {
+    return notice.category == category or (variable_struct_exists(notice, "invitation") and notice.invitation)
+  }
+  return notice.category == category
+}
+
+filtered_news = fun () {
+  let items = []
+  let index = array_length(multiplayer.event_history) - 1
+  while (index >= 0) {
+    let notice = multiplayer.event_history[index]
+    if (news_matches_category(notice, multiplayer.events_category)) {
+      array_push(items, notice)
+    }
+    index -= 1
+  }
+  return items
+}
+
+news_ticker_excerpt = fun (text) {
+  let words = string_split(string_replace_all(string_replace_all(string_replace_all(text, chr(10), " "), chr(13), " "), chr(9), " "), " ")
+  let result = ""
+  let index = 0
+  let count = 0
+  while (index < array_length(words) and count < 10) {
+    if (words[index] != "") {
+      if (result != "") {
+        result += " "
+      }
+      result += words[index]
+      count += 1
+    }
+    index += 1
+  }
+  return result + "..."
+}
+
+news_plain_text = fun (text) {
+  -- Scribble style directives should not appear as raw ticker characters.
+  let result = ""
+  let tag = false
+  let index = 1
+  while (index <= string_length(text)) {
+    let character = string_char_at(text, index)
+    if (character == "[") {
+      tag = true
+    } else if (character == "]" and tag) {
+      tag = false
+    } else if (!tag) {
+      result += character
+    }
+    index += 1
+  }
+  return string_replace_all(string_replace_all(result, chr(10), " "), chr(13), " ")
+}
+
+news_refresh_summary = fun () {
+  if (!multiplayer.news_dirty) {
+    return
+  }
+  multiplayer.news_active_count = 0
+  multiplayer.news_ticker_text = ""
+  let index = array_length(multiplayer.event_history) - 1
+  while (index >= 0) {
+    let notice = multiplayer.event_history[index]
+    if (news_pending(notice)) {
+      multiplayer.news_active_count += 1
+      multiplayer.news_ticker_text += news_plain_text(notice.title) + ": "
+          + news_ticker_excerpt(news_plain_text(notice.text)) + "        "
+    }
+    index -= 1
+  }
+  multiplayer.news_dirty = false
+}
+
+news_toolbar_layout = fun (control) {
+  news_refresh_summary()
+  let toolbar = multiplayer_toolbar_data(control)
+  let label = "News (" + string(multiplayer.news_active_count) + ")"
+  let previous_font = draw_get_font()
+  if (variable_global_exists("font")) {
+    draw_set_font(global.font)
+  }
+  let right = max(56, 6 + string_width(label) + 8)
+  draw_set_font(previous_font)
+  right = min(right, display_get_gui_width() / 3)
+  return { labels: toolbar.labels, count: toolbar.count, label: label, right: right,
+      button_width: (display_get_gui_width() - 6 - right) / max(1, toolbar.count) }
+}
+
+draw_news_ticker = fun () {
+  if (!host_world_active() or !variable_global_exists("stonks_mp_native_topbar_ready")
+      or variable_global_get("stonks_mp_native_topbar_ready") != 1) {
+    return
+  }
+  news_refresh_summary()
+  let text = multiplayer.news_ticker_text
+  if (text == "") {
+    return
+  }
+  let camera = view_get_camera(0)
+  let origin_x = camera_get_view_x(camera)
+  let origin_y = camera_get_view_y(camera)
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let horizontal = draw_get_halign()
+  let vertical = draw_get_valign()
+  let font = draw_get_font()
+  let palette = is_callable(pal_swap_set) and is_callable(pal_swap_reset)
+      and variable_global_exists("my_pal_sprite") and variable_global_exists("theme")
+  if (palette) {
+    pal_swap_set(global.my_pal_sprite, global.theme, false)
+  }
+  if (variable_global_exists("font")) {
+    draw_set_font(global.font)
+  }
+  draw_set_halign(fa_left)
+  draw_set_valign(fa_top)
+  draw_set_alpha(1)
+  draw_set_color(news_color("color2", make_color_rgb(0, 48, 59)))
+  let y = -3
+  if (variable_global_exists("yoffset") and is_real(global.yoffset)) {
+    y += global.yoffset
+  }
+  if (variable_global_exists("y_new_offset") and is_real(global.y_new_offset)) {
+    y -= global.y_new_offset
+  }
+  let left = 20
+  let right = 190
+  -- These are native camera-space bounds, before the game's CRT transform.
+  -- Whole glyphs are cropped to this interval; no opaque cover or scissor
+  -- state is needed, so native date/weather/cash drawing is unaffected.
+  let period = max(1, string_width(text))
+  let travel = get_timer() / 45000
+  let offset = travel - floor(travel / period) * period
+  let x = left - offset
+  let index = 1
+  let guard = 0
+  while (x < right and guard < string_length(text) + 256) {
+    let character = string_char_at(text, index)
+    let glyph_width = max(0.1, string_width(character))
+    if (x >= left and x + glyph_width <= right) {
+      draw_text(origin_x + x, origin_y + y, character)
+    }
+    x += glyph_width
+    index += 1
+    if (index > string_length(text)) {
+      index = 1
+    }
+    guard += 1
+  }
+  if (palette) {
+    pal_swap_reset()
+  }
+  draw_set_font(font)
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+  draw_set_halign(horizontal)
+  draw_set_valign(vertical)
+}
+
+news_archive_data = fun () {
+  news_prune_history()
+  let records = []
+  let index = 0
+  while (index < array_length(multiplayer.event_history)) {
+    let notice = multiplayer.event_history[index]
+    -- Plain values only: no native handlers, bindings, scripts or arguments.
+    array_push(records, { id: notice.id, calendar: notice.calendar, title: notice.title,
+        text: notice.text, stamp: notice.stamp, category: notice.category,
+        amy: notice.amy, invitation: notice.invitation, phone: notice.phone,
+        choice: notice.choice, state: notice.state, result_note: notice.result_note })
+    index += 1
+  }
+  return { schema: 1, sequence: multiplayer.news_sequence, news_archive: records }
+}
+
+news_restore_archive = fun (state) {
+  multiplayer.notices = []
+  multiplayer.event_history = []
+  multiplayer.events_open = false
+  multiplayer.events_selected = undefined
+  multiplayer.events_page = 0
+  multiplayer.events_category = "All"
+  multiplayer.news_sequence = 0
+  multiplayer.news_dirty = true
+  multiplayer.news_pruned_day = -1
+  multiplayer.news_capacity_warning = false
+  if (!is_struct(state) or !variable_struct_exists(state, "schema") or state.schema != 1
+      or !variable_struct_exists(state, "news_archive") or !is_array(state.news_archive)) {
+    return
+  }
+  let index = array_length(state.news_archive) - 1
+  let characters = 0
+  let valid_categories = news_categories()
+  while (index >= 0 and array_length(multiplayer.event_history) < 32768) {
+    let record = state.news_archive[index]
+    let valid = is_struct(record)
+    let fields = ["id", "calendar", "title", "text", "stamp", "category", "state", "result_note", "amy", "invitation", "phone", "choice"]
+    let field = 0
+    while (valid and field < array_length(fields)) {
+      valid = variable_struct_exists(record, fields[field])
+      field += 1
+    }
+    if (valid) {
+      valid = is_real(record.id) and record.id >= 1 and record.id <= 9007199254740000 and record.id == floor(record.id)
+          and is_struct(record.calendar) and is_string(record.title) and is_string(record.text)
+          and is_string(record.stamp) and is_string(record.category) and is_string(record.state)
+          and is_string(record.result_note)
+      if (valid) {
+        let calendar_fields = ["year", "month", "day", "minute"]
+        field = 0
+        while (valid and field < array_length(calendar_fields)) {
+          let key = calendar_fields[field]
+          valid = variable_struct_exists(record.calendar, key)
+          if (valid) {
+            let value = variable_struct_get(record.calendar, key)
+            valid = is_real(value) and value == floor(value)
+          }
+          field += 1
+        }
+      }
+      if (valid) {
+        let date = record.calendar
+        valid = date.year >= 1 and date.year <= 100000 and date.month >= 1 and date.month <= 12
+            and date.day >= 1 and date.day <= news_month_days(date.year, date.month)
+            and date.minute >= 0 and date.minute <= 1439
+            and string_length(record.title) <= 4096 and string_length(record.text) <= 262144
+            and string_length(record.stamp) <= 80 and string_length(record.result_note) <= 4096
+        let known_category = false
+        field = 1
+        while (field < 6) {
+          if (record.category == valid_categories[field]) {
+            known_category = true
+          }
+          field += 1
+        }
+        valid = valid and known_category
+      }
+      if (valid and characters + string_length(record.text) + string_length(record.title) <= 33554432) {
+        let outcome = record.state
+        let note = record.result_note
+        if (outcome == "pending") {
+          outcome = "expired"
+          note = "Previous session: response is no longer available."
+        }
+        let date = record.calendar
+        let calendar = { year: date.year, month: date.month, day: date.day, minute: date.minute,
+            ordinal: date.year * 372 + (date.month - 1) * 31 + date.day - 1 }
+        let notice = { id: record.id, calendar: calendar, title: record.title, text: record.text,
+            stamp: record.stamp, category: record.category, state: outcome, result_note: note,
+            amy: record.amy == true, invitation: record.invitation == true,
+            phone: record.phone == true, choice: record.choice == true,
+            outing: false, share: false, investment: false, insider: undefined,
+            page: 0, page_count: 1, duration: 1, expires: 0,
+            action: 0, arguments: [], decline: 0, answer_bind: undefined }
+        news_insert_history(notice)
+        multiplayer.news_sequence = max(multiplayer.news_sequence, notice.id)
+        characters += string_length(record.text) + string_length(record.title)
+      } else if (valid) {
+        multiplayer.news_capacity_warning = true
+      }
+    }
+    index -= 1
+  }
+  if (index >= 0) {
+    multiplayer.news_capacity_warning = true
+  }
+  if (variable_struct_exists(state, "sequence") and is_real(state.sequence)
+      and state.sequence >= multiplayer.news_sequence and state.sequence <= 9007199254740000
+      and state.sequence == floor(state.sequence)) {
+    multiplayer.news_sequence = state.sequence
+  }
+  news_prune_history()
+}
+
+news_color = fun (name, fallback) {
+  if (variable_global_exists(name)) {
+    let value = variable_global_get(name)
+    if (is_real(value)) {
+      return value
+    }
+  }
+  return fallback
+}
+
+draw_news_arc = fun (x, y, remaining, thickness) {
+  let segment = 0
+  while (segment < ceil(32 * remaining)) {
+    let start = pi / 2 - segment * 2 * pi / 32
+    let end = pi / 2 - min(segment + 1, 32 * remaining) * 2 * pi / 32
+    draw_line_width(x + 4.5 * cos(start), y - 4.5 * sin(start), x + 4.5 * cos(end), y - 4.5 * sin(end), thickness)
+    segment += 1
+  }
+}
+
+draw_news_cooldown = fun (x, y, remaining) {
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  x = round(x)
+  y = round(y)
+  draw_set_alpha(alpha * 0.16)
+  draw_news_arc(x, y, 1, 1.4)
+  draw_set_color(news_color("color2", make_color_rgb(0, 48, 59)))
+  draw_set_alpha(alpha * 0.45)
+  draw_news_arc(x + 0.25, y + 0.25, remaining, 1.8)
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+  draw_news_arc(x, y, remaining, 1.6)
+}
+
+multiplayer_toolbar_visible = fun () {
+  -- These are the verified main HUD rooms. Private game rooms own their
+  -- bottom controls; never paint or consume toolbar input over those games.
+  if (!variable_global_exists("stonks_mp_native_room_name")) {
+    return true
+  }
+  let current_room = variable_global_get("stonks_mp_native_room_name")
+  return current_room == "RoomMain" or current_room == "r_city"
+}
+
+multiplayer_toolbar_data = fun (control) {
+  let native_labels = variable_instance_get(control, "txtmenu")
+  let labels = array_create(array_length(native_labels))
+  array_copy(labels, 0, native_labels, 0, array_length(native_labels))
+  let count = min(array_length(labels), variable_instance_get(control, "maxmenu"))
+  let vacation = variable_global_exists("otpuskdays") and is_real(global.otpuskdays) and global.otpuskdays > 0
+  if (vacation) {
+    count = min(count, 6)
+  }
+  if (array_length(labels) > 4) {
+    let facilities = txt(31)
+    let fishing = txt(3362)
+    if (is_callable(txt_cached)) {
+      facilities = txt_cached(31)
+      fishing = txt_cached(3362)
+    }
+    let replacement = facilities
+    if (vacation and variable_global_exists("fishing_times") and is_real(global.fishing_times) and global.fishing_times > 0) {
+      replacement = fishing
+    }
+    -- Keep native keyboard/gamepad prefixes and localization intact.
+    if (string_pos(facilities, labels[4]) > 0) {
+      labels[4] = string_replace_all(labels[4], facilities, replacement)
+    } else if (string_pos(fishing, labels[4]) > 0) {
+      labels[4] = string_replace_all(labels[4], fishing, replacement)
+    }
+  }
+  return { labels: labels, count: count }
+}
+
+draw_host_notice = fun () {
+  if (!multiplayer_toolbar_visible() or !host_world_active() or !multiplayer.events_open
+      or is_undefined(multiplayer.events_selected)) {
+    return
+  }
+  let notice = multiplayer.events_selected
+  let camera = view_get_camera(0)
+  let origin_x = camera_get_view_x(camera)
+  let origin_y = camera_get_view_y(camera)
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let horizontal = draw_get_halign()
+  let vertical = draw_get_valign()
+  draw_set_halign(fa_left)
+  draw_set_valign(fa_top)
+  draw_set_alpha(1)
+  let ink = news_color("color2", make_color_rgb(0, 48, 59))
+  draw_set_color(ink)
+  let sender = notice.category
+  if (notice.amy) {
+    sender = "Amy"
+  }
+  draw_text(origin_x + 172, origin_y + 54, "From: " + sender)
+  draw_text(origin_x + 172, origin_y + 67, short_title_note("Subject: " + notice.title, 308))
+  draw_text(origin_x + 172, origin_y + 80, "Date: " + notice.stamp)
+  let status = notice.state
+  if (news_pending(notice)) {
+    status = "Awaiting response"
+    if (!notice.choice) {
+      status = "Unread"
+    }
+    draw_news_cooldown(origin_x + 486, origin_y + 58,
+        clamp((notice.expires - get_timer()) / notice.duration, 0, 1))
+  }
+  draw_text(origin_x + 172, origin_y + 93, "Status: " + status)
+  draw_line(origin_x + 168, origin_y + 105, origin_x + 494, origin_y + 105)
+  let renderer = scribble(notice.text).starting_format(font_get_name(draw_get_font()), ink).wrap(314, 110, false).align(fa_left, fa_top)
+  notice.page_count = renderer.get_page_count()
+  notice.page = min(notice.page, max(0, notice.page_count - 1))
+  renderer.page(notice.page).draw(origin_x + 172, origin_y + 110)
+  draw_set_color(ink)
+  if (notice.result_note != "") {
+    draw_text(origin_x + 172, origin_y + 225, short_title_note(notice.result_note, 314))
+  }
+  if (news_pending(notice)) {
+    if (notice.choice) {
+      let yes = "Yes"
+      let no = "No"
+      if (notice.phone) {
+        yes = "Answer"
+        no = "Hang up"
+      }
+      draw_text(origin_x + 172, origin_y + 244, "[" + yes + "]")
+      draw_text(origin_x + 242, origin_y + 244, "[" + no + "]")
+    } else {
+      draw_text(origin_x + 172, origin_y + 244, "[OK]")
+    }
+  } else {
+    draw_text(origin_x + 172, origin_y + 244, "Archived")
+  }
+  if (notice.page_count > 1) {
+    draw_text(origin_x + 358, origin_y + 244, "[<]")
+    draw_text(origin_x + 388, origin_y + 244, string(notice.page + 1) + "/" + string(notice.page_count))
+    draw_text(origin_x + 466, origin_y + 244, "[>]")
+  }
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+  draw_set_halign(horizontal)
+  draw_set_valign(vertical)
+}
+
+draw_news_panel = fun (left, top, right, bottom) {
+  draw_set_color(news_color("color1", make_color_rgb(241, 242, 218)))
+  draw_roundrect(left, top, right, bottom, false)
+  draw_set_color(news_color("color4", make_color_rgb(255, 119, 119)))
+  draw_roundrect(left, top, right, bottom, true)
+  draw_set_color(news_color("color2", make_color_rgb(0, 48, 59)))
+}
+
+pending_phone_notice = fun () {
+  let index = array_length(multiplayer.event_history) - 1
+  while (index >= 0) {
+    let notice = multiplayer.event_history[index]
+    if (notice.phone and notice.state == "pending" and get_timer() < notice.expires) {
+      return notice
+    }
+    index -= 1
+  }
+  return undefined
+}
+
+draw_incoming_phone = fun () {
+  if (!host_world_active()) {
+    return
+  }
+  let notice = pending_phone_notice()
+  if (is_undefined(notice)) {
+    return
+  }
+  let camera = view_get_camera(0)
+  let x = camera_get_view_x(camera) + 338
+  let y = camera_get_view_y(camera) + 20
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let horizontal = draw_get_halign()
+  let vertical = draw_get_valign()
+  draw_set_alpha(1)
+  draw_set_halign(fa_left)
+  draw_set_valign(fa_top)
+  draw_news_panel(x, y, x + 128, y + 29)
+  draw_text(x + 5, y + 3, "Call: " + string_copy(notice.title, 1, 14))
+  draw_news_cooldown(x + 119, y + 8, clamp((notice.expires - get_timer()) / notice.duration, 0, 1))
+  draw_set_color(news_color("color3", make_color_rgb(255, 206, 150)))
+  draw_rectangle(x + 3, y + 15, x + 62, y + 27, false)
+  draw_set_color(news_color("color4", make_color_rgb(255, 119, 119)))
+  draw_rectangle(x + 65, y + 15, x + 125, y + 27, false)
+  draw_set_color(news_color("color2", make_color_rgb(0, 48, 59)))
+  -- Simple handset silhouettes avoid font-dependent phone glyphs.
+  draw_line_width(x + 7, y + 18, x + 11, y + 23, 2)
+  draw_line_width(x + 11, y + 23, x + 15, y + 18, 2)
+  draw_line_width(x + 69, y + 23, x + 73, y + 18, 2)
+  draw_line_width(x + 73, y + 18, x + 77, y + 23, 2)
+  draw_text(x + 19, y + 17, "Answer")
+  draw_text(x + 81, y + 17, "Hang up")
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+  draw_set_halign(horizontal)
+  draw_set_valign(vertical)
+}
+
+draw_host_events = fun () {
+  if (!multiplayer_toolbar_visible()) {
+    multiplayer.events_open = false
+    multiplayer.events_selected = undefined
+    return
+  }
+  if (!host_world_active() or is_undefined(mods_get_date())) {
+    return
+  }
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let horizontal = draw_get_halign()
+  let vertical = draw_get_valign()
+  draw_set_halign(fa_left)
+  draw_set_valign(fa_top)
+  draw_set_alpha(1)
+  let camera = view_get_camera(0)
+  let origin_x = camera_get_view_x(camera)
+  let origin_y = camera_get_view_y(camera)
+  let width = display_get_gui_width()
+  let bottom = display_get_gui_height() - 2
+  let paper = news_color("color1", make_color_rgb(241, 242, 218))
+  let ink = news_color("color2", make_color_rgb(0, 48, 59))
+  let accent = news_color("color4", make_color_rgb(255, 119, 119))
+  let control = instance_find(asset_get_index("o_control"), 0)
+  let toolbar = news_toolbar_layout(control)
+  let labels = toolbar.labels
+  let count = toolbar.count
+  let news_right = toolbar.right
+  let button_width = toolbar.button_width
+  let hover_x = device_mouse_x_to_gui(0)
+  let hover_y = device_mouse_y_to_gui(0)
+  let over_toolbar = hover_y >= 270 and hover_y <= bottom
+  draw_set_color(ink)
+  draw_rectangle(origin_x, origin_y + 266, origin_x + width, origin_y + display_get_gui_height(), false)
+  draw_set_color(paper)
+  draw_rectangle(origin_x + 6, origin_y + 270, origin_x + width - 6, origin_y + bottom, false)
+  if (multiplayer.events_open or (over_toolbar and hover_x >= 6 and hover_x <= news_right)) {
+    draw_set_color(accent)
+    draw_rectangle(origin_x + 6, origin_y + 270, origin_x + news_right, origin_y + bottom, false)
+  }
+  draw_set_color(ink)
+  draw_text(origin_x + 10, origin_y + 271, toolbar.label)
+  let button = 0
+  while (button < count) {
+    let left = news_right + button * button_width
+    if ((!multiplayer.events_open and global.vybrano == button + 1)
+        or (over_toolbar and hover_x > left and hover_x <= left + button_width)) {
+      draw_set_color(accent)
+      draw_rectangle(origin_x + left, origin_y + 270, origin_x + left + button_width, origin_y + bottom, false)
+    }
+    draw_set_color(ink)
+    draw_line(origin_x + left, origin_y + 270, origin_x + left, origin_y + bottom)
+    let scale = min(1, (button_width - 6) / max(1, string_width(labels[button])))
+    draw_text_transformed(origin_x + left + 3, origin_y + 271, labels[button], scale, 1, 0)
+    if (button == 1 and !multiplayer.events_open and global.vybrano == 2
+        and variable_instance_exists(control, "chart_type")) {
+      let selected_chart = variable_instance_get(control, "chart_type")
+      let dot = 0
+      while (dot < 3) {
+        draw_circle(origin_x + left + button_width - 14 + dot * 4,
+            origin_y + bottom - 3, 1.1, selected_chart != dot)
+        dot += 1
+      }
+    }
+    button += 1
+  }
+  if (multiplayer.events_open) {
+    draw_set_color(ink)
+    draw_rectangle(origin_x + 6, origin_y + 22, origin_x + width - 6, origin_y + 266, false)
+    draw_news_panel(origin_x + 12, origin_y + 28, origin_x + 500, origin_y + 45)
+    draw_text(origin_x + 20, origin_y + 32, "NEWS MAIL")
+    draw_text(origin_x + 180, origin_y + 32, string(multiplayer.news_active_count) + " current")
+    draw_text(origin_x + 474, origin_y + 32, "[x]")
+    draw_news_panel(origin_x + 12, origin_y + 49, origin_x + 154, origin_y + 140)
+    draw_news_panel(origin_x + 12, origin_y + 144, origin_x + 154, origin_y + 262)
+    draw_news_panel(origin_x + 162, origin_y + 49, origin_x + 500, origin_y + 262)
+    let categories = news_categories()
+    let category_index = 0
+    while (category_index < array_length(categories)) {
+      let category = categories[category_index]
+      let top = 53 + category_index * 12
+      if (multiplayer.events_category == category
+          or (hover_x >= 14 and hover_x <= 152 and hover_y >= top and hover_y < top + 11)) {
+        draw_set_color(accent)
+        draw_rectangle(origin_x + 14, origin_y + top, origin_x + 152, origin_y + top + 11, false)
+      }
+      let count = 0
+      let history_index = 0
+      while (history_index < array_length(multiplayer.event_history)) {
+        if (news_matches_category(multiplayer.event_history[history_index], category)) {
+          count += 1
+        }
+        history_index += 1
+      }
+      draw_set_color(ink)
+      draw_text(origin_x + 20, origin_y + top + 1, category + " (" + string(count) + ")")
+      category_index += 1
+    }
+    let items = filtered_news()
+    let total = array_length(items)
+    multiplayer.events_page = min(multiplayer.events_page, max(0, ceil(total / 4) - 1))
+    draw_text(origin_x + 20, origin_y + 148, "DATE / SUBJECT")
+    draw_line(origin_x + 16, origin_y + 158, origin_x + 150, origin_y + 158)
+    if (total == 0) {
+      draw_text(origin_x + 20, origin_y + 166, "No messages.")
+    }
+    let row = 0
+    while (row < 4) {
+      let index = multiplayer.events_page * 4 + row
+      if (index < total) {
+        let event = items[index]
+        let top = 160 + row * 21
+        if (event == multiplayer.events_selected
+            or (hover_x >= 14 and hover_x <= 152 and hover_y >= top and hover_y < top + 21)) {
+          draw_set_color(accent)
+          draw_rectangle(origin_x + 14, origin_y + top, origin_x + 152, origin_y + top + 21, false)
+        }
+        draw_set_color(ink)
+        let marker = ""
+        if (news_pending(event)) {
+          marker = "* "
+        }
+        draw_text(origin_x + 20, origin_y + top + 1, short_title_note(marker + event.title, 126))
+        draw_text(origin_x + 20, origin_y + top + 11, string_copy(event.stamp, 6, 5))
+      }
+      row += 1
+    }
+    draw_text(origin_x + 20, origin_y + 248, "[<] " + string(multiplayer.events_page + 1)
+        + "/" + string(max(1, ceil(total / 4))) + " [>]")
+    if (is_undefined(multiplayer.events_selected)) {
+      draw_text(origin_x + 172, origin_y + 60, "Select a message.")
+      draw_text(origin_x + 172, origin_y + 80, "Expired keeps the last 3 months.")
+      if (multiplayer.news_capacity_warning) {
+        draw_text(origin_x + 172, origin_y + 100, "Archive safety limit reached.")
+      }
+    }
+    -- The native cursor draws its tooltip after this News screen. Suppress
+    -- Home's hover presentation without touching input or world pause flags.
+    let cursor = instance_find(asset_get_index("o_cursor"), 0)
+    if (instance_exists(cursor) and variable_instance_exists(cursor, "toolshow")) {
+      variable_instance_set(cursor, "toolshow", 0)
+    }
+  }
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+  draw_set_halign(horizontal)
+  draw_set_valign(vertical)
+}
+
+input_host_events = fun () {
+  if (!host_world_active()) {
+    return
+  }
+  let x = device_mouse_x_to_gui(0)
+  let y = device_mouse_y_to_gui(0)
+  if (!mouse_check_button_pressed(mb_left)) {
+    -- Native widgets may also inspect held input. A drag over the mail reader
+    -- belongs to this screen, including the frames after its first click.
+    if (multiplayer.events_open and mouse_check_button(mb_left)
+        and x >= 6 and x <= display_get_gui_width() - 6 and y >= 22 and y <= 266) {
+      mouse_clear(mb_left)
+    }
+    return
+  }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  let toolbar = news_toolbar_layout(control)
+  let phone = pending_phone_notice()
+  if (!is_undefined(phone) and x >= 338 and x <= 466 and y >= 20 and y <= 49) {
+    mouse_clear(mb_left)
+    if (y >= 35 and y <= 47 and ((x >= 341 and x <= 400) or (x >= 403 and x <= 463))) {
+      resolve_news_choice(phone, x <= 400)
+    }
+  } else if (!multiplayer_toolbar_visible()) {
+    -- Incoming calls retain their own controls above; minigame controls below
+    -- receive the original click unchanged.
+    return
+  } else if (x >= 6 and x <= toolbar.right and y >= 270 and y <= display_get_gui_height() - 2) {
+    mouse_clear(mb_left)
+    multiplayer.events_open = !multiplayer.events_open
+    multiplayer.events_selected = undefined
+    multiplayer.events_page = 0
+  } else if (x > toolbar.right and x <= display_get_gui_width() - 6 and y >= 270 and y <= display_get_gui_height() - 2) {
+    mouse_clear(mb_left)
+    let count = toolbar.count
+    let index = floor((x - toolbar.right) / toolbar.button_width)
+    variable_instance_set(control, "vybr", 1 + min(count - 1, index))
+    multiplayer.events_open = false
+    multiplayer.events_selected = undefined
+  } else if (multiplayer.events_open and x >= 6 and x <= display_get_gui_width() - 6 and y >= 22 and y <= 266) {
+    mouse_clear(mb_left)
+    if (x >= 468 and x <= 496 and y >= 28 and y <= 45) {
+      multiplayer.events_open = false
+      multiplayer.events_selected = undefined
+    } else if (x >= 14 and x <= 152) {
+      if (y >= 53 and y < 137) {
+        let categories = news_categories()
+        multiplayer.events_category = categories[min(6, floor((y - 53) / 12))]
+        multiplayer.events_selected = undefined
+        multiplayer.events_page = 0
+      } else if (y >= 160 and y < 244) {
+        let items = filtered_news()
+        let index = multiplayer.events_page * 4 + floor((y - 160) / 21)
+        if (index < array_length(items)) {
+          multiplayer.events_selected = items[index]
+        }
+      } else if (y >= 246 and y <= 260) {
+        if (x < 55) {
+          multiplayer.events_page = max(0, multiplayer.events_page - 1)
+        } else {
+          multiplayer.events_page = min(max(0, ceil(array_length(filtered_news()) / 4) - 1), multiplayer.events_page + 1)
+        }
+      }
+    } else if (!is_undefined(multiplayer.events_selected) and y >= 240 and y <= 260) {
+      let notice = multiplayer.events_selected
+      if (x >= 172 and x <= 314 and news_pending(notice)) {
+        if (notice.choice) {
+          if (x <= 230 or x >= 242) {
+            resolve_news_choice(notice, x <= 230)
+          }
+        } else if (x <= 214) {
+          notice.state = "acknowledged"
+          multiplayer.news_dirty = true
+          let index = array_length(multiplayer.notices) - 1
+          while (index >= 0) {
+            if (multiplayer.notices[index] == notice) {
+              array_delete(multiplayer.notices, index, 1)
+            }
+            index -= 1
+          }
+          multiplayer.events_selected = undefined
+        }
+      } else if ((x >= 354 and x <= 384) or (x >= 462 and x <= 494)) {
+        if (x < 384) {
+          notice.page = max(0, notice.page - 1)
+        } else {
+          notice.page = min(max(0, notice.page_count - 1), notice.page + 1)
+        }
+      }
+    }
+  }
+}
+
+capture_host_speed_inputs = fun () {
+  if (!host_world_active() or is_undefined(mods_get_date())) {
+    return
+  }
+  if (variable_global_exists("stonks_mp_native_speed_controls_suppressed")
+      and variable_global_get("stonks_mp_native_speed_controls_suppressed") == 1) {
+    -- Native policy disables only the clock controls. Leave Space/gamepad input
+    -- available to shops, native menus and private scenes.
+    keep_host_clock_at_normal_speed()
+    return
+  }
+  if (keyboard_check_pressed(vk_space)) {
+    keyboard_clear(vk_space)
+  }
+  if (mouse_check_button_pressed(mb_left)) {
+    let x = device_mouse_x_to_gui(0)
+    let y = device_mouse_y_to_gui(0)
+    if (x >= 99 and x <= 137 and y >= 3 and y <= 15) {
+      mouse_clear(mb_left)
+    }
+  }
+  keep_host_clock_at_normal_speed()
+}
+
+reload_development_mod = fun () {
+  write_probe("dev reload started")
+  let popup_index = instance_number(asset_get_index("o_window_q")) - 1
+  while (popup_index >= 0) {
+    let popup = instance_find(asset_get_index("o_window_q"), popup_index)
+    variable_instance_set(popup, "mp_news_dispatched", false)
+    popup_index -= 1
+  }
+  close_session("Session closed for reload.")
+  close_loopback_probe()
+  let title_layer = layer_get_id("STONKS Multiplayer Prototype")
+  if (title_layer != -1) {
+    layer_script_end(title_layer, -1)
+    layer_destroy(title_layer)
+  }
+  mods_refresh_from_disk()
+  let metadata = mods_get_metadata("mods/stonks_multiplayer.meow")
+  if (is_undefined(metadata) or !metadata.enabled or metadata.broken) {
+    write_probe("dev reload failed")
+  } else {
+    write_probe("dev reload finished")
+  }
+}
+
+capture_public_market = fun () {
+  let date = mods_get_date()
+  if (is_undefined(date) or !is_real(global.numberofcompany)) {
+    return undefined
+  }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control) or !variable_instance_exists(control, "onlyload")) {
+    return undefined
+  }
+  let replay = variable_instance_get(control, "onlyload")
+  if (!is_real(replay) or replay >= 0) {
+    return undefined
+  }
+  if (!is_array(global.company_liq) or !is_array(global.company_name)
+      or !is_array(global.company_price) or !is_array(global.company_stockprice)) {
+    return undefined
+  }
+  let count = min(30, global.numberofcompany, array_length(global.company_liq),
+      array_length(global.company_name), array_length(global.company_price),
+      array_length(global.company_stockprice))
+  let companies = []
+  let slot = 0
+  while (slot < count) {
+    if (global.company_liq[slot] != 1 and is_string(global.company_name[slot])) {
+      array_push(companies, {
+        id: string(slot) + "/" + string(multiplayer.company_generations[slot]),
+        name: string_copy(global.company_name[slot], 1, 96),
+        report_price: global.company_price[slot],
+        capitalization: global.company_stockprice[slot]
+      })
+    }
+    slot += 1
+  }
+  return {
+    revision: multiplayer.next_world_revision,
+    date: {
+      year: date.year,
+      month: date.month,
+      day: date.day,
+      day_of_week: date.day_of_week,
+      hour: date.hour
+    },
+    indicators: {
+      market: global.rynochek,
+      trend: global.trend,
+      inflation: global.inflation
+    },
+    companies: companies
+  }
+}
+
+publish_public_market = fun () {
+  let snapshot = capture_public_market()
+  if (is_undefined(snapshot)) {
+    write_probe("market capture is waiting for game data")
+    return
+  }
+  multiplayer.live_world = snapshot
+  multiplayer.next_world_revision += 1
+  if (multiplayer.session_role == "host" and multiplayer.session_ready) {
+    send_session_packet({ kind: "world", snapshot: snapshot })
+  }
+  let payload = json_stringify(snapshot)
+  write_probe("market revision " + string(snapshot.revision)
+      + " date " + string(snapshot.date.year) + "-" + string(snapshot.date.month)
+      + "-" + string(snapshot.date.day) + " companies " + string(array_length(snapshot.companies))
+      + " bytes " + string(string_byte_length(payload)) + " digest " + sha1_string_utf8(payload))
+}
+
+close_session = fun (note) {
+  if (multiplayer.native_mode) {
+    send_native_command("stop")
+    variable_global_set("stonks_mp_native_world", "")
+    variable_global_set("stonks_mp_native_invite", "")
+    multiplayer.native_mode = false
+    multiplayer.native_copy_requested = false
+    multiplayer.native_edit_field = ""
+  }
+  let socket = multiplayer.session_socket
+  let receive = multiplayer.session_receive
+  multiplayer.session_socket = -1
+  multiplayer.session_receive = -1
+  multiplayer.session_role = ""
+  multiplayer.session_ready = false
+  multiplayer.session_end = false
+  multiplayer.session_ticket = ""
+  multiplayer.session_size = 0
+  multiplayer.session_host_seen = 0
+  multiplayer.guest_world = undefined
+  multiplayer.session_note = note
+  if (socket >= 0) {
+    do {
+      multiplayer.session_wrapper.remove_async_networking_callback(on_session_event)
+    } catch error {
+      write_probe("session callback cleanup failed")
+    }
+    network_destroy(socket)
+  }
+  multiplayer.session_wrapper = undefined
+  if (receive >= 0) {
+    buffer_delete(receive)
+  }
+}
+
+reject_session = fun (note) {
+  multiplayer.session_note = note
+  multiplayer.session_end = true
+}
+
+send_session_packet = fun (packet) {
+  if (multiplayer.native_mode) {
+    if (packet.kind == "world" and multiplayer.session_role == "host" and multiplayer.session_ready) {
+      let serialized = json_stringify(packet.snapshot)
+      if (string_byte_length(serialized) <= 65516) {
+        variable_global_set("stonks_mp_native_public_revision", packet.snapshot.revision)
+        variable_global_set("stonks_mp_native_public_world", serialized)
+      } else {
+        reject_session("Host market snapshot was too large.")
+      }
+    }
+    return
+  }
+  let text = json_stringify(packet)
+  let size = string_byte_length(text) + 1
+  if (size > 8192 or multiplayer.session_socket < 0) {
+    reject_session("Could not send session data.")
+    return
+  }
+  let send = buffer_create(size, buffer_fixed, 1)
+  buffer_write(send, buffer_string, text)
+  let sent = network_send_raw(multiplayer.session_socket, send, size)
+  buffer_delete(send)
+  if (sent != size) {
+    reject_session("The session connection closed.")
+  }
+}
+
+valid_session_snapshot = fun (snapshot) {
+  if (!is_struct(snapshot) or !is_struct(snapshot.date) or !is_array(snapshot.companies)
+      or !is_real(snapshot.revision) or snapshot.revision < 1 or snapshot.revision != floor(snapshot.revision)) {
+    return false
+  }
+  let date = snapshot.date
+  if (!is_real(date.year) or !is_real(date.month) or !is_real(date.day)
+      or date.month < 1 or date.month > 12 or date.day < 1 or date.day > 31
+      or array_length(snapshot.companies) > 30) {
+    return false
+  }
+  let index = 0
+  while (index < array_length(snapshot.companies)) {
+    let company = snapshot.companies[index]
+    if (!is_struct(company) or !is_string(company.name) or !is_string(company.id)
+        or !is_real(company.report_price) or !is_real(company.capitalization)) {
+      return false
+    }
+    index += 1
+  }
+  return true
+}
+
+handle_session_packet = fun (packet) {
+  if (!is_struct(packet) or !is_string(packet.kind)) {
+    reject_session("The relay sent invalid data.")
+    return
+  }
+  multiplayer.session_last_seen = get_timer()
+  if (packet.kind == "rejected") {
+    if (packet.code == "host_left") {
+      reject_session("The host left the game.")
+    } else {
+      reject_session("The relay declined the session.")
+    }
+  } else if (packet.kind == "welcome" and !multiplayer.session_ready
+      and packet.role == multiplayer.session_role) {
+    multiplayer.session_ready = true
+    if (packet.role == "host") {
+      multiplayer.session_note = "Hosting. Start or load a save."
+      if (!is_undefined(mods_get_date())) {
+        publish_public_market()
+      }
+    } else {
+      multiplayer.session_note = "Waiting for the host's market."
+    }
+    write_probe("session accepted " + packet.role)
+  } else if (packet.kind == "party" and multiplayer.session_ready and is_real(packet.size)
+      and packet.size >= 1 and packet.size <= 8) {
+    multiplayer.session_size = packet.size
+  } else if (packet.kind == "world" and multiplayer.session_ready and multiplayer.session_role == "guest"
+      and valid_session_snapshot(packet.snapshot)) {
+    let snapshot = packet.snapshot
+    let previous = multiplayer.guest_world
+    if (is_undefined(previous) or snapshot.revision > previous.revision) {
+      multiplayer.guest_world = snapshot
+      multiplayer.session_host_seen = get_timer()
+      multiplayer.session_note = "Connected to the host's market."
+      write_probe("guest market revision " + string(snapshot.revision)
+          + " date " + string(snapshot.date.year) + "-" + string(snapshot.date.month)
+          + "-" + string(snapshot.date.day) + " companies " + string(array_length(snapshot.companies)))
+    }
+  } else if (packet.kind == "host_heartbeat" and multiplayer.session_role == "guest"
+      and multiplayer.session_ready and is_real(packet.revision)) {
+    multiplayer.session_host_seen = get_timer()
+    if (!is_undefined(multiplayer.guest_world)) {
+      multiplayer.session_note = "Connected to the host's market."
+    }
+  } else if (packet.kind != "pong" or !multiplayer.session_ready) {
+    reject_session("The relay sent invalid data.")
+  }
+}
+
+on_session_event = fun (event) {
+  do {
+    if (multiplayer.session_socket < 0 or multiplayer.session_end or !ds_exists(event, ds_type_map)
+        or ds_map_find_value(event, "id") != multiplayer.session_socket) {
+      return
+    }
+    let event_kind = ds_map_find_value(event, "type")
+    if (event_kind == network_type_non_blocking_connect) {
+      if (!ds_map_find_value(event, "succeeded")) {
+        reject_session("Could not reach the local relay.")
+        return
+      }
+      send_session_packet({
+        kind: "hello",
+        protocol: 1,
+        build: "27092142",
+        mod_version: "0.1.0",
+        role: multiplayer.session_role,
+        ticket: multiplayer.session_ticket
+      })
+      multiplayer.session_ticket = ""
+      return
+    }
+    if (event_kind == network_type_disconnect) {
+      reject_session("The session connection closed.")
+      return
+    }
+    if (event_kind != network_type_data) {
+      return
+    }
+    let size = ds_map_find_value(event, "size")
+    let source = ds_map_find_value(event, "buffer")
+    if (!is_real(size) or size < 1 or size > 32768) {
+      reject_session("The relay sent too much data.")
+      return
+    }
+    let index = 0
+    while (index < size and !multiplayer.session_end) {
+      let length = multiplayer.session_length
+      if (length >= 8192) {
+        reject_session("A relay message was too large.")
+        return
+      }
+      let byte = buffer_peek(source, index, buffer_u8)
+      buffer_poke(multiplayer.session_receive, length, buffer_u8, byte)
+      if (byte == 0) {
+        multiplayer.session_length = 0
+        let serialized = buffer_peek(multiplayer.session_receive, 0, buffer_string)
+        handle_session_packet(json_parse(serialized, undefined, true))
+      } else {
+        multiplayer.session_length += 1
+      }
+      index += 1
+    }
+  } catch error {
+    reject_session("The relay sent unreadable data.")
+  }
+}
+
+start_native_session = fun (role) {
+  write_probe("native session validation role=" + role + " current=" + multiplayer.session_role)
+  if (multiplayer.session_role != "") {
+    multiplayer.session_note = "Leave the current session first."
+    return
+  }
+  let port_text = multiplayer.native_port
+  let index = 1
+  while (index <= string_length(port_text)) {
+    if (string_pos(string_char_at(port_text, index), "0123456789") == 0) {
+      multiplayer.session_note = "Enter a numeric port."
+      return
+    }
+    index += 1
+  }
+  if (string_length(port_text) == 0 or string_length(port_text) > 5) {
+    multiplayer.session_note = "Choose port 1 to 65535."
+    return
+  }
+  let port = real(port_text)
+  if (port < 1 or port > 65535) {
+    multiplayer.session_note = "Choose port 1 to 65535."
+    return
+  }
+  write_probe("native session port validated")
+  let command = "host|" + port_text
+  if (role == "guest") {
+    let invite = multiplayer.native_join_credential
+    if (invite == "") {
+      invite = string_lower(clipboard_get_text())
+    }
+    multiplayer.native_join_credential = ""
+    multiplayer.native_edit_original = ""
+    if (!native_hex(invite, 96)) {
+      multiplayer.session_note = "Copy a complete host invite first."
+      return
+    }
+    command = "join|" + multiplayer.native_address + "|" + port_text + "|" + invite
+    invite = ""
+  }
+  multiplayer.native_mode = true
+  multiplayer.native_action_pending = false
+  multiplayer.native_session_id = ""
+  multiplayer.session_role = role
+  multiplayer.session_ready = false
+  multiplayer.guest_world = undefined
+  multiplayer.native_status_seen = ""
+  multiplayer.native_invite_index = 0
+  variable_global_set("stonks_mp_native_world", "")
+  variable_global_set("stonks_mp_native_invite", "")
+  send_native_command(command)
+  write_probe("native session request queued " + string(multiplayer.native_expected_request))
+  command = ""
+  multiplayer.session_note = "Opening native connection..."
+}
+
+step_native_session = fun () {
+  do {
+    if (variable_global_exists("stonks_mp_native_status")) {
+      let serialized = variable_global_get("stonks_mp_native_status")
+      if (is_string(serialized) and serialized != multiplayer.native_status_seen) {
+        let status = json_parse(serialized, undefined, true)
+        if (status.request != multiplayer.native_expected_request) {
+          return
+        }
+        multiplayer.native_status_seen = serialized
+        let was_ready = multiplayer.session_ready
+        multiplayer.session_ready = status.ready
+        multiplayer.session_role = status.role
+        multiplayer.session_size = status.size
+        multiplayer.session_note = status.note
+        if (variable_struct_exists(status, "session") and is_string(status.session) and status.ready) {
+          multiplayer.native_session_id = status.session
+        }
+        if (status.state == "error" or status.state == "disconnected") {
+          reject_session(status.note)
+        } else if (status.ready and !was_ready) {
+          write_probe("native session accepted " + status.role)
+          if (status.role == "host" and !is_undefined(mods_get_date())) {
+            publish_public_market()
+          }
+        }
+      }
+    }
+    if (variable_global_exists("stonks_mp_native_invite")) {
+      let invite = variable_global_get("stonks_mp_native_invite")
+      if (is_string(invite) and invite != "") {
+        variable_global_set("stonks_mp_native_invite", "")
+        if (multiplayer.native_copy_requested and multiplayer.session_role == "host" and native_hex(invite, 96)) {
+          clipboard_set_text(invite)
+          multiplayer.session_note = "Private invite copied."
+        }
+        multiplayer.native_copy_requested = false
+        invite = ""
+      }
+    }
+    if (variable_global_exists("stonks_mp_native_world")) {
+      let serialized = variable_global_get("stonks_mp_native_world")
+      if (is_string(serialized) and serialized != "") {
+        variable_global_set("stonks_mp_native_world", "")
+        let snapshot = json_parse(serialized, undefined, true)
+        let revision = variable_global_get("stonks_mp_native_world_revision")
+        if (multiplayer.session_role != "guest" or !multiplayer.session_ready
+            or !valid_session_snapshot(snapshot) or snapshot.revision != revision) {
+          reject_session("The host sent an invalid market.")
+          return
+        }
+        if (is_undefined(multiplayer.guest_world) or snapshot.revision > multiplayer.guest_world.revision) {
+          multiplayer.guest_world = snapshot
+          multiplayer.session_host_seen = get_timer()
+          multiplayer.session_note = "Connected to the host market."
+          write_probe("native guest market revision " + string(snapshot.revision)
+              + " date " + string(snapshot.date.year) + "-" + string(snapshot.date.month)
+              + "-" + string(snapshot.date.day) + " companies " + string(array_length(snapshot.companies))
+              + " bytes " + string(string_byte_length(serialized)) + " digest " + sha1_string_utf8(serialized))
+        }
+      }
+    }
+    if (variable_global_exists("stonks_mp_native_action_result")) {
+      let action_result = variable_global_get("stonks_mp_native_action_result")
+      if (is_string(action_result) and action_result != "") {
+        variable_global_set("stonks_mp_native_action_result", "")
+        let received = json_parse(action_result, undefined, true)
+        if (is_struct(received) and received.request == multiplayer.native_last_probe_id
+            and variable_struct_exists(received, "session")
+            and received.session == multiplayer.native_last_probe_session) {
+          multiplayer.native_action_pending = false
+          if (variable_struct_exists(received, "result") and is_struct(received.result)
+              and received.result.code == "connection_confirmed") {
+            multiplayer.session_note = "Connection confirmed."
+            write_probe("native action receipt confirmed id=" + string(received.request))
+          } else {
+            multiplayer.session_note = "Action needs reconnection."
+            write_probe("native action outcome unresolved id=" + string(received.request))
+          }
+        }
+      }
+    }
+    if (!is_undefined(multiplayer.guest_world) and get_timer() - multiplayer.session_host_seen > 18000000) {
+      multiplayer.session_note = "Waiting for the host clock."
+    }
+  } catch error {
+    reject_session("Could not read native session data.")
+  }
+}
+
+send_native_probe = fun (retry) {
+  if (!multiplayer.native_mode or multiplayer.session_role != "guest" or !multiplayer.session_ready
+      or multiplayer.native_action_pending) {
+    return
+  }
+  let request = multiplayer.native_last_probe_id
+  if (!native_hex(multiplayer.native_session_id, 32)) {
+    multiplayer.session_note = "Session not ready."
+    return
+  }
+  if (retry and request >= 1 and multiplayer.native_last_probe_session != multiplayer.native_session_id) {
+    multiplayer.session_note = "Previous session has ended."
+    write_probe("native action retry blocked: session changed")
+    return
+  }
+  if (!retry or request < 1) {
+    let previous = 0
+    if (variable_global_exists("stonks_mp_native_action_counter")) {
+      previous = variable_global_get("stonks_mp_native_action_counter")
+    }
+    if (!is_real(previous) or previous < 0 or previous >= 9007199254740991) {
+      multiplayer.session_note = "Action counter unavailable."
+      return
+    }
+    request = previous + 1
+    variable_global_set("stonks_mp_native_action_counter", request)
+  }
+  multiplayer.native_last_probe_id = request
+  multiplayer.native_last_probe_session = multiplayer.native_session_id
+  multiplayer.native_action_pending = true
+  variable_global_set("stonks_mp_native_action_id", request)
+  variable_global_set("stonks_mp_native_action_session", multiplayer.native_session_id)
+  variable_global_set("stonks_mp_native_action_payload", json_stringify({kind: "probe"}))
+  multiplayer.session_note = "Checking connection..."
+  write_probe("native action probe submitted id=" + string(request))
+}
+
+start_session = fun (role) {
+  let native_ready = native_session_available()
+  write_probe("session route v2 " + role + " native=" + string(native_ready)
+      + " requested=" + string(native_session_requested))
+  if (native_ready == 1) {
+    write_probe("session native branch entered")
+    do {
+      start_native_session(role)
+    } catch error {
+      multiplayer.session_note = "Could not prepare native connection."
+      write_probe("native session preparation failed")
+    }
+  } else if (native_session_requested == 1) {
+    multiplayer.session_note = "Native bridge unavailable."
+    write_probe("session native unavailable")
+  } else {
+  write_probe("session legacy branch entered")
+  do {
+    close_session("Copy your relay ticket first.")
+    let ticket = clipboard_get_text()
+    if (!is_string(ticket) or string_length(ticket) != 32) {
+      return
+    }
+    let index = 1
+    let hex = "0123456789abcdef"
+    while (index <= 32) {
+      if (string_pos(string_char_at(ticket, index), hex) <= 0) {
+        return
+      }
+      index += 1
+    }
+    let socket = network_create_socket(network_socket_tcp)
+    if (socket < 0) {
+      reject_session("Could not create a connection.")
+      return
+    }
+    multiplayer.session_socket = socket
+    multiplayer.session_receive = buffer_create(8192, buffer_fixed, 1)
+    multiplayer.session_wrapper = new AsyncWrapper()
+    multiplayer.session_wrapper.add_async_networking_callback(on_session_event, socket)
+    multiplayer.session_ticket = ticket
+    multiplayer.session_role = role
+    multiplayer.session_length = 0
+    multiplayer.session_last_seen = get_timer()
+    multiplayer.session_next_ping = multiplayer.session_last_seen + 5000000
+    multiplayer.session_note = "Connecting to the local relay..."
+    if (network_connect_raw_async(socket, "127.0.0.1", 49311) < 0) {
+      reject_session("Could not reach the local relay.")
+    }
+  } catch error {
+    reject_session("Could not open the multiplayer session.")
+  }
+  }
+}
+
+step_session = fun () {
+  if (multiplayer.session_end) {
+    multiplayer.session_end = false
+    write_probe("session closed: " + multiplayer.session_note)
+    close_session(multiplayer.session_note)
+  }
+  if (multiplayer.native_mode) {
+    step_native_session()
+    return
+  }
+  if (multiplayer.session_socket < 0) {
+    return
+  }
+  let time = get_timer()
+  if ((!multiplayer.session_ready and time - multiplayer.session_last_seen > 6000000)
+      or time - multiplayer.session_last_seen > 18000000) {
+    reject_session("The relay connection timed out.")
+  } else if (multiplayer.session_ready and time >= multiplayer.session_next_ping) {
+    multiplayer.session_next_ping = time + 5000000
+    send_session_packet({ kind: "ping" })
+  }
+  if (!is_undefined(multiplayer.guest_world) and time - multiplayer.session_host_seen > 18000000) {
+    multiplayer.session_note = "Waiting for the host's clock."
+  }
+}
+
+mp_setup_get_text = fun (field) {
+  if (field == "address") {
+    return multiplayer.native_address
+  }
+  if (field == "port") {
+    return multiplayer.native_port
+  }
+  if (field == "invite") {
+    return multiplayer.native_join_credential
+  }
+  return variable_struct_get(multiplayer.setup_draft, field)
+}
+
+mp_setup_text_valid = fun (field, text) {
+  if (!is_string(text)) {
+    return false
+  }
+  let maximum = 24
+  let allowed = ""
+  if (field == "address") {
+    maximum = 15
+    allowed = "0123456789."
+  } else if (field == "port") {
+    maximum = 5
+    allowed = "0123456789"
+  } else if (field == "invite") {
+    maximum = 96
+    allowed = "0123456789abcdefABCDEF"
+  } else if (field == "companies") {
+    maximum = 2
+    allowed = "0123456789"
+  } else if (field == "starting_cash") {
+    maximum = 10
+    allowed = "0123456789"
+  } else if (field != "player_name" and field != "game_name") {
+    return false
+  }
+  if (string_length(text) > maximum) {
+    return false
+  }
+  let index = 1
+  while (index <= string_length(text)) {
+    let character = string_char_at(text, index)
+    if (allowed != "") {
+      if (string_pos(character, allowed) == 0) {
+        return false
+      }
+    } else if (ord(character) < 32 or ord(character) == 127 or character == "|") {
+      return false
+    }
+    index += 1
+  }
+  return true
+}
+
+mp_setup_set_text = fun (field, value) {
+  if (!mp_setup_text_valid(field, value)) {
+    return
+  }
+  if (field == "address") {
+    multiplayer.native_address = value
+  } else if (field == "port") {
+    multiplayer.native_port = value
+  } else if (field == "invite") {
+    multiplayer.native_join_credential = string_lower(value)
+  } else {
+    variable_struct_set(multiplayer.setup_draft, field, value)
+    mp_setup_save_draft()
+  }
+}
+
+begin_native_edit = fun (field) {
+  mp_setup_ensure()
+  if (multiplayer.session_role != "") {
+    multiplayer.session_note = "Leave before changing the setup."
+    return
+  }
+  multiplayer.native_edit_field = field
+  multiplayer.native_edit_original = mp_setup_get_text(field)
+  multiplayer.native_edit_replace = true
+}
+
+mp_title_fields = fun () {
+  if (multiplayer.title_page == "join") {
+    return ["player_name", "address", "port", "invite"]
+  }
+  if (multiplayer.title_page == "rules") {
+    return ["companies", "starting_cash"]
+  }
+  return ["player_name", "game_name", "port"]
+}
+
+mp_title_next_field = fun (field) {
+  let fields = mp_title_fields()
+  let index = 0
+  while (index < array_length(fields)) {
+    if (fields[index] == field) {
+      begin_native_edit(fields[(index + 1) % array_length(fields)])
+      return
+    }
+    index += 1
+  }
+  begin_native_edit(fields[0])
+}
+
+input_native_edit = fun () {
+  let field = multiplayer.native_edit_field
+  if (field == "") {
+    return false
+  }
+  let text = mp_setup_get_text(field)
+  if (keyboard_check_pressed(vk_escape)) {
+    keyboard_clear(vk_escape)
+    mp_setup_set_text(field, multiplayer.native_edit_original)
+    multiplayer.native_edit_field = ""
+    multiplayer.native_edit_original = ""
+    return true
+  }
+  if (keyboard_check_pressed(vk_enter) or mouse_check_button_pressed(mb_left)) {
+    keyboard_clear(vk_enter)
+    multiplayer.native_edit_field = ""
+    multiplayer.native_edit_original = ""
+    return !mouse_check_button_pressed(mb_left)
+  }
+  if (keyboard_check_pressed(vk_tab)) {
+    keyboard_clear(vk_tab)
+    multiplayer.native_edit_original = ""
+    mp_title_next_field(field)
+    return true
+  }
+  if (keyboard_check(vk_control) and keyboard_check_pressed(ord("V"))) {
+    keyboard_clear(ord("V"))
+    let pasted = clipboard_get_text()
+    if (mp_setup_text_valid(field, pasted)) {
+      text = pasted
+      multiplayer.native_edit_replace = false
+    } else {
+      multiplayer.session_note = "That text does not fit this field."
+    }
+  } else {
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    let shift = keyboard_check(vk_shift)
+    let character = ""
+    let key = ord("A")
+    while (key <= ord("Z")) {
+      if (keyboard_check_pressed(key)) {
+        keyboard_clear(key)
+        character += string_char_at(letters, key - ord("A") + 1)
+      }
+      key += 1
+    }
+    if (shift) {
+      character = string_upper(character)
+    }
+    let digit = 0
+    while (digit < 10) {
+      if (keyboard_check_pressed(ord("0") + digit) or keyboard_check_pressed(96 + digit)) {
+        keyboard_clear(ord("0") + digit)
+        keyboard_clear(96 + digit)
+        character += string(digit)
+      }
+      digit += 1
+    }
+    if (keyboard_check_pressed(vk_space)) {
+      keyboard_clear(vk_space)
+      character += " "
+    }
+    if (keyboard_check_pressed(190) or keyboard_check_pressed(110)) {
+      keyboard_clear(190)
+      keyboard_clear(110)
+      character += "."
+    }
+    if (keyboard_check_pressed(189) or keyboard_check_pressed(109)) {
+      keyboard_clear(189)
+      keyboard_clear(109)
+      character += "-"
+    }
+    if (keyboard_check_pressed(222)) {
+      keyboard_clear(222)
+      character += "'"
+    }
+    if (character != "") {
+      let candidate = text + character
+      if (multiplayer.native_edit_replace) {
+        candidate = character
+      }
+      if (mp_setup_text_valid(field, candidate)) {
+        text = candidate
+        multiplayer.native_edit_replace = false
+      }
+    }
+  }
+  if (keyboard_check_pressed(vk_backspace)) {
+    keyboard_clear(vk_backspace)
+    if (multiplayer.native_edit_replace) {
+      text = ""
+      multiplayer.native_edit_replace = false
+    } else {
+      text = string_copy(text, 1, max(0, string_length(text) - 1))
+    }
+  }
+  mp_setup_set_text(field, text)
+  keyboard_clear(vk_up)
+  keyboard_clear(vk_down)
+  keyboard_clear(vk_left)
+  keyboard_clear(vk_right)
+  return true
+}
+
+mp_title_native_row_input = fun () {
+  install_native_multiplayer_item()
+  let menu = title_menu_instance()
+  if (!instance_exists(menu) or multiplayer.native_menu_index < 0
+      or !variable_instance_exists(menu, "menunow") or !variable_instance_exists(menu, "newgamemenu")
+      or (variable_instance_get(menu, "menunow") != 1 and variable_instance_get(menu, "menunow") != 2)
+      or variable_instance_get(menu, "newgamemenu") != 0) {
+    return false
+  }
+  -- Use the actual right-pane rectangle exported after native layout/tweening.
+  -- Native mouse selection only focuses that row; consume this custom action
+  -- before the native main list can process the same click underneath it.
+  if (mouse_check_button_pressed(mb_left)
+      and variable_instance_get(menu, "activemenu") == multiplayer.native_menu_index
+      and variable_global_exists("stonks_mp_native_submenu_geometry")) {
+    let rect = variable_global_get("stonks_mp_native_submenu_geometry")
+    if (is_array(rect) and array_length(rect) == 5 and is_real(rect[0]) and is_real(rect[1])
+        and is_real(rect[2]) and is_real(rect[3]) and rect[3] >= 12 and rect[3] <= 30 and rect[4] == 2) {
+      let camera = view_get_camera(0)
+      let x = camera_get_view_x(camera) + device_mouse_x_to_gui(0) * camera_get_view_width(camera) / display_get_gui_width()
+      let y = camera_get_view_y(camera) + device_mouse_y_to_gui(0) * camera_get_view_height(camera) / display_get_gui_height()
+      if (x >= rect[0] and x <= rect[1] and y >= rect[2] and y < rect[2] + rect[3] * 2) {
+        let choice = floor((y - rect[2]) / rect[3])
+        mouse_clear(mb_left)
+        variable_instance_set(menu, "activepodmenu", choice)
+        variable_instance_set(menu, "menunow", 2)
+        if (choice == 0) {
+          mp_title_open("host")
+        } else {
+          mp_title_open("join")
+        }
+        write_probe("native Multiplayer submenu mouse action handled")
+        return true
+      }
+    }
+  }
+  let chosen = false
+  if (variable_instance_get(menu, "menunow") == 1
+      and variable_instance_get(menu, "activemenu") == multiplayer.native_menu_index) {
+    chosen = keyboard_check_pressed(vk_enter) or keyboard_check_pressed(vk_right)
+    if (variable_global_exists("gamepadnow")) {
+      let pad = global.gamepadnow
+      if (is_real(pad) and pad >= 0 and pad < 12 and pad == floor(pad) and gamepad_is_connected(pad)) {
+        chosen = chosen or gamepad_button_check_pressed(pad, gp_face1)
+      }
+    }
+  }
+  if (mouse_check_button_pressed(mb_left) and variable_instance_exists(menu, "x_move")) {
+    let left = variable_instance_get(menu, "x_move")
+    let top = 44 + multiplayer.native_menu_index * 17
+    chosen = chosen or (mousex() >= left + 9 and mousex() <= left + 125
+        and mousey() >= top and mousey() <= top + 12)
+  }
+  if (chosen) {
+    keyboard_clear(vk_enter)
+    keyboard_clear(vk_right)
+    mouse_clear(mb_left)
+    variable_instance_set(menu, "activemenu", multiplayer.native_menu_index)
+    variable_instance_set(menu, "menunow", 2)
+    variable_instance_set(menu, "podmenu", 1)
+    variable_instance_set(menu, "activepodmenu", 0)
+    variable_global_set("stonks_mp_native_mp_focus_pending", 1)
+    return true
+  }
+  return false
+}
+
+mp_title_paste_invite = fun () {
+  let invite = clipboard_get_text()
+  if (native_hex(string_lower(invite), 96)) {
+    multiplayer.native_join_credential = string_lower(invite)
+    multiplayer.session_note = "Private invite ready."
+  } else {
+    multiplayer.session_note = "Copy a complete private invite from the host."
+  }
+  invite = ""
+}
+
+mp_title_validate_host = fun () {
+  let draft = multiplayer.setup_draft
+  if (string_length(string_trim(draft.player_name)) == 0 or string_length(string_trim(draft.game_name)) == 0) {
+    multiplayer.session_note = "Enter your name and a game name."
+    return false
+  }
+  if (string_length(draft.companies) == 0 or real(draft.companies) < 2 or real(draft.companies) > 30) {
+    multiplayer.session_note = "Choose between 2 and 30 companies."
+    return false
+  }
+  if (string_length(draft.starting_cash) == 0 or real(draft.starting_cash) < 1 or real(draft.starting_cash) > 1000000000) {
+    multiplayer.session_note = "Starting cash must be between 1 and 1000000000."
+    return false
+  }
+  mp_setup_save_draft()
+  return true
+}
+
+mp_title_connect = fun (role) {
+  if (!native_session_available()) {
+    multiplayer.session_note = "Native multiplayer connection is unavailable."
+    return
+  }
+  if (role == "host" and !mp_title_validate_host()) {
+    return
+  }
+  if (role == "guest" and string_length(string_trim(multiplayer.setup_draft.player_name)) == 0) {
+    multiplayer.session_note = "Enter your name."
+    return
+  }
+  if (role == "guest" and !native_hex(multiplayer.native_join_credential, 96)) {
+    multiplayer.session_note = "Paste the host's complete private invite."
+    return
+  }
+  start_session(role)
+}
+
+copy_native_invite = fun () {
+  if (multiplayer.native_mode and multiplayer.session_role == "host" and multiplayer.session_ready) {
+    multiplayer.native_copy_requested = true
+    send_native_command("invite|" + string(multiplayer.native_invite_index))
+    multiplayer.native_invite_index += 1
+    if (multiplayer.native_invite_index >= 7) {
+      multiplayer.native_invite_index = 0
+    }
+  }
+}
+
+input_title_menu = fun () {
+  if (!multiplayer.title_menu) {
+    variable_global_set("stonks_mp_custom_title_open", 0)
+    if (multiplayer.restore_native_submenu and !keyboard_check(vk_escape)) {
+      let menu = title_menu_instance()
+      if (instance_exists(menu) and multiplayer.native_menu_index >= 0) {
+        variable_instance_set(menu, "activemenu", multiplayer.native_menu_index)
+        variable_instance_set(menu, "menunow", 2)
+        variable_instance_set(menu, "podmenu", 1)
+        variable_instance_set(menu, "activepodmenu", multiplayer.restore_native_choice)
+      }
+      multiplayer.restore_native_submenu = false
+    }
+    if (keyboard_check_pressed(vk_f7)) {
+      keyboard_clear(vk_f7)
+      install_native_multiplayer_item()
+      let menu = title_menu_instance()
+      if (instance_exists(menu) and multiplayer.native_menu_index >= 0) {
+        variable_instance_set(menu, "activemenu", multiplayer.native_menu_index)
+        variable_instance_set(menu, "menunow", 2)
+        variable_instance_set(menu, "podmenu", 1)
+        variable_instance_set(menu, "activepodmenu", 0)
+        variable_global_set("stonks_mp_native_mp_focus_pending", 1)
+      }
+    } else {
+      mp_title_native_row_input()
+    }
+    return
+  }
+  variable_global_set("stonks_mp_custom_title_open", 1)
+  if (input_native_edit()) {
+    return
+  }
+  let page = multiplayer.title_page
+  if (keyboard_check_pressed(vk_escape) or keyboard_check_pressed(vk_f7)) {
+    keyboard_clear(vk_escape)
+    keyboard_clear(vk_f7)
+    mp_title_close()
+    return
+  }
+  if (keyboard_check_pressed(vk_tab)) {
+    keyboard_clear(vk_tab)
+    let fields = mp_title_fields()
+    begin_native_edit(fields[0])
+    return
+  }
+  if (keyboard_check_pressed(ord("H")) and page == "choose") {
+    keyboard_clear(ord("H"))
+    mp_title_open("host")
+  } else if (keyboard_check_pressed(ord("J")) and page == "choose") {
+    keyboard_clear(ord("J"))
+    mp_title_open("join")
+  } else if (keyboard_check_pressed(ord("C")) and multiplayer.session_role == "host") {
+    keyboard_clear(ord("C"))
+    copy_native_invite()
+  } else if (keyboard_check_pressed(ord("D")) and multiplayer.native_mode) {
+    keyboard_clear(ord("D"))
+    reject_session("Left the multiplayer session.")
+  } else if (keyboard_check_pressed(ord("T")) and multiplayer.development_clock_ui) {
+    keyboard_clear(ord("T"))
+    send_native_probe(keyboard_check(vk_shift))
+  }
+  if (mouse_check_button_pressed(mb_left)) {
+    mouse_clear(mb_left)
+    let mouse = mp_title_mouse()
+    let x = mouse.x
+    let y = mouse.y
+    let editable = multiplayer.session_role == ""
+    if (x >= 378 and x <= 454 and y >= 19 and y <= 36) {
+      mp_title_close()
+      return
+    }
+    if (page == "choose" and y >= 160 and y <= 177) {
+      if (x >= 35 and x <= 218) {
+        mp_title_open("host")
+      } else if (x >= 256 and x <= 442) {
+        mp_title_open("join")
+      }
+    } else if ((page == "host" or page == "rules") and y >= 45 and y <= 62) {
+      if (x >= 24 and x <= 138) {
+        mp_title_open("host")
+      } else if (x >= 145 and x <= 259) {
+        mp_title_open("rules")
+      }
+    } else if (page == "host" and editable) {
+      if (x >= 27 and x <= 227 and y >= 86 and y <= 104) {
+        begin_native_edit("player_name")
+      } else if (x >= 27 and x <= 227 and y >= 123 and y <= 141) {
+        begin_native_edit("game_name")
+      } else if (x >= 27 and x <= 119 and y >= 160 and y <= 178) {
+        begin_native_edit("port")
+      } else if (x >= 129 and x <= 227 and y >= 160 and y <= 177) {
+        multiplayer.setup_draft.players = (multiplayer.setup_draft.players + 1) % 3
+        mp_setup_save_draft()
+      }
+    } else if (page == "rules" and editable) {
+      if (y >= 91 and y <= 108) {
+        if (x >= 27 and x <= 227) {
+          multiplayer.setup_draft.pace = (multiplayer.setup_draft.pace + 1) % 4
+        } else if (x >= 251 and x <= 451) {
+          multiplayer.setup_draft.difficulty = (multiplayer.setup_draft.difficulty + 1) % 3
+        }
+        mp_setup_save_draft()
+      } else if (y >= 129 and y <= 147) {
+        if (x >= 27 and x <= 227) {
+          begin_native_edit("companies")
+        } else if (x >= 251 and x <= 451) {
+          begin_native_edit("starting_cash")
+        }
+      } else if (y >= 170 and y <= 187) {
+        if (x >= 27 and x <= 227) {
+          multiplayer.setup_draft.dividends = (multiplayer.setup_draft.dividends + 1) % 2
+        } else if (x >= 251 and x <= 451) {
+          multiplayer.setup_draft.market = (multiplayer.setup_draft.market + 1) % 2
+        }
+        mp_setup_save_draft()
+      }
+    } else if (page == "join" and editable) {
+      if (y >= 61 and y <= 79) {
+        if (x >= 27 and x <= 227) {
+          begin_native_edit("player_name")
+        } else if (x >= 251 and x <= 451) {
+          begin_native_edit("address")
+        }
+      } else if (y >= 99 and y <= 117) {
+        if (x >= 27 and x <= 119) {
+          begin_native_edit("port")
+        } else if (x >= 129 and x <= 451) {
+          begin_native_edit("invite")
+        }
+      } else if (x >= 329 and x <= 451 and y >= 126 and y <= 143) {
+        mp_title_paste_invite()
+      }
+    }
+    if (y >= 224 and y <= 241) {
+      if (page == "host" or page == "rules") {
+        if (multiplayer.session_role == "host" and multiplayer.session_ready) {
+          if (x >= 24 and x <= 157) {
+            copy_native_invite()
+          } else if (x >= 165 and x <= 267) {
+            reject_session("Left the multiplayer session.")
+          }
+        } else if (editable and x >= 24 and x <= 167) {
+          mp_title_connect("host")
+        }
+      } else if (page == "join" and x >= 24 and x <= 167) {
+        if (multiplayer.session_role == "guest") {
+          reject_session("Left the multiplayer session.")
+        } else if (editable) {
+          mp_title_connect("guest")
+        }
+      }
+    }
+  }
+  keyboard_clear(vk_enter)
+  keyboard_clear(vk_up)
+  keyboard_clear(vk_down)
+  keyboard_clear(vk_left)
+  keyboard_clear(vk_right)
+}
+
+close_loopback_probe = fun () {
+  if (multiplayer.probe_socket >= 0) {
+    let socket = multiplayer.probe_socket
+    multiplayer.probe_socket = -1
+    do {
+      multiplayer.probe_wrapper.remove_async_networking_callback(on_loopback_event)
+    } catch error {
+      write_probe("network callback cleanup failed: " + string(error))
+    }
+    network_destroy(socket)
+  }
+}
+
+send_loopback_message = fun (message) {
+  let size = string_byte_length(message) + 1
+  if (size > 8192) {
+    write_probe("loopback probe failed: message exceeded 8 KiB")
+    return
+  }
+  let send_buffer = buffer_create(size, buffer_fixed, 1)
+  buffer_write(send_buffer, buffer_string, message)
+  let sent = network_send_raw(multiplayer.probe_socket, send_buffer, buffer_tell(send_buffer))
+  buffer_delete(send_buffer)
+  write_probe("loopback bytes sent " + string(sent))
+}
+
+handle_loopback_message = fun (message) {
+  if (message == "stonks-loopback-hello") {
+    if (is_undefined(multiplayer.live_world)) {
+      send_loopback_message("stonks-loopback-ping")
+    } else {
+      let payload = json_stringify(multiplayer.live_world)
+      multiplayer.probe_digest = sha1_string_utf8(payload)
+      send_loopback_message("stonks-world:" + payload)
+    }
+  } else if (message == "stonks-loopback-reply" and multiplayer.probe_digest == "") {
+    write_probe("loopback round trip verified")
+  } else if (multiplayer.probe_digest != "" and message == "stonks-world-ok:" + multiplayer.probe_digest) {
+    write_probe("loopback market snapshot verified " + multiplayer.probe_digest)
+  }
+}
+
+on_loopback_event = fun (event) {
+  do {
+    if (multiplayer.probe_socket < 0 or !ds_exists(event, ds_type_map)
+        or ds_map_find_value(event, "id") != multiplayer.probe_socket) {
+      return
+    }
+    write_probe("network callback argument " + typeof(event))
+    let kind = ds_map_find_value(event, "type")
+    write_probe("network event type " + string(kind))
+    if (kind != network_type_data) {
+      return
+    }
+    let size = ds_map_find_value(event, "size")
+    if (!is_real(size) or size < 1 or size > 256) {
+      return
+    }
+    let buffer = ds_map_find_value(event, "buffer")
+    let index = 0
+    while (index < size) {
+      let byte = buffer_peek(buffer, index, buffer_u8)
+      if (byte == 0) {
+        let message = multiplayer.probe_input
+        multiplayer.probe_input = ""
+        handle_loopback_message(message)
+      } else if (byte >= 32 and byte < 127 and string_length(multiplayer.probe_input) < 80) {
+        multiplayer.probe_input += chr(byte)
+      } else {
+        write_probe("loopback probe failed: invalid reply framing")
+        return
+      }
+      index += 1
+    }
+  } catch error {
+    write_probe("network callback failed: " + string(error))
+  }
+}
+
+start_loopback_probe = fun () {
+  do {
+    if (multiplayer.probe_socket >= 0) {
+      return
+    }
+    let wrapper = new AsyncWrapper()
+    probe_binding("wrapper add_async_networking_callback", wrapper.add_async_networking_callback)
+    probe_binding("wrapper remove_async_networking_callback", wrapper.remove_async_networking_callback)
+    if (!is_callable(wrapper.add_async_networking_callback) or !is_callable(wrapper.remove_async_networking_callback)) {
+      return
+    }
+    let socket = network_create_socket(network_socket_tcp)
+    if (socket < 0) {
+      write_probe("loopback socket creation failed")
+      return
+    }
+    multiplayer.probe_wrapper = wrapper
+    multiplayer.probe_socket = socket
+    multiplayer.probe_input = ""
+    multiplayer.probe_digest = ""
+    wrapper.add_async_networking_callback(on_loopback_event, socket)
+    write_probe("loopback callback registered")
+    if (variable_global_exists("__async_networking_wrapper")) {
+      let event_object = variable_global_get("__async_networking_wrapper")
+      write_probe("networking callback object " + typeof(event_object))
+      if (instance_exists(event_object)) {
+        write_probe("networking callback fields " + json_stringify(variable_instance_get_names(event_object)))
+      }
+    }
+    let result = network_connect_raw_async(socket, "127.0.0.1", 49310)
+    write_probe("loopback connect result " + string(result))
+    call_later(3, time_source_units_seconds, close_loopback_probe)
+  } catch error {
+    write_probe("loopback probe failed: " + string(error))
+    close_loopback_probe()
+  }
+}
+
+multiplayer = {
+  name: "STONKS Multiplayer Prototype",
+  description: "Private localhost multiplayer market prototype.",
+  saw_title_input: false,
+  saw_title_draw: false,
+  saw_title_layer: false,
+  saw_game_draw: false,
+  title_frame: 0,
+  drawn_title_frame: -1,
+  title_gui: false,
+  title_open_diagnostics: false,
+  title_menu: false,
+  title_page: "choose",
+  title_native_font: undefined,
+  title_draw_failed: false,
+  native_menu_index: -1,
+  restore_native_submenu: false,
+  restore_native_choice: 0,
+  setup_loaded: false,
+  setup_draft: undefined,
+  native_join_credential: "",
+  was_title: false,
+  session_socket: -1,
+  session_receive: -1,
+  session_wrapper: undefined,
+  development_clock_ui: file_exists("native-clock-probe.enabled"),
+  session_role: "",
+  session_note: "Choose Host or copy an invite.",
+  native_mode: false,
+  native_action_pending: false,
+  native_last_probe_id: 0,
+  native_session_id: "",
+  native_last_probe_session: "",
+  native_address: "127.0.0.1",
+  native_port: "49312",
+  native_status_seen: "",
+  native_expected_request: 0,
+  native_copy_requested: false,
+  native_invite_index: 0,
+  native_edit_field: "",
+  native_edit_original: "",
+  native_edit_replace: true,
+  session_ticket: "",
+  session_size: 0,
+  session_length: 0,
+  session_ready: false,
+  session_end: false,
+  session_last_seen: 0,
+  session_next_ping: 0,
+  session_host_seen: 0,
+  guest_world: undefined,
+  probe_socket: -1,
+  probe_wrapper: undefined,
+  probe_input: "",
+  probe_digest: "",
+  capture_enabled: false,
+  company_generations: array_create(30, 0),
+  next_world_revision: 1,
+  live_world: undefined,
+  scene_world: undefined,
+  notices: [],
+  event_history: [],
+  news_sequence: 0,
+  news_dirty: true,
+  news_active_count: 0,
+  news_ticker_text: "",
+  news_pruned_day: -1,
+  news_capacity_warning: false,
+  events_open: false,
+  events_selected: undefined,
+  events_page: 0,
+  events_category: "All",
+  news_draw_failed: false,
+  clock_probe_state: undefined,
+  world_step_tab: undefined,
+  input_capture: fun () {
+    restore_host_world_tab()
+    multiplayer.title_frame += 1
+    let at_title = title_screen_active()
+    if (at_title and (!multiplayer.was_title or layer_get_id("STONKS Multiplayer Prototype") == -1)) {
+      install_title_probe()
+    }
+    multiplayer.was_title = at_title
+    step_session()
+    if (multiplayer.events_open and (keyboard_check_pressed(ord("1")) or keyboard_check_pressed(ord("2"))
+        or keyboard_check_pressed(ord("3")) or keyboard_check_pressed(ord("4"))
+        or keyboard_check_pressed(ord("5")) or keyboard_check_pressed(ord("6")) or keyboard_check_pressed(ord("7")))) {
+      multiplayer.events_open = false
+      multiplayer.events_selected = undefined
+    }
+    capture_host_speed_inputs()
+    let notice_index = array_length(multiplayer.notices) - 1
+    while (notice_index >= 0) {
+      if (get_timer() >= multiplayer.notices[notice_index].expires) {
+        if (multiplayer.notices[notice_index].state == "pending") {
+          expire_news_notice(multiplayer.notices[notice_index])
+        }
+        array_delete(multiplayer.notices, notice_index, 1)
+        write_probe("notice expired")
+      }
+      notice_index -= 1
+    }
+    replace_host_information_notices()
+    news_prune_history()
+    input_host_events()
+    variable_global_set("stonks_mp_news_input_open", multiplayer.events_open)
+    if (at_title and !multiplayer.saw_title_input) {
+      multiplayer.saw_title_input = true
+      write_probe("title input_capture")
+    }
+    if (at_title and !(keyboard_check(vk_shift) and keyboard_check_pressed(vk_f7))) {
+      input_title_menu()
+    }
+    if (keyboard_check(vk_shift) and keyboard_check_pressed(vk_f7)) {
+      keyboard_clear(vk_f7)
+      probe_apis()
+    }
+    if (keyboard_check_pressed(vk_f8)) {
+      keyboard_clear(vk_f8)
+      if (at_title) {
+        install_title_probe()
+      } else {
+        probe_game_clock()
+      }
+    }
+    if (keyboard_check_pressed(vk_f9)) {
+      keyboard_clear(vk_f9)
+      probe_game_clock()
+    }
+    if ((at_title or multiplayer.capture_enabled) and keyboard_check_pressed(vk_f10)) {
+      keyboard_clear(vk_f10)
+      start_loopback_probe()
+    }
+    if ((at_title or multiplayer.development_clock_ui) and keyboard_check_pressed(vk_f6)) {
+      keyboard_clear(vk_f6)
+      call_later(1, time_source_units_frames, reload_development_mod)
+    }
+    if (!is_undefined(mods_get_date()) and keyboard_check_pressed(vk_f11)) {
+      keyboard_clear(vk_f11)
+      multiplayer.capture_enabled = !multiplayer.capture_enabled
+      if (multiplayer.capture_enabled) {
+        publish_public_market()
+      } else {
+        multiplayer.live_world = undefined
+        multiplayer.scene_world = undefined
+      }
+    }
+    prepare_host_world_tab()
+  },
+  start_game: fun () {
+    mp_title_close()
+    write_probe("start_game")
+    variable_global_set("stonks_mp_native_world_ready", 0)
+    multiplayer.capture_enabled = false
+    multiplayer.company_generations = array_create(30, 0)
+    if (multiplayer.session_role != "host") {
+      multiplayer.next_world_revision = 1
+    }
+    multiplayer.live_world = undefined
+    multiplayer.scene_world = undefined
+    multiplayer.notices = []
+    multiplayer.event_history = []
+    multiplayer.news_sequence = 0
+    multiplayer.news_dirty = true
+    multiplayer.news_pruned_day = -1
+    multiplayer.news_capacity_warning = false
+    multiplayer.events_open = false
+    multiplayer.events_selected = undefined
+    multiplayer.events_page = 0
+    multiplayer.events_category = "All"
+  },
+  after_save_load: fun () {
+    variable_global_set("stonks_mp_native_world_ready", 1)
+    if (multiplayer.session_role == "host" and multiplayer.session_ready) {
+      publish_public_market()
+    }
+  },
+  after_creating_character: fun () {
+    variable_global_set("stonks_mp_native_world_ready", 1)
+    if (multiplayer.session_role == "host" and multiplayer.session_ready) {
+      publish_public_market()
+    }
+  },
+  save_data: fun () {
+    return news_archive_data()
+  },
+  load_data: fun (state) {
+    news_restore_archive(state)
+  },
+  step: fun () {
+    restore_host_world_tab()
+    keep_host_clock_at_normal_speed()
+    replace_host_information_notices()
+  },
+  mp_window_before_draw: fun () {
+    -- The native bridge dispatches this before the native dimming layer.
+    -- Conversion still uses the allowlist and the native Destroy cleanup.
+    replace_host_information_notices()
+  },
+  mp_legacy_dim_policy: fun () {
+    update_legacy_news_dim_policy()
+  },
+  mp_topbar_draw: fun () {
+    draw_news_ticker()
+  },
+  mp_title_draw: fun () {
+    multiplayer.title_gui = true
+    draw_title_probe()
+    multiplayer.title_gui = false
+  },
+  mp_open_host_setup: fun () {
+    if (title_screen_active()) {
+      mp_title_open("host")
+    }
+  },
+  mp_setup_world_draw: fun () {
+    multiplayer.title_gui = false
+    draw_title_probe()
+  },
+  mp_open_join_setup: fun () {
+    if (title_screen_active()) {
+      mp_title_open("join")
+    }
+  },
+  draw: fun () {
+    restore_host_world_tab()
+  },
+  draw_end: fun () {
+    let date = mods_get_date()
+    if (title_screen_active()) {
+      if (!multiplayer.saw_title_draw) {
+        multiplayer.saw_title_draw = true
+        write_probe("title draw_end")
+      }
+    } else if (!is_undefined(date)) {
+      if (!multiplayer.saw_game_draw) {
+        multiplayer.saw_game_draw = true
+        write_probe("game draw_end")
+      }
+      let palette = is_callable(pal_swap_set) and is_callable(pal_swap_reset)
+          and variable_global_exists("my_pal_sprite") and variable_global_exists("theme")
+      do {
+        if (palette) {
+          pal_swap_set(global.my_pal_sprite, global.theme, false)
+        }
+        draw_host_events()
+        draw_host_notice()
+        draw_incoming_phone()
+      } catch error {
+        if (!multiplayer.news_draw_failed) {
+          multiplayer.news_draw_failed = true
+          write_probe("News draw failed: " + string(error))
+        }
+      }
+      if (palette) {
+        pal_swap_reset()
+      }
+    }
+  },
+  on_day_end: fun () {
+    if (multiplayer.capture_enabled or (multiplayer.session_role == "host" and multiplayer.session_ready)) {
+      publish_public_market()
+    }
+  },
+  on_company_create: fun (info) {
+    if ((multiplayer.capture_enabled or multiplayer.session_role == "host") and info.slot >= 0 and info.slot < 30) {
+      multiplayer.company_generations[info.slot] += 1
+    }
+  },
+  bar_start: fun () {
+    if (multiplayer.capture_enabled) {
+      multiplayer.scene_world = multiplayer.live_world
+    }
+  },
+  bar_destroy: fun () {
+    if (!is_undefined(multiplayer.scene_world)) {
+      write_probe("bar view revision " + string(multiplayer.scene_world.revision)
+          + " returned to live revision " + string(multiplayer.live_world.revision))
+      multiplayer.scene_world = undefined
+    }
+  }
+}
+
+if (multiplayer.development_clock_ui) {
+  write_probe("native development News UI enabled")
+}
+
+return multiplayer
