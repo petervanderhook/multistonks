@@ -581,6 +581,8 @@ public:
             AppendRow(json,me,slots[row],now);
         }
         json+="]";
+        // Include the cursor in ordinary polls without fetching message bodies.
+        if(!profiles[me].name.empty())json+=",\"chatHead\":"+std::to_string(lastPost);
         if(view.start&&!usernames[me].empty())json+=",\"username\":"+QuotedName(usernames[me]);
         if(view.start||request.op=="list")json+=",\"directory\":1";
         if(view.start||total>RosterPageSize){

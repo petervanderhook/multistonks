@@ -3063,6 +3063,76 @@ market_news_update = fun () {
   }
 }
 
+-- Feedback stays with the action. Keep the inbox copy and the original
+-- callbacks. Never turn an actionable offer into a passive message.
+facility_feedback_step = fun () {
+  if (!host_world_active() or multiplayer.events_open or global.vybrano != 5 or multiplayer.activity_out) {
+    multiplayer.facility_click = undefined
+    multiplayer.facility_result = undefined
+    return
+  }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control)) { return }
+  let tab = variable_instance_get(control, "vybor_market")
+  if (!is_undefined(multiplayer.facility_result) and (tab != multiplayer.facility_result.tab
+      or get_timer() >= multiplayer.facility_result.until_time)) { multiplayer.facility_result = undefined }
+  if (mouse_check_button_pressed(mb_left) or keyboard_check_pressed(vk_enter)) {
+    multiplayer.facility_result = undefined
+    multiplayer.facility_click = { tab: tab, until_time: get_timer() + 450000 }
+  }
+}
+
+facility_feedback = fun (message, direct, title) {
+  if (multiplayer.events_open or multiplayer.activity_out or !host_world_active()
+      or (global.vybrano != 5 and multiplayer.world_step_tab != 5)) { return }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control)) { return }
+  let tab = variable_instance_get(control, "vybor_market")
+  let click = multiplayer.facility_click
+  if (!direct and (is_undefined(click) or tab != click.tab or get_timer() > click.until_time)) { return }
+  -- An unrelated report can arrive in the very same frame as a bank reply.
+  if (!direct) {
+    if (title == txt(89)) { return }
+    if (tab == 3 and title != txt(8) and title != txt(4) and title != txt(290)
+        and title != txt(293) and title != txt(1527) and title != txt(1531)
+        and title != txt("bank_bonds_btn") and title != txt(4547)
+        and message != txt(41) and message != txt(289) and message != txt(295)
+        and message != txt("bank_bonds_no_money")) { return }
+  }
+  let text = string_trim(news_plain_text(message))
+  if (text == "") { return }
+  multiplayer.facility_click = undefined
+  multiplayer.facility_result = { tab: tab, text: text, until_time: get_timer() + 4500000 }
+}
+
+draw_facility_result = fun (toolbar, ox, oy, paper, ink, accent) {
+  let result = multiplayer.facility_result
+  if (is_undefined(result) or get_timer() >= result.until_time or global.vybrano != 5) { return }
+  let width = min(324, toolbar.width - 40)
+  let lines = irc_wrap(string_copy(result.text, 1, 512), width - 18, width - 18)
+  let rows = min(array_length(lines), 4)
+  let pitch = string_height("Ag") + 2
+  let height = 10 + pitch * rows
+  let x = ox + floor((toolbar.width - width) / 2)
+  let y = oy + toolbar.background_top - height - 5
+  if (result.tab == 3) {
+    height = 74
+    y = oy + 44
+  }
+  draw_set_color(ink)
+  draw_roundrect(x - 1, y - 1, x + width + 1, y + height + 1, false)
+  draw_set_color(paper)
+  draw_roundrect(x, y, x + width, y + height, false)
+  draw_set_color(accent)
+  draw_rectangle(x + 3, y + 4, x + 5, y + height - 4, false)
+  draw_set_color(ink)
+  let i = 0
+  while (i < rows) {
+    draw_text(x + 10, y + floor((height - pitch * rows) / 2) + pitch * i, lines[i])
+    i += 1
+  }
+}
+
 replace_host_information_notices = fun () {
   if (!host_world_active()) { return }
   market_news_update()
@@ -3221,11 +3291,14 @@ replace_host_information_notices = fun () {
         let call = multiplayer.call_follow
         if (get_timer() > call.until_time) { multiplayer.call_follow = undefined }
         else if (!phone_offer and (popup == call.popup or category == "Phone Calls"
+            -- The deferred wrong-number notification has no caller binding.
+            or (title == txt(102) and notice.text == txt(155))
             or (is_struct(answer_bind) and variable_struct_exists(answer_bind, "caller")))) {
           follow = true
           multiplayer.call_follow = undefined
         }
       }
+      if (!timed and !follow) { facility_feedback(notice.text, false, title) }
       -- Home's Go Out is a local confirmation, not an incoming invitation.
       -- Keep its original callbacks and expiry without creating mail or a ticker entry.
       if (outing_confirmation and choice_offer and !follow and !multiplayer.events_open and global.vybrano == 1) {
@@ -4908,6 +4981,28 @@ mail_icon = fun (x, y, kind) {
   }
 }
 
+-- Whole-pixel superscripts keep the small strokes intact through the CRT pass.
+mail_irc_digits = fun (x, y, count) {
+  let glyphs = ["111101101101111", "010110010010111", "111001111100111", "111001111001111",
+      "101101111001001", "111100111001111", "111100111101111", "111001010010010",
+      "111101111101111", "111101111001111"]
+  let i = 1
+  while (i <= string_length(count)) {
+    let glyph = glyphs[ord(string_char_at(count, i)) - ord("0")]
+    let p = 0
+    while (p < 15) {
+      if (string_char_at(glyph, p + 1) == "1") {
+        let row = floor(p / 3)
+        let col = p - row * 3
+        draw_point(x + col, y + row)
+      }
+      p += 1
+    }
+    x += 4
+    i += 1
+  }
+}
+
 mail_tab = fun (x, y, width, label, icon, active, hover, blue, ink) {
   let face = make_color_rgb(210, 210, 210)
   if (hover) { face = make_color_rgb(237, 237, 237) }
@@ -4917,7 +5012,17 @@ mail_tab = fun (x, y, width, label, icon, active, hover, blue, ink) {
   draw_set_color(ink)
   if (active) { draw_set_color(16777215) }
   let first = mail_x(x + 20)
-  draw_text(first, mail_text_y(y, y + 17), mail_fit(label, mail_x(x + width) - first - 2))
+  let baseline = mail_text_y(y, y + 17)
+  let right = mail_x(x + width) - 2
+  if (icon == "chat" and multiplayer.irc_unread > 0) {
+    let count = string(multiplayer.irc_unread)
+    let room = right - first - string_length(count) * 4 - 2
+    let label_scale = min(1, room / max(1, string_width(label)))
+    draw_text_transformed(first, baseline, label, label_scale, 1, 0)
+    mail_irc_digits(first + ceil(string_width(label) * label_scale) + 2, mail_y(y + 3), count)
+  } else {
+    draw_text(first, baseline, mail_fit(label, right - first))
+  }
 }
 
 -- The roster response is scoped to the current authenticated session.
@@ -4928,10 +5033,26 @@ irc_reset = fun () {
   multiplayer.irc_cache = undefined
   multiplayer.irc_limit = 0
   multiplayer.irc_after = 0
+  multiplayer.irc_head = undefined
+  multiplayer.irc_unread = 0
   multiplayer.irc_draft = ""
   multiplayer.irc_sending = false
   multiplayer.irc_scroll = 0
   multiplayer.irc_session = multiplayer.native_session_id
+}
+
+-- The first roster update establishes a baseline. Existing history is
+-- scrollback, and the host retains at most 32 messages in this session.
+irc_update_count = fun (reply) {
+  if (!variable_struct_exists(reply, "chatHead") or !mp_setup_index_valid(reply.chatHead, 9007199254740991)) { return }
+  let head = reply.chatHead
+  if (!is_undefined(multiplayer.irc_head)) {
+    if (head <= multiplayer.irc_head) { return }
+    let added = head - multiplayer.irc_head
+    if (reply.code == "posted") { added -= 1 }
+    multiplayer.irc_unread = min(32, multiplayer.irc_unread + added)
+  }
+  multiplayer.irc_head = head
 }
 
 irc_receive = fun (lines) {
@@ -5464,6 +5585,9 @@ draw_irc = fun (ox, oy, ink, blue) {
   let visible_lines = max(1, floor((mail_y(oy + 223) - top) / pitch))
   multiplayer.irc_limit = max(0, total - visible_lines)
   multiplayer.irc_scroll = min(multiplayer.irc_scroll, max(0, total - visible_lines))
+  if (multiplayer.irc_scroll == 0 and !is_undefined(multiplayer.irc_head) and multiplayer.irc_after >= multiplayer.irc_head) {
+    multiplayer.irc_unread = 0
+  }
   let first = max(0, total - multiplayer.irc_scroll - visible_lines)
   i = first
   while (i < min(total, first + visible_lines)) {
@@ -6048,7 +6172,7 @@ players_refresh = fun () {
   }
   if (!multiplayer.native_mode or !multiplayer.session_ready or multiplayer.session_role != "guest"
       or !host_world_active()) {
-    if (multiplayer.irc_open or multiplayer.irc_after > 0 or multiplayer.irc_draft != "") { irc_reset() }
+    if (multiplayer.irc_open or !is_undefined(multiplayer.irc_head) or multiplayer.irc_after > 0 or multiplayer.irc_draft != "") { irc_reset() }
     multiplayer.players_open = false
     multiplayer.forum_open = false
     player_directory_reset()
@@ -6189,6 +6313,7 @@ players_refresh = fun () {
               and reply.username != "" and string_byte_length(reply.username) <= 96) {
             multiplayer.username = reply.username
           }
+          irc_update_count(reply)
           if (variable_struct_exists(reply, "chat")) { irc_receive(reply.chat) }
           if (variable_struct_exists(reply, "directory") and reply.directory == 1) { multiplayer.directory = true }
           multiplayer.player_call = call
@@ -6610,6 +6735,7 @@ draw_host_events = fun () {
     }
     button += 1
   }
+  if (!multiplayer.events_open) { draw_facility_result(toolbar, origin_x, origin_y, paper, ink, accent) }
   if (!is_undefined(multiplayer.outing_prompt) and !multiplayer.events_open) {
     draw_outing(multiplayer.outing_prompt, toolbar, origin_x, origin_y, accent, ink)
   }
@@ -8507,6 +8633,8 @@ multiplayer = {
   irc_cache: undefined,
   irc_limit: 0,
   irc_after: 0,
+  irc_head: undefined,
+  irc_unread: 0,
   irc_scroll: 0,
   player_rows: [],
   player_offset: 0,
@@ -8566,6 +8694,7 @@ multiplayer = {
   world_step_tab: undefined,
   vacation_tab: false,
   gear_return_until: 0,
+  facility_click: undefined, facility_result: undefined,
   bank_landing_day: undefined,
   bank_landing_reason: undefined,
   input_capture: fun () {
@@ -8581,6 +8710,7 @@ multiplayer = {
     journey_sample()
     restore_host_world_tab()
     refresh_bank_landing()
+    facility_feedback_step()
     multiplayer.title_frame += 1
     let at_title = title_screen_active()
     if (at_title and (!multiplayer.was_title or layer_get_id("STONKS Multiplayer Prototype") == -1)) {
@@ -8938,6 +9068,7 @@ multiplayer = {
       return
     }
     news_share_result(text)
+    facility_feedback(text, true, "")
     let duration = 90000000
     let notice = {
       id: multiplayer.news_sequence + 1,
