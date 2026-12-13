@@ -117,6 +117,32 @@ struct WorkerActionInspector {
         check(tick(1216,"614")==Reason::None&&b.overflow,"distinct day overflow still fails closed");
         events=buffered.Poll();check(!events.empty()&&events[0].type==EventType::QueueOverflow,"bounded overflow remains observable");
 
+        // A stalled socket may span several midnight boundaries. Keep its
+        // in-flight TLS buffer intact and the final tick of each queued day.
+        {
+            SessionWorker sender;auto& server=*sender.impl_;
+            server.role=Role::Host;server.running=true;
+            for(unsigned i=1;i<=120;++i)
+                check(sender.PublishWorld(i,"{}",1+(i-1)/40)==PublishResult::Queued,"publish dated tick");
+            check(server.pending.size()==3&&server.pending.front()->revision==40
+                &&server.pending.back()->revision==120,"host mailbox retains distinct days");
+            SessionWorker::Impl::Peer slow(&server),healthy(&server);
+            slow.Queue(MessageType::World,1,"first",1);
+            slow.output.front().offset=3;
+            const auto original=slow.output.front().bytes;
+            for(const auto& w:server.pending)
+                slow.Queue(MessageType::World,w->revision,w->json,w->day);
+            slow.Queue(MessageType::World,121,"last",3);
+            check(slow.output.size()==4&&slow.output[0].offset==3&&slow.output.front().bytes==original,
+                "TLS retry frame survives coalescing");
+            check(slow.output[1].day==1&&slow.output[2].day==2&&slow.output[3].day==3
+                &&slow.output[3].bytes.back()=='t',"last tick of each day stays in order");
+            for(unsigned i=4;i<=20;++i)slow.Queue(MessageType::World,121+i,"{}",i);
+            healthy.Queue(MessageType::World,142,"{}",21);
+            check(slow.output.size()==20&&slow.Advance()==Reason::SlowPeer&&!healthy.backlogFull&&healthy.output.size()==1,
+                "only the stalled connection reaches the queue limit");
+            server.running=false;
+        }
         // Host-side delivery must not route a previous TCP lifetime's pending
         // receipt to another connection that presents the same invite identity.
         SessionWorker host;

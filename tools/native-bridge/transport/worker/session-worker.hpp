@@ -33,7 +33,7 @@ enum class Reason { None, InvalidConfiguration, ProcessWorkerBusy, SocketFailure
     CryptoFailure, AuthenticationFailed, Timeout, ProtocolMismatch, MalformedFrame,
     OversizedFrame, RoleViolation, DuplicateIdentity, Capacity, SlowPeer, PeerClosed,
     LocalStop, QueuePressure, InvalidSession, InvalidRequestId, StaleRequestId, RateLimited };
-enum class PublishResult { Queued, NotHost, Stopped, InvalidPayload, StaleRevision };
+enum class PublishResult { Queued, NotHost, Stopped, InvalidPayload, StaleRevision, QueueFull };
 enum class ActionResult { Queued, NotGuest, NotHost, Stopped, NotConnected,
     InvalidSession, InvalidRequestId, InvalidPayload, StaleRequestId,
     UnknownRequest, QueueFull, RateLimited, StaleConnection };
@@ -65,7 +65,7 @@ struct HostOptions {
     // Empty keeps the transport-only caller's fresh CSPRNG session behavior.
     std::optional<SessionId> savedSession;
     std::chrono::milliseconds handshakeTimeout{5000};
-    std::chrono::milliseconds sendTimeout{5000};
+    std::chrono::milliseconds sendTimeout{15000};
     // Only the game can mark unassigned player slots. Saved players stay reserved.
     std::array<bool,MaxPlayerConnections> openSlots{};
 };
@@ -78,7 +78,7 @@ struct JoinOptions {
     // state/engine access. Null preserves transport-only ordered delivery.
     std::optional<std::uint64_t> (*worldDay)(std::string_view)=nullptr;
     std::chrono::milliseconds handshakeTimeout{5000};
-    std::chrono::milliseconds sendTimeout{5000};
+    std::chrono::milliseconds sendTimeout{15000};
     // Local Load Game only. A saved host can still be starting its worker.
     bool waitForSavedHost=false;
     bool newPlayer=false;
@@ -121,9 +121,10 @@ public:
     bool StartHost(HostOptions options, Reason* failure = nullptr);
     bool Join(JoinOptions options, Reason* failure = nullptr);
     std::optional<Credential> TakePairedCredential();
-    // Host only. Latest-wins bounded mailbox; monotonically increasing nonzero revisions.
+    // Host only. Coalesce ticks within a day. Undated publishers keep latest-only behavior.
     // Opaque UTF-8 JSON bytes: caller validates its world schema; never interpreted as code.
-    PublishResult PublishWorld(std::uint64_t revision, std::string worldJson);
+    PublishResult PublishWorld(std::uint64_t revision, std::string worldJson,
+        std::optional<std::uint64_t> day = {});
     // Queued means accepted locally, never financial commitment/delivery confirmation.
     // Guest IDs strictly increase per connection; application owns idempotent
     // ledgers keyed by session/identity/request ID across reconnects/retries.

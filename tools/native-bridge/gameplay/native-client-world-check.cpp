@@ -29,6 +29,21 @@ int main(){try{
   Check(NativeDayDistance(saved,saved-1)==-1,"calendar rewind remains distinguishable");
   Check(!NativeDayDistance(saved,std::numeric_limits<double>::quiet_NaN()),"nonfinite calendar input rejected");
  }
+ {using namespace w::detail;
+  const auto jan=CivilDay(1980,1,2),mar=CivilDay(1980,3,10);
+  Check(jan==29222&&mar==29290,"native date epoch and leap year");
+  const auto instant=[](int day,int minutes){return day+(minutes*60+0.5)/86400.0;};
+  const auto host=instant(jan,420);
+  const auto winter=LocalMidnight(host,jan,instant(jan,480));
+  Check(winter&&ReplayDateMatches(*winter,instant(jan,480)),"Yukon to Pacific January midnight");
+  Check(LocalMidnight(instant(mar,420),mar,instant(mar,420))==instant(mar,420),"March same offset");
+  const auto east=LocalMidnight(host,jan,instant(jan,-345));
+  Check(east&&ReplayDateMatches(*east,instant(jan,-345)),"fractional zone crossing UTC day");
+  Check(HostSaveDay(host,jan,CivilDay(1980,1,1))==jan-1,"local save selects host history key");
+  Check(HostSaveDay(instant(jan,-345),jan,jan)==jan-1,"eastward host journal boundary");
+  Check(!LocalMidnight(host+1,jan,instant(jan,480))&&!LocalMidnight(host+0.01,jan,host)
+      &&!LocalMidnight(host,jan,NAN),"invalid clock offsets rejected");
+ }
  {using w::detail::HeldIssuerGeneration;
   Check(HeldIssuerGeneration(false,true,1,0,2),"verified rejoin accepts temporary constructor generation before first mirror");
   Check(!HeldIssuerGeneration(false,false,2,0,2),"matching local counter alone never verifies an initial held issuer");

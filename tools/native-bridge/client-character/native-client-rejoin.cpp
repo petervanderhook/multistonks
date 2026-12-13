@@ -1,3 +1,4 @@
+#include "../day-transition/native-day-distance.hpp"
 #include "native-client-rejoin.hpp"
 #include "private-short-positions.hpp"
 #include "native-character-journals.hpp"
@@ -341,13 +342,17 @@ struct NativeClientRejoin::Impl {
  bool Ready(const RValue& self){return UInt(Global("stonks_mp_native_world_ready"))==1&&UInt(Global("startmode"))==0&&Number(Member(self,"onlyload"))<0;}
  void EmptyPortfolio(){At("loaded_private_portfolio");for(const auto* name:{"company_ac","company_short","company_short_borrowed","company_pending_shares","company_pending_own"}){auto a=Global(name);std::size_t count=0;Need(a.m_Kind==VALUE_ARRAY&&AurieSuccess(engine->GetArraySize(a,count))&&count>=30&&count<=4096);for(std::size_t i=0;i<count;++i){RValue* cell=nullptr;Need(AurieSuccess(engine->GetArrayEntry(a,i,cell))&&cell&&Number(*cell)==0);}}}
  bool calendarWaiting=false;
+ double savedHostDay=0;
  bool Calendar(const RValue& self,const WorldView& host){At("native_calendar_warmup");const auto global=Global("mydata"),date=Member(self,"mydatetime");const auto a=Number(global),b=Number(date),timer=Number(Member(self,"timer"));Need(timer>=0&&timer<=100);std::array<std::uint64_t,3> parts{};unsigned i=0;for(const auto* getter:{"date_get_year","date_get_month","date_get_day"}){const auto x=UInt(engine->CallBuiltin(getter,{global})),y=UInt(engine->CallBuiltin(getter,{date}));Need(x==y);parts[i++]=x;}Need(parts[0]>=1&&parts[0]<=9999&&parts[1]>=1&&parts[1]<=12&&parts[2]>=1&&parts[2]<=31&&std::floor(a)==std::floor(b));
   const auto hostDate=host.snapshot.clock.nativeDate;Need(std::isfinite(hostDate)&&hostDate>0&&hostDate<=static_cast<double>(custody::Max));
   // A player's later autosave can survive a host restart from its preceding
   // coherent world cut. Keep the original reconstructed character fenced
   // until the authenticated host reaches that day. Never rewind finances,
   // rerun reconstruction, advance the host or reject an otherwise valid save.
-  if(std::floor(a)>std::floor(hostDate)){if(!calendarWaiting&&callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=1 saved_day="+std::to_string(std::floor(a))+" host_day="+std::to_string(std::floor(hostDate)));calendarWaiting=true;return false;}
+  const auto& c=host.snapshot.clock;
+  savedHostDay=clientworld::detail::HostSaveDay(hostDate,clientworld::detail::CivilDay(c.year,c.month,c.day),
+      clientworld::detail::CivilDay(static_cast<unsigned>(parts[0]),static_cast<unsigned>(parts[1]),static_cast<unsigned>(parts[2])));
+  if(savedHostDay>std::floor(hostDate)){if(!calendarWaiting&&callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=1 saved_day="+std::to_string(savedHostDay)+" host_day="+std::to_string(std::floor(hostDate)));calendarWaiting=true;return false;}
   if(calendarWaiting&&callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=0");calendarWaiting=false;return true;
  }
  void CommitResumedEpoch(){At("checkpoint_commit_epoch");Need(checkpoint&&checkpointStore&&postWarmup&&postWarmup->observed&&postWarmup->code==(ownerNativeSave?clientcheckpointload::Code::OwnerNativeWarmupMatched:clientcheckpointload::Code::PostWarmupMatched)&&owner&&local&&controller&&GenerationMatches()&&InventoryMatches());
@@ -361,7 +366,7 @@ struct NativeClientRejoin::Impl {
   auto status=proof.beforePendingAcceptance?*proof.beforePendingAcceptance:*proof.currentStatus;
   if(status.hasSplits){
    At("split_history_at_native_save");
-   const auto date=std::floor(Number(Global("mydata")));
+   const auto date=savedHostDay;
    Need(checkpointHistory&&date>0&&date<=4000000);
    while(!status.splits.empty()&&static_cast<double>(status.splits.back().day)>date)
     Need(clientcustody::UndoLastSplit(status));

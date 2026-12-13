@@ -18,7 +18,7 @@ int main(int argc,char** argv){
         for(int i=0;i<1800&&seen<2;++i){
             for(auto& e:w.Poll())if(e.type==EventType::PeerJoined){
                 if(e.peer!=h.guests[1].identity)return 5;
-                ++seen;
+                if(++seen==1&&w.PublishWorld(1,"42",42)!=PublishResult::Queued)return 3;
             }
             Sleep(10);
         }
@@ -26,6 +26,13 @@ int main(int argc,char** argv){
         Sleep(300);return 0;
     }
     JoinOptions j;j.port=static_cast<unsigned short>(std::stoi(argv[1]));
+    // Only a validated dated feed expects ongoing clock updates. Simulate
+    // a stalled host while the TLS socket is still connected.
+    j.worldDay=+[](std::string_view bytes)->std::optional<std::uint64_t>{
+        if(bytes=="42")return 42;
+        return {};
+    };
+    j.sendTimeout=750ms;
     Credential saved;
     auto connect=[&](bool first,bool expected){
         j.credential=first?Credential{}:saved;
@@ -37,6 +44,15 @@ int main(int argc,char** argv){
         if(auto credential=w.TakePairedCredential()){
             if(!connected||!first||w.TakePairedCredential())return false;
             saved=*credential;
+            // Poll as the game does. Disconnect discards undelivered worlds.
+            bool gotDay=false,timedOut=false;
+            if(!Until([&]{
+                for(const auto& e:w.Poll()){
+                    if(e.type==EventType::WorldSnapshot&&e.worldDay==42)gotDay=true;
+                    if(e.type==EventType::Disconnected&&e.reason==Reason::Timeout)timedOut=true;
+                }
+                return timedOut||w.IsStopped();
+            })||!gotDay||!timedOut)return false;
         }else if(connected&&first)return false;
         w.Stop();if(!w.WaitStopped(2s))return false;w.Poll();Sleep(100);return true;
     };

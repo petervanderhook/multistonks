@@ -36,7 +36,7 @@ try{
     & $exe $line
     if($LASTEXITCODE){throw "Pairing step failed ($LASTEXITCODE)"}
     if(!$server.WaitForExit(5000) -or $server.ExitCode){throw "Host did not recognize paired guest twice"}
-    'PASS IP-only join, host and offline slots reserved, saved player reconnected'
+    'PASS IP-only join, silent clock timeout, host and offline slots reserved, saved player reconnected'
 }finally{
     if(!$server.HasExited){$server.Kill()}
     $server.Dispose()

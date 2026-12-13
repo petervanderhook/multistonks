@@ -21,6 +21,7 @@ struct Clock {
     unsigned marketClosed=1; // shared native holiday/storm result; 0=open, 1=closed
     bool operator==(const Clock&)const=default;
 };
+std::optional<Clock> GuestClock(YYTK::YYTKInterface&,const Clock&)noexcept;
 struct CharacterCell {
     bool text=false;double number=0;std::string value;
     bool operator==(const CharacterCell&)const=default;

@@ -77,8 +77,8 @@ bool GenerateCredential(Credential& c) noexcept {
 }
 
 struct SessionWorker::Impl {
-    struct World { std::uint64_t revision;std::string json; };
-    struct Outbound { std::vector<unsigned char> bytes;std::size_t offset=0;MessageType type;std::uint64_t requestId=0; };
+    struct World { std::uint64_t revision;std::string json;std::optional<std::uint64_t> day; };
+    struct Outbound { std::vector<unsigned char> bytes;std::size_t offset=0;MessageType type;std::uint64_t requestId=0;std::optional<std::uint64_t> day{}; };
     struct QueuedEvent { std::uint64_t sequence;Event event; };
     struct Command { MessageType type;Identity peer;std::uint64_t requestId;std::string json;std::uint64_t generation=0; };
     using RequestKey=std::pair<Identity,std::uint64_t>;
@@ -91,7 +91,8 @@ struct SessionWorker::Impl {
         Identity identity{};
         std::uint64_t generation;
         Adapter adapter=Adapter::Steam;
-        bool enrolling=false;
+        bool enrolling=false,backlogFull=false;
+        Clock::time_point lastWorld{};
         bool identitySelected=false,connecting=false,authenticated=false,ready=false;
         Clock::time_point started=Clock::now(),lastWrite=Clock::now(),frameStarted=Clock::now();
         Clock::time_point retryAt{},retryUntil=started+std::chrono::seconds(12);
@@ -193,17 +194,20 @@ struct SessionWorker::Impl {
             if(mbedtls_ssl_setup(&ssl,&config)!=0)throw Failure{Reason::CryptoFailure};
             mbedtls_ssl_set_bio(&ssl,&socket.value,Send,Receive,nullptr);
         }
-        void Queue(MessageType type,std::uint64_t revision=0,std::string_view payload={}){
+        void Queue(MessageType type,std::uint64_t revision=0,std::string_view payload={},std::optional<std::uint64_t> day={}){
             auto bytes=wire::Encode({type,owner->role,owner->LocalAdapter(),revision},payload);
             // Never replace the front buffer: WANT_WRITE must retry identical bytes/length.
             if(type==MessageType::World){
                 auto queued=std::find_if(output.rbegin(),output.rend(),[&](const Outbound& item){return &item!=&output.front()&&item.type==MessageType::World;});
-                if(queued!=output.rend()){*queued={std::move(bytes),0,type};return;}
+                // Preserve the last snapshot of every distinct day. Only this
+                // connection may be dropped if its bounded queue fills up.
+                if(queued!=output.rend()&&queued->day==day){*queued={std::move(bytes),0,type,0,day};return;}
+                if(output.size()>=20){backlogFull=true;return;}
             }
             if(output.size()>=20)throw Failure{Reason::SlowPeer};
             if(output.empty())lastWrite=Clock::now();
             output.push_back({std::move(bytes),0,type,
-                type==MessageType::ActionRequest||type==MessageType::ActionReceipt?revision:0});
+                type==MessageType::ActionRequest||type==MessageType::ActionReceipt?revision:0,day});
         }
         bool CanQueueAction()const{
             return std::count_if(output.begin(),output.end(),[](const Outbound& item){
@@ -257,7 +261,7 @@ struct SessionWorker::Impl {
                 adapter=h.adapter;ready=true;
                 Queue(MessageType::Welcome,0,std::string_view(reinterpret_cast<const char*>(welcome.data()),enrolling?welcome.size():owner->session.size()));
                 SecureZeroMemory(welcome.data(),welcome.size());
-                if(owner->latest)Queue(MessageType::World,owner->latest->revision,owner->latest->json);
+                if(owner->latest)Queue(MessageType::World,owner->latest->revision,owner->latest->json,owner->latest->day);
                 owner->UpdateStatus();Event event{EventType::PeerJoined,Reason::None,identity,adapter};event.connectionGeneration=generation;owner->Emit(std::move(event));
             }else{
                 if(h.role!=Role::Host)return Reason::RoleViolation;
@@ -286,7 +290,7 @@ struct SessionWorker::Impl {
                         try{event.worldDay=owner->join.worldDay(payload);}catch(...){return Reason::MalformedFrame;}
                         if(!event.worldDay||(receivedWorldDay&&*event.worldDay<*receivedWorldDay))return Reason::MalformedFrame;
                     }
-                    receivedRevision=h.revision;receivedWorldDay=event.worldDay;
+                    receivedRevision=h.revision;receivedWorldDay=event.worldDay;lastWorld=Clock::now();
                     event.revision=h.revision;event.worldJson=payload;event.sessionId=owner->session;
                     event.connectionGeneration=generation;owner->Emit(std::move(event));
                 }
@@ -321,7 +325,8 @@ struct SessionWorker::Impl {
             auto now=Clock::now();
             if(retryAt!=Clock::time_point{})return now<retryAt?Reason::None:ConnectGuest();
             if(!ready && now-started>owner->HandshakeTimeout())return Reason::Timeout;
-            if(prefixUsed && now-frameStarted>owner->HandshakeTimeout())return Reason::Timeout;
+            if(backlogFull)return Reason::SlowPeer;
+            if(prefixUsed && now-frameStarted>(ready?owner->SendTimeout():owner->HandshakeTimeout()))return Reason::Timeout;
             if(connecting){
                 WSAPOLLFD check{socket.value,POLLOUT,0};
                 int result=WSAPoll(&check,1,0);
@@ -378,6 +383,10 @@ struct SessionWorker::Impl {
                     }
                 }
             }
+            // A silent TCP link may have no pending writes or partial frame.
+            // Only watch a continuous game feed after its first dated snapshot,
+            // and always drain available input before deciding it went quiet.
+            if(receivedWorldDay&&now-lastWorld>owner->SendTimeout())return Reason::Timeout;
             return Reason::None;
         }
     };
@@ -393,7 +402,8 @@ struct SessionWorker::Impl {
     std::deque<QueuedEvent> events,actionEvents,failureEvents;
     std::uint64_t eventSequence=0,nextGeneration=0;
     std::deque<QueuedEvent> worldEvents;std::size_t worldEventBytes=0;
-    std::shared_ptr<const World> pending,latest;
+    std::deque<std::shared_ptr<const World>> pending;
+    std::shared_ptr<const World> latest;
     std::uint64_t submittedRevision=0;
     SessionId session{};
     std::deque<Command> commands;
@@ -559,10 +569,11 @@ struct SessionWorker::Impl {
                 testIoPaused.store(false);
 #endif
                 std::shared_ptr<const World> publication;
-                {std::lock_guard lock(mutex);publication=std::move(pending);}
+                {std::lock_guard lock(mutex);
+                    if(!pending.empty()){publication=std::move(pending.front());pending.pop_front();}}
                 if(publication){
                     latest=std::move(publication);
-                    for(auto& peer:peers)if(peer->ready)peer->Queue(MessageType::World,latest->revision,latest->json);
+                    for(auto& peer:peers)if(peer->ready)peer->Queue(MessageType::World,latest->revision,latest->json,latest->day);
                 }
 #if defined(STONKS_TRANSPORT_TESTING)
                 if(!testHoldCommands.load())
@@ -588,7 +599,7 @@ struct SessionWorker::Impl {
                     if(role==Role::Guest)stop.store(true);
                 }
                 std::unique_lock lock(mutex);
-                wake.wait_for(lock,std::chrono::milliseconds(5),[&]{return stop.load()||pending!=nullptr;});
+                wake.wait_for(lock,std::chrono::milliseconds(5),[&]{return stop.load()||!pending.empty();});
             }
             for(auto& p:peers){
                 FailPeer(*p,Reason::LocalStop);
@@ -605,7 +616,7 @@ struct SessionWorker::Impl {
         host.guests.clear();
         SecureZeroMemory(join.credential.key.data(),join.credential.key.size());
         if(winsock)WSACleanup();
-        {std::lock_guard lock(mutex);pending.reset();latest.reset();paired.reset();commands.clear();status.ready=false;status.sessionId.fill(0);status.running=false;processWorker.store(false);running.store(false);}
+        {std::lock_guard lock(mutex);pending.clear();latest.reset();paired.reset();commands.clear();status.ready=false;status.sessionId.fill(0);status.running=false;processWorker.store(false);running.store(false);}
         Emit({EventType::Stopped,Reason::LocalStop});
         wake.notify_all();
     }
@@ -663,13 +674,20 @@ void SessionWorker::SetVoiceRoutes(const SessionId& session,const voice::Routes&
 std::shared_ptr<voice::Channel> SessionWorker::GuestVoice()const{
     return impl_->role==Role::Guest?impl_->channel:nullptr;
 }
-PublishResult SessionWorker::PublishWorld(std::uint64_t revision,std::string json){
+PublishResult SessionWorker::PublishWorld(std::uint64_t revision,std::string json,std::optional<std::uint64_t> day){
     if(!impl_->running.load()||impl_->stop.load())return PublishResult::Stopped;
     if(impl_->role!=Role::Host)return PublishResult::NotHost;
     if(!revision||json.empty()||json.size()>MaxWorldBytes||!wire::ValidUtf8(json))return PublishResult::InvalidPayload;
     std::lock_guard lock(impl_->mutex);
     if(revision<=impl_->submittedRevision)return PublishResult::StaleRevision;
-    impl_->pending=std::make_shared<Impl::World>(Impl::World{revision,std::move(json)});impl_->submittedRevision=revision;impl_->wake.notify_all();return PublishResult::Queued;
+    auto publication=std::make_shared<Impl::World>(Impl::World{revision,std::move(json),day});
+    auto& backlog=impl_->pending;
+    if(!backlog.empty()&&backlog.back()->day==day)backlog.back()=std::move(publication);
+    else{
+        if(backlog.size()>=20)return PublishResult::QueueFull;
+        backlog.push_back(std::move(publication));
+    }
+    impl_->submittedRevision=revision;impl_->wake.notify_all();return PublishResult::Queued;
 }
 ActionResult SessionWorker::SubmitGuestAction(const SessionId& session,std::uint64_t id,std::string json){
     if(!impl_->running.load()||impl_->stop.load())return ActionResult::Stopped;

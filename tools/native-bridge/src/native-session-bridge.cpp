@@ -726,7 +726,8 @@ struct NativeSessionBridge::Impl {
             if (role == "guest") {
                 if(joinBootstrap&&playerConnectionContext&&worldConsumer
                     &&event.connectionGeneration==joinBootstrap->connectionGeneration
-                    &&(event.reason==net::Reason::PeerClosed||event.reason==net::Reason::Timeout||event.reason==net::Reason::SocketFailure))
+                    &&(event.reason==net::Reason::PeerClosed||event.reason==net::Reason::Timeout
+                        ||event.reason==net::Reason::SlowPeer||event.reason==net::Reason::SocketFailure))
                     interrupted=Interruption{*joinBootstrap,lastSubmittedAction};
                 ready = false; state = "disconnected";
                 Set("stonks_mp_native_world", RValue(""));
@@ -771,7 +772,7 @@ struct NativeSessionBridge::Impl {
             break;
         }
         log(std::string("native_session event=") + net::EventName(event.type)
-            + " reason=" + net::ReasonName(event.reason));
+            + " reason=" + net::ReasonName(event.reason) + " connection=" + std::to_string(event.connectionGeneration));
     }
     void RememberPlayer() noexcept {try{
         if(connectionRememberAttempted||!playerConnectionContext||!pendingJoinCredential||!joinBootstrap||!ready||closing)return;
@@ -868,9 +869,10 @@ struct NativeSessionBridge::Impl {
         if(worldProducer&&worldPublicationAllowed&&ready&&role=="host"&&!closing){
             try{if(auto native=worldProducer();native&&native->revision>publishedNativeWorld&&native->revision<=MaxExactRevision
                     &&BoundedWorldJson(native->json)){
-                if(worldOrder)if(auto day=worldOrder(native->json);day&&*day<=dayhistory::MaxDay)
+                const auto day=worldOrder?worldOrder(native->json):std::nullopt;
+                if(day&&*day<=dayhistory::MaxDay)
                     publicDays.Observe(static_cast<unsigned>(*day),native->json);
-                const auto result=worker.PublishWorld(native->revision,std::move(native->json));
+                const auto result=worker.PublishWorld(native->revision,std::move(native->json),day);
                 if(result==net::PublishResult::Queued){publishedNativeWorld=native->revision;hostGameSeconds=native->gameSeconds;}
                 else if(result!=net::PublishResult::StaleRevision)note="Could not publish host world.";
             }}catch(...){log("native_world publication unavailable");}

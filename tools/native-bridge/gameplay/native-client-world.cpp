@@ -3,6 +3,7 @@
 #include "native-market-availability.hpp"
 #include "native-exact-exchange.hpp"
 #include "../actor-context/native-calendar-observer.hpp"
+#include "../day-transition/native-day-distance.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -106,6 +107,23 @@ void Set(YYTKInterface& e,const RValue& self,const Write& write,bool restore){co
 RValue Get(YYTKInterface& e,const RValue& self,const Write& write){return write.instance?e.CallBuiltin("variable_instance_get",{write.target?*write.target:self,write.name}):e.CallBuiltin("variable_global_get",{write.name});}
 }
 NativeClientWorld::NativeClientWorld(YYTKInterface* engine,bool steam,actorcontext::calendar::NativeCalendarObserver* calendar):engine_(engine),steam_(steam),calendar_(calendar){}
+std::optional<Clock> GuestClock(YYTK::YYTKInterface& engine,const Clock& host)noexcept{
+ try{
+  try{CheckClock(engine,host);return host;}catch(const Failure& f){if(f.code!=Code::InvalidInput)return {};}
+  // Convert only the native clock. Never rewrite the authenticated frame,
+  // journal, property catalog, or transaction date on the wire.
+  const auto midnight=Number(engine.CallBuiltin("date_create_datetime",{
+   YYTK::RValue(static_cast<int>(host.year)),YYTK::RValue(static_cast<int>(host.month)),
+   YYTK::RValue(static_cast<int>(host.day)),YYTK::RValue(0),YYTK::RValue(0),YYTK::RValue(0)}));
+  const auto date=detail::LocalMidnight(host.nativeDate,detail::CivilDay(host.year,host.month,host.day),midnight);
+  if(!date)return {};
+  Clock local=host;
+  local.nativeDate=*date;
+  local.nativeDateTime=*date+(host.nativeDateTime-host.nativeDate);
+  CheckClock(engine,local);
+  return local;
+ }catch(...){return {};}
+}
 Result NativeClientWorld::CheckLocalDayCapacity()noexcept{Result out;out.stage="company_day_capacity";
  try{Need(thread_&&thread_==GetCurrentThreadId(),Code::WrongThread);Need(bound_&&guest_&&!running_&&!faulted_,Code::WrongBinding);Control(*engine_,controller_);
   const auto count=Integer(Global(*engine_,"numberofcompany"));Need(count>=1&&count<=MaxCompanies);

@@ -305,6 +305,8 @@ std::optional<stonks::clientcharacter::LocalCharacter> CurrentLocalCharacter(){
 bool TickNativeRejoin(const char* activeNativeEvent,CInstance* actualSelf);
 CInstance* nativeRejoinSaveControl=nullptr; // synchronous End Step only; never retained across callbacks
 std::optional<stonks::clientworld::Snapshot> lastGuestWorldSnapshot;
+// Valid only alongside lastGuestWorldSnapshot, which keeps host journal keys.
+stonks::clientworld::Clock lastGuestLocalClock{};
 static_assert(stonks::gameplay::CommoditySlots==stonks::companycharts::CommodityCount);
 std::optional<stonks::gameplay::CommodityPrices> lastGuestCommodityPrices;
 // A returning character starts at the saved day's closing market. While
@@ -1896,7 +1898,7 @@ void TickNativeGuestParttimeCalendarFixture() noexcept {try{
         ||engine->CallBuiltin("variable_instance_get",{self,RValue("id")}).ToInt64()!=local->controller)return;
     const auto date=engine->CallBuiltin("variable_instance_get",{self,RValue("mydatetime")});
     if((date.m_Kind!=VALUE_REAL&&date.m_Kind!=VALUE_INT32&&date.m_Kind!=VALUE_INT64)
-        ||date.ToDouble()!=frame.clock.nativeDateTime)return;
+        ||date.ToDouble()!=lastGuestLocalClock.nativeDateTime)return;
     nativeGuestParttimeCalendarFixtureAttempted=true;
     if(!engine->CallBuiltin("variable_global_exists",{RValue("parttimework_days")}).ToBoolean())throw 1;
     const auto before=engine->CallBuiltin("variable_global_get",{RValue("parttimework_days")});
@@ -3569,7 +3571,8 @@ bool HandleNativeClientDayEvent(EngineCodeEvent& event) {
     return true;
 }
 bool RunNativeClientDay(const stonks::game::JoinBootstrap& joined,
-    const stonks::clientcharacter::LocalCharacter& local,const stonks::clientworld::Snapshot& frame){
+    const stonks::clientcharacter::LocalCharacter& local,const stonks::clientworld::Snapshot& frame,
+    const stonks::clientworld::Clock& localClock){
     auto& day=nativeClientDay;
     if(!day.enabled||!lastGuestWorldSnapshot)return true;
     const auto report=[&](const char* stage){
@@ -3611,8 +3614,8 @@ bool RunNativeClientDay(const stonks::game::JoinBootstrap& joined,
         ||LocalControllerId(day.observedControl)!=local.controller)return report("controller_changed");
     const auto field=[&](const char* name){return engine->CallBuiltin("variable_instance_get",{control,RValue(name)}).ToDouble();};
     const auto date=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
-    if(date!=previous.clock.nativeDate)return report("previous_global_date");
-    if(field("mydatetime")!=previous.clock.nativeDateTime)return report("previous_controller_date");
+    if(date!=lastGuestLocalClock.nativeDate)return report("previous_global_date");
+    if(field("mydatetime")!=lastGuestLocalClock.nativeDateTime)return report("previous_controller_date");
     if(field("onlyload")>=0)return report("previous_loading");
     if(field("startgame2")!=0)return report("previous_starting");
     if(field("newday")!=0)return report("previous_day_not_finished");
@@ -3646,20 +3649,23 @@ bool RunNativeClientDay(const stonks::game::JoinBootstrap& joined,
         if(!menuReceivers.Restore())throw 1;
         if(nativeClientTrades)nativeClientTrades->ObservePersonalShares("after_native_day");
         attemptStage="verify_native_day";
-        const auto matches=[](double actual,double expected){
-            return actual==expected||(rejoinDays.Active()&&stonks::clientworld::detail::ReplayDateMatches(actual,expected));
+        const auto matches=[&](double actual,double expected){
+            const bool projected=localClock.nativeDate!=frame.clock.nativeDate
+                ||lastGuestLocalClock.nativeDate!=previous.clock.nativeDate;
+            return actual==expected||((projected||rejoinDays.Active())
+                &&stonks::clientworld::detail::ReplayDateMatches(actual,expected));
         };
         const auto actualDate=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
         const auto actualTime=field("mydatetime");
         if(!AurieSuccess(status)||day.faulted||day.steps!=1||day.settlements!=1
-            ||!matches(actualDate,frame.clock.nativeDate)||!matches(actualTime,frame.clock.nativeDateTime)){
+            ||!matches(actualDate,localClock.nativeDate)||!matches(actualTime,localClock.nativeDateTime)){
             Log("native_client_day failed_shape call_ok="+std::to_string(AurieSuccess(status))
                 +" hook_fault="+std::to_string(day.faulted)+" steps="+std::to_string(day.steps)
                 +" settlements="+std::to_string(day.settlements)
-                +" date_match="+std::to_string(matches(actualDate,frame.clock.nativeDate))
-                +" datetime_match="+std::to_string(matches(actualTime,frame.clock.nativeDateTime))
-                +" date_delta_ms="+std::to_string((actualDate-frame.clock.nativeDate)*86400000.0)
-                +" datetime_delta_ms="+std::to_string((actualTime-frame.clock.nativeDateTime)*86400000.0));
+                +" date_match="+std::to_string(matches(actualDate,localClock.nativeDate))
+                +" datetime_match="+std::to_string(matches(actualTime,localClock.nativeDateTime))
+                +" date_delta_ms="+std::to_string((actualDate-localClock.nativeDate)*86400000.0)
+                +" datetime_delta_ms="+std::to_string((actualTime-localClock.nativeDateTime)*86400000.0));
             throw 1;
         }
         day.returned=true;day.diagnostic.clear();++day.completed;
@@ -4052,9 +4058,8 @@ struct LiveRecovery {
         }else if(phase==Phase::Joining&&nativeSession->GuestLinkInterrupted()){
             // Allow a transient connect failure to recover within the same
             // deadline. Wait for Stopped before replacing the old worker.
-            if(!retryAt)retryAt=now+500;
+            if(!retryAt)retryAt=now+(500ULL << (std::min)(retries,3u));
             if(now<retryAt)return true;
-            if(retries>=2){Reload("retry_limit");return true;}
             const auto result=nativeSession->ResumeInterruptedPlayer(owner);
             if(result==SavedPlayerJoin::Rejected)Reload("retry_channel");
             if(result==SavedPlayerJoin::Started){
@@ -5125,7 +5130,12 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
             +std::to_string(epoch->Data().anchor.held.size())+" returning_character=1");
         rejoinDays.Reset();
         if(returning&&nativeClientDay.enabled){
-            const auto saved=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
+            const auto date=engine->CallBuiltin("variable_global_get",{RValue("mydata")});
+            const auto& c=frame->clock;
+            const auto saved=stonks::clientworld::detail::HostSaveDay(c.nativeDate,
+                stonks::clientworld::detail::CivilDay(c.year,c.month,c.day),
+                stonks::clientworld::detail::CivilDay(engine->CallBuiltin("date_get_year",{date}).ToInt32(),
+                    engine->CallBuiltin("date_get_month",{date}).ToInt32(),engine->CallBuiltin("date_get_day",{date}).ToInt32()));
             const auto distance=stonks::clientworld::detail::NativeDayDistance(saved,frame->clock.nativeDate);
             if(distance&&*distance>0&&saved>=1&&saved<=stonks::dayhistory::MaxDay){
                 rejoinDays.first=rejoinDays.next=static_cast<unsigned>(std::floor(saved));
@@ -5173,13 +5183,25 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
         }
     }
     if(pendingOpeningSave)openingHistoryReady=false;
+    const auto projected=stonks::clientworld::GuestClock(*engine,frame->clock);
+    if(!projected){
+        if(guestWorldDiagnostic!="guest_clock"){
+            guestWorldDiagnostic="guest_clock";
+            Log("native_guest_world pending stage=guest_clock day="+std::to_string(frame->clock.nativeDate)
+                +" datetime="+std::to_string(frame->clock.nativeDateTime)+" hour="+std::to_string(frame->clock.hour));
+        }
+        return false;
+    }
     if(nativeClientTrades&&!nativeClientTrades->PrepareCompanyClosures(*frame))return false;
     ClientMonthlySave monthly(*local);
-    if(!RunNativeClientDay(joined,*local,*frame)){
+    if(!RunNativeClientDay(joined,*local,*frame,*projected)){
         if(rejoinDays.Active()&&nativeClientDay.faulted)rejoinDays.Fail("native_day");
         return false;
     }
+    const auto canonical=frame->clock;
+    frame->clock=*projected;
     const auto result=nativeClientWorld->ApplyHost(context,*frame);
+    frame->clock=canonical;
     if(nativeClientTrades)nativeClientTrades->ObservePersonalShares("after_host_mirror");
     if(result.code!=stonks::clientworld::Code::Applied&&result.code!=stonks::clientworld::Code::Duplicate){
         const std::string diagnostic=std::string(stonks::clientworld::Name(result.code))+" stage="+result.stage;
@@ -5236,6 +5258,10 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
         const std::string stage=repaired?"complete":nativeCompanyChartMirror.Stage();
         if(stage!=nativeCompanyChartDiagnostic){Log("company_charts guest_stage="+stage+" private_finances_written=0");nativeCompanyChartDiagnostic=stage;}
     }
+    const auto shift=std::lround((projected->nativeDate-canonical.nativeDate)*1440);
+    if(shift!=(lastGuestWorldSnapshot?std::lround((lastGuestLocalClock.nativeDate-lastGuestWorldSnapshot->clock.nativeDate)*1440):0))
+        Log("native_guest_world calendar_offset_minutes="+std::to_string(shift));
+    lastGuestLocalClock=*projected;
     lastGuestWorldSnapshot=*frame;
     if(nativeClientDay.enabled&&nativeClientDay.returned&&nativeClientDay.targetDate==frame->clock.nativeDate){
         nativeClientDay.attempted=false;nativeClientDay.returned=false;
@@ -5747,7 +5773,13 @@ AurieStatus InitializeBridge(AurieModule* module) {
                             return local;
                         };
                         trades.resumedEpoch=[](const auto& character){return nativeClientRejoin?nativeClientRejoin->WalletEpoch(character):std::nullopt;};
-                        trades.currentWorld=[]{return lastGuestWorldSnapshot;};
+                        trades.currentWorld=[]{
+                            auto current=lastGuestWorldSnapshot;
+                            // Exchange cutoff and wallet readback compare against
+                            // the local controller. Keep nativeDate for custody.
+                            if(current)current->clock.nativeDateTime=lastGuestLocalClock.nativeDateTime;
+                            return current;
+                        };
                         trades.commodityPrices=[]()->std::optional<stonks::gameplay::CommodityPrices>{
                             if(!lastGuestWorldSnapshot||rejoinDays.Active()||nativeClientDay.attempted)return {};
                             return lastGuestCommodityPrices;
