@@ -3735,8 +3735,21 @@ bool RunNativeClientDay(const stonks::game::JoinBootstrap& joined,
         };
         const auto actualDate=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
         const auto actualTime=field("mydatetime");
-        if(!AurieSuccess(status)||day.faulted||day.steps!=1||day.settlements!=1
-            ||!matches(actualDate,localClock.nativeDate)||!matches(actualTime,localClock.nativeDateTime)){
+        // January 1 can reconstruct local midnight an hour away from
+        // the projected host value. Never replay that completed settlement.
+        const auto sameCivilDay=[&](double raw){
+            const RValue value(raw);
+            return engine->CallBuiltin("date_get_year",{value}).ToDouble()==localClock.year
+                &&engine->CallBuiltin("date_get_month",{value}).ToDouble()==localClock.month
+                &&engine->CallBuiltin("date_get_day",{value}).ToDouble()==localClock.day;
+        };
+        const bool aligned=matches(actualDate,localClock.nativeDate)&&matches(actualTime,localClock.nativeDateTime);
+        const bool shifted=!aligned&&previous.clock.month==12&&previous.clock.day==31
+            &&previous.clock.year+1==localClock.year
+            &&stonks::clientworld::detail::NewYearClockShift(localClock.month,localClock.day,
+                actualDate,actualTime,localClock.nativeDate,localClock.nativeDateTime)
+            &&sameCivilDay(actualDate)&&sameCivilDay(actualTime);
+        if(!AurieSuccess(status)||day.faulted||day.steps!=1||day.settlements!=1||(!aligned&&!shifted)){
             Log("native_client_day failed_shape call_ok="+std::to_string(AurieSuccess(status))
                 +" hook_fault="+std::to_string(day.faulted)+" steps="+std::to_string(day.steps)
                 +" settlements="+std::to_string(day.settlements)
@@ -3746,6 +3759,8 @@ bool RunNativeClientDay(const stonks::game::JoinBootstrap& joined,
                 +" datetime_delta_ms="+std::to_string((actualTime-localClock.nativeDateTime)*86400000.0));
             throw 1;
         }
+        // ApplyHost writes both exact projected timestamps immediately after return.
+        if(shifted)Log("native_client_day new_year_clock_shift=1 settlement_replayed=0");
         day.returned=true;day.diagnostic.clear();++day.completed;
         Log("native_client_day completed="+std::to_string(day.completed)+" host_sequence="+std::to_string(frame.sequence)
             +" date="+std::to_string(frame.clock.nativeDate)+" native_steps=1 native_settlements=1 menu_receivers_hidden="+std::to_string(menuReceivers.Count())+" complete_world=0 checkpoint_proven=0");

@@ -33,6 +33,18 @@ inline std::optional<int> NativeDayDistance(double previous,double incoming)noex
         ||previous<0||incoming<0||previous>4000000||incoming>4000000)return {};
     return static_cast<int>(std::floor(incoming)-std::floor(previous));
 }
+// At New Year the native runner can rebuild midnight with a different
+// UTC offset. Both clocks must move by the same exact hour. The caller
+// also checks the engine's civil date and one completed native settlement.
+inline bool NewYearClockShift(unsigned month,unsigned day,double actualDate,double actualTime,
+                              double expectedDate,double expectedTime)noexcept{
+    if(month!=1||day!=1)return false;
+    const double shift=actualDate>expectedDate?1.0/24:-1.0/24;
+    return NativeDayDistance(actualDate,expectedDate)==0
+        &&NativeDayDistance(actualTime,expectedTime)==0
+        &&std::abs((actualDate-expectedDate)-shift)<1e-9
+        &&std::abs((actualTime-expectedTime)-shift)<1e-9;
+}
 // After a restart, native load can reconstruct the adjacent double to
 // date_inc_day's result. ApplyHost then installs the exact host clock.
 inline bool ReplayDateMatches(double actual,double expected)noexcept{
