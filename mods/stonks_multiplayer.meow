@@ -2928,6 +2928,88 @@ market_mail = fun (story) {
   multiplayer.news_dirty = true
 }
 
+-- The perk chooses its subject before the local daily simulation has been
+-- replaced by the shared market. Keep its timing and localized introduction,
+-- but never publish an unverified claim or change the player's random rolls.
+fortune_card = fun (popup) {
+  if (!multiplayer.native_mode or multiplayer.session_role != "guest"
+      or variable_instance_get(popup, "title") != txt(4078)) { return false }
+  let original = variable_instance_get(popup, "text")
+  let i = 0
+  while (i < 3) {
+    let intro = txt("fortune_cards_" + string(i))
+    if (is_string(original) and intro != "" and string_pos(intro, original) == 1) {
+      let control = instance_find(asset_get_index("o_control"), 0)
+      multiplayer.reading = { day: floor(global.mydata), intro: intro,
+          kind: variable_instance_get(control, "korysnyi"), slot: variable_instance_get(control, "inside_comp") }
+      return true
+    }
+    i += 1
+  }
+  return false
+}
+
+fortune_claim = fun (card) {
+  -- Eight named sectors. Ties and flat scores don't justify a superlative.
+  if (card.kind == 1914 or card.kind == 1915 or card.kind == 1916) {
+    let scores = global.field_profit
+    if (card.kind == 1915) { scores = global.field_hype }
+    let direction = 1
+    if (card.kind == 1916) { direction = -1 }
+    let best = 0
+    let sector = -1
+    let n = 0
+    while (n < 8) {
+      let score = scores[n] * direction
+      if (score > best) {
+        best = score
+        sector = n
+      } else if (score == best) { sector = -1 }
+      n += 1
+    }
+    if (sector >= 0) {
+      let name = script_execute(asset_get_index("get_field"), sector)
+      return txt(card.kind, 0, 0, {sector_name: name})
+    }
+  }
+  -- Prefer the company on the original card. When the local listing was
+  -- retired or the sector was inconclusive, use a live issuer with a result.
+  let slot = -1
+  let magnitude = 0
+  let i = 0
+  while (i < global.numberofcompany) {
+    let profit = global.company_profit[i]
+    if (global.company_liq[i] != 1 and global.company_price[i] > 0 and global.company_name[i] != "" and profit != 0) {
+      if ((card.kind == "fortune_company_good" or card.kind == "fortune_company_bad") and i == card.slot) {
+        slot = i
+        break
+      }
+      if (abs(profit) > magnitude) {
+        magnitude = abs(profit)
+        slot = i
+      }
+    }
+    i += 1
+  }
+  if (slot < 0) { return "" }
+  let key = "fortune_company_good"
+  if (global.company_profit[slot] < 0) { key = "fortune_company_bad" }
+  return txt(key, 0, 0, {inside_comp_name: global.company_name[slot]})
+}
+
+fortune_deliver = fun () {
+  let card = multiplayer.reading
+  if (is_undefined(card)) { return }
+  if (card.day != floor(global.mydata)) {
+    multiplayer.reading = undefined
+    return
+  }
+  if (!variable_global_exists("stonks_mp_reading_day") or variable_global_get("stonks_mp_reading_day") != card.day) { return }
+  let claim = fortune_claim(card)
+  multiplayer.reading = undefined
+  if (claim != "") { market_mail({title: txt(4078), text: card.intro + chr(10) + "「" + claim + "」"}) }
+}
+
 market_plain = fun (text) {
   return string_lower(news_plain_text(text))
 }
@@ -3136,6 +3218,7 @@ draw_facility_result = fun (toolbar, ox, oy, paper, ink, accent) {
 replace_host_information_notices = fun () {
   if (!host_world_active()) { return }
   market_news_update()
+  fortune_deliver()
   news_development_bind_share_introduction()
   let count = instance_number(asset_get_index("o_window_q"))
   let index = count - 1
@@ -3166,7 +3249,10 @@ replace_host_information_notices = fun () {
       }
       let choice_offer = candidate.choice
       let bound_arguments = candidate.arguments
-      if ((!choice_offer and !acknowledgement and !personal_invitation and market_replaced_popup(popup))
+      if (!choice_offer and !acknowledgement and !personal_invitation and fortune_card(popup)) {
+        instance_destroy(popup)
+        fortune_deliver()
+      } else if ((!choice_offer and !acknowledgement and !personal_invitation and market_replaced_popup(popup))
           or (investment_offer and pending_investment_offer())) {
         instance_destroy(popup)
       } else {
@@ -8622,7 +8708,7 @@ multiplayer = {
   market_delivered: [],
   market_day: -1,
   market_seq: -1,
-  market_feed: "",
+  market_feed: "", reading: undefined,
   market_failed: false,
   news_sequence: 0,
   processing_share: undefined,
@@ -8827,6 +8913,8 @@ multiplayer = {
     variable_global_set("stonks_mp_winnings", 0)
     variable_global_set("stonks_mp_journey_live", undefined)
     variable_global_set("stonks_mp_guest_world_applied", 0)
+    variable_global_set("stonks_mp_reading_day", -1)
+    multiplayer.reading = undefined
     -- Both pinned Create bodies emit this before generate_company. Reset and
     -- export together, before on_company_create starts incrementing the slots.
     multiplayer.company_generations = array_create(30, 0)
@@ -8965,6 +9053,8 @@ multiplayer = {
       }
     }
     variable_global_set("stonks_mp_guest_world_applied", 0)
+    variable_global_set("stonks_mp_reading_day", -1)
+    multiplayer.reading = undefined
     let earned = 0
     if (is_struct(state) and variable_struct_exists(state, "winnings") and journey_number(state.winnings) and state.winnings >= 0) { earned = round(state.winnings) }
     variable_global_set("stonks_mp_winnings", earned)
@@ -9093,6 +9183,7 @@ multiplayer = {
   },
   mp_market_news: fun () {
     market_news_update()
+    fortune_deliver()
   },
   mp_before_day_rollover: fun () {
     journey_sample()

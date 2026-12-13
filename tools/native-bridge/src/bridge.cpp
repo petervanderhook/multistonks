@@ -5182,6 +5182,11 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
     if(charts){
         const bool repaired=nativeCompanyChartMirror.BindEngineThread(engineThread)&&nativeCompanyChartMirror.Apply(*engine,local->controller,*charts,*projected);
         if(repaired&&!historical)lastGuestCommodityPrices=charts->prices;
+        // Native perk notifications can be generated during the local day
+        // above. Only let the reader use fully mirrored results for that day.
+        if(repaired&&charts->market&&charts->market->inputs&&charts->market->results){
+            engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_reading_day"),RValue(std::floor(projected->nativeDate))});
+        }
         // Keep the Meow handoff numeric and day-scoped, including an empty
         // host day. Missing/legacy feeds leave native personal notices alone.
         if(repaired&&charts->market&&charts->market->news&&charts->market->news->ready){
