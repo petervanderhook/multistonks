@@ -10,6 +10,7 @@
 #include "../gameplay/native-market.hpp"
 #include "../gameplay/native-market-availability.hpp"
 #include "../gameplay/native-exact-exchange.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <charconv>
@@ -35,6 +36,16 @@ struct NativeClientTrades::Impl {
     std::unique_ptr<clientwallet::NativeClientTradeWallet> wallet;DWORD thread=0;Phase phase=Phase::WaitingCharacter;
     std::optional<clientcharacter::LocalCharacter> character;std::optional<clientcustody::Registration> registration;
     struct Order {unsigned slot=0;std::int64_t delta=0,window=-1;custody::Key issuer{};std::uint64_t generation=0,offerId=0,offerTotal=0;};
+    // Exchange Deal is one local instruction. Only the current row may own
+    // an escrow, journal or receipt. A reconnect never submits the tail.
+    struct BasketRow {unsigned slot;std::int64_t delta;std::uint64_t generation;double price;};
+    struct Basket {
+        std::int64_t window;
+        std::vector<BasketRow> rows;
+        unsigned next=0,filled=0;
+        std::string firstError;
+    };
+    std::optional<Basket> basket;
     std::optional<Order> order;std::optional<custody::Quote> quote;std::optional<custody::Receipt> receipt;
     std::optional<custody::Key> tradeCheckpoint;
     std::optional<stockinterruption::Anchor> orderAnchor;
@@ -492,6 +503,41 @@ struct NativeClientTrades::Impl {
         if(delta>0){tradeCheckpoint.reset();Set(Phase::Checkpoint);}
         if(callbacks.log)callbacks.log(delta>0?"native_client_short borrowed":"native_client_short returned");
     }
+    void FinishBasket(){
+        if(!basket)return;
+        auto summary="Deal: "+std::to_string(basket->filled)+" of "+std::to_string(basket->rows.size())+" orders filled.";
+        if(!basket->firstError.empty())summary+=" "+basket->firstError;
+        basket.reset();Status(summary.c_str(),true);
+    }
+    void Skip(const char* reason){
+        if(basket->firstError.empty())basket->firstError=reason;
+    }
+    bool StillSelected(const BasketRow& row){
+        const auto window=Exchange();if(!window||window->ToInt64()!=basket->window)return false;
+        auto values=engine->CallBuiltin("variable_instance_get",{*window,RValue("comp_ac_buy")});
+        std::size_t size=0;RValue* cell=nullptr;
+        return values.m_Kind==VALUE_ARRAY&&AurieSuccess(engine->GetArraySize(values,size))&&size==gameplay::HostStockSlots
+            &&AurieSuccess(engine->GetArrayEntry(values,row.slot,cell))&&cell&&Numeric(*cell)&&cell->ToDouble()==row.delta;
+    }
+    void AdvanceBasket(){
+        if(!basket||!WalletQuiet())return;
+        if(basket->next==basket->rows.size()){FinishBasket();return;}
+        if(AllocationBusy()||ClosureBusy()||!AllocationReady()||CheckpointBusy())return;
+        const auto frame=CurrentUiWorld();
+        if(!frame||frame->clock.marketClosed){Skip("Trading stopped.");FinishBasket();return;}
+        while(basket->next<basket->rows.size()){
+            const auto& row=basket->rows[basket->next++];
+            if(!StillSelected(row)){Skip("Selections changed.");continue;}
+            if(row.slot>=frame->companies.size()){Skip("Company no longer listed.");continue;}
+            const auto& issuer=frame->companies[row.slot];
+            if(issuer.generation!=row.generation||issuer.liquidation==1||issuer.reportedPrice!=row.price){
+                Skip("Listing or price changed.");continue;
+            }
+            if(StartOrder(row.slot,row.delta,basket->window,row.generation))return;
+            Skip("Trading stopped.");break;
+        }
+        FinishBasket();
+    }
     bool StartOrder(unsigned slot,std::int64_t delta,std::int64_t window,std::uint64_t generation){
         if(CheckpointBusy()){Status("Saving your character. Please wait.");return false;}
         if(!AllocationReady()){Status("Finishing your property transaction. Please wait.");return false;}
@@ -540,7 +586,7 @@ struct NativeClientTrades::Impl {
         if(issuer.slot!=slot||issuer.generation!=generation||issuer.liquidation==1||issuer.name.empty()){
             OfferResult(id,false,"This company changed.");return;
         }
-        if(phase!=Phase::Idle||order||wallet->BlocksNativeTrading()||CheckpointBusy()||ClosureBusy()||AllocationBusy()
+        if(phase!=Phase::Idle||basket||order||wallet->BlocksNativeTrading()||CheckpointBusy()||ClosureBusy()||AllocationBusy()
            ||!AllocationReady()||!callbacks.beginAllocationCheckpoint||!callbacks.allocationCheckpoint){
             OfferResult(id,false,"Trade in progress. Try again shortly.");return;
         }
@@ -552,7 +598,7 @@ struct NativeClientTrades::Impl {
     void InputUi(){
         const auto frame=CurrentUiWorld();const auto work=frame?WorkUnavailable(*frame):std::nullopt;const auto ban=frame?TradingBan():std::nullopt;const auto cutoff=frame?ExchangeCutoff(*frame):std::nullopt;
         Global("stonks_mp_guest_stock_ui_ready",RValue(frame&&work.has_value()&&ban.has_value()&&cutoff.has_value()?1.0:0.0));
-        Global("stonks_mp_guest_stock_ui_busy",RValue(phase==Phase::Idle&&!wallet->BlocksNativeTrading()&&!CheckpointBusy()&&!ClosureBusy()&&!AllocationBusy()&&AllocationReady()?0.0:1.0));
+        Global("stonks_mp_guest_stock_ui_busy",RValue(!basket&&phase==Phase::Idle&&!wallet->BlocksNativeTrading()&&!CheckpointBusy()&&!ClosureBusy()&&!AllocationBusy()&&AllocationReady()?0.0:1.0));
         Global("stonks_mp_guest_stock_ui_closed_reason",RValue("Trading unavailable"));
         if(!frame||!work||!ban||!cutoff)return;
         // This is local UI availability; the authenticated shared calendar in
@@ -645,7 +691,8 @@ struct NativeClientTrades::Impl {
             &&gameplay::FreshWorldIssuer(frame->world,slot,company.generation)==q.issuer;}
     void Failure(const char* text){
         if(order&&order->offerId)OfferResult(order->offerId,false,text);
-        else Status(text,true);
+        else if(basket&&order)Skip(text);
+        else {basket.reset();Status(text,true);}
         order.reset();quote.reset();receipt.reset();tradeCheckpoint.reset();orderAnchor.reset();pendingRequest=0;Set(Phase::Idle);}
     void Recovery(){Status("Trade is still pending confirmation.",true);Set(Phase::Recovery);}
     // Fault injection only exists in a deliberately compiled test client.
@@ -742,6 +789,7 @@ struct NativeClientTrades::Impl {
         }else if(current->affinity!=character->affinity||current->controller!=character->controller){if(wallet->BlocksNativeTrading())Recovery();return;}
         ObservePersonalShares("outer_tick");
         try{TickAllocation();}catch(...){allocationFault=true;Status("Stock synchronization needs recovery. Rejoin this world.",true);if(callbacks.log)callbacks.log(std::string("native_live_allocation_release failed=1 stage=")+(allocation?AllocationName(allocation->stage):"unprepared")+" native_financial_writes=0");}
+        AdvanceBasket();
         InputUi();
         PollNewsOffer();
         if(phase==Phase::Recovery||pendingRequest||GetTickCount64()<nextAttempt)return;
@@ -786,6 +834,10 @@ struct NativeClientTrades::Impl {
                 if(registration){registration->playerRevision=receipt->playerRevision;registration->worldRevision=receipt->worldRevision;registration->marketRevision=receipt->marketRevision;}
                 if(order&&order->offerId)OfferResult(order->offerId,receipt->custodyCommitted,
                     receipt->custodyCommitted?"Share offer purchased.":"The offer could not be filled. Funds returned.");
+                else if(basket){
+                    if(receipt->custodyCommitted){ClearBasket();++basket->filled;}
+                    else Skip(receipt->outcome==custody::Outcome::SupplyExceeded?"Not enough shares for sale.":"The market changed.");
+                }
                 else if(receipt->custodyCommitted){ClearBasket();Status(quote->side==custody::Side::Buy?"Shares purchased.":"Shares sold.",true);}
                 else if(receipt->outcome==custody::Outcome::SupplyExceeded)Status("Not enough shares for sale. Try fewer.",true);
                 else Status("The market changed. Your trade was not completed.",true);
@@ -813,6 +865,7 @@ std::optional<clientcharacter::LocalCharacter> NativeClientTrades::InterruptedSa
 }
 bool NativeClientTrades::RetainInterruptedExecution()noexcept{try{
     auto& s=*impl_;
+    if(s.basket){s.Skip("Interrupted. Review remaining orders.");s.basket->next=static_cast<unsigned>(s.basket->rows.size());}
     // A checkpoint has either a local draft before the first quote, or
     // a completed native transaction awaiting its save. Neither has an
     // outstanding host order. Keep the existing ticket through reconnect.
@@ -871,6 +924,7 @@ bool NativeClientTrades::HandleStock(CodeEvent& event,DWORD thread,const char* n
     if(!name||std::strcmp(name,gameplay::HostStockEventName)||!s.character||!s.callbacks.guestController||!s.callbacks.guestController(s.character->controller))return false;
     if(event.CalledOriginal()){s.Recovery();return true;}
     if(!thread||thread!=s.thread||thread!=GetCurrentThreadId()){event.Override(true);return true;}
+    if(s.basket){event.Override(true);s.Status("Finishing your deal.");return true;}
     bool commodities=false;
     try{
         if(s.Exchange(std::get<0>(event.Arguments()),nullptr,1)){s.ShortDeal(event,thread);return true;}
@@ -887,12 +941,23 @@ bool NativeClientTrades::HandleStock(CodeEvent& event,DWORD thread,const char* n
         std::vector<std::pair<unsigned,std::int64_t>> rows;
         const auto decision=gameplay::BeforeNativeHostStock(*s.engine,s.steam,thread,std::get<0>(event.Arguments()),std::get<2>(event.Arguments()),true,false,
             [&](unsigned slot,std::int64_t delta){rows.emplace_back(slot,delta);return true;});
-        if(decision.code!=gameplay::HostStockCode::Approved||rows.size()!=1){s.Status("Select one company to trade at a time.",true);return true;}
+        if(decision.code!=gameplay::HostStockCode::Approved||rows.empty()){s.Status("Select shares to buy or sell.",true);return true;}
         const auto current=s.callbacks.currentCharacter();const auto joined=s.session->GetJoinBootstrap();const auto frame=s.callbacks.currentWorld();
         if(!current||!joined||!Same(current->affinity,*joined)||!frame||frame->world!=current->affinity.remoteWorld||frame->session!=current->affinity.session||rows[0].first>=frame->companies.size()){s.Status("Reconnect to the host before trading.",true);return true;}
         if(frame->clock.marketClosed){s.Status("The stock market is closed.",true);return true;}
-        const auto& issuer=frame->companies[rows[0].first];if(issuer.liquidation==1||issuer.name.empty()||!issuer.generation){s.Status("This company is unavailable.",true);return true;}
         RValue id;if(!AurieSuccess(s.engine->GetBuiltin("id",std::get<0>(event.Arguments()),NULL_INDEX,id)))return true;
+        if(rows.size()>1){
+            Impl::Basket deal{id.ToInt64(),{}};
+            for(const auto& [slot,delta]:rows){
+                if(slot>=frame->companies.size()){s.Status("A listing changed. Check the selected companies.",true);return true;}
+                const auto& c=frame->companies[slot];
+                deal.rows.push_back({slot,delta,c.generation,c.reportedPrice});
+            }
+            // Settle sales first so their proceeds can fund later purchases.
+            std::stable_partition(deal.rows.begin(),deal.rows.end(),[](const auto& row){return row.delta<0;});
+            s.basket=std::move(deal);return true;
+        }
+        const auto& issuer=frame->companies[rows[0].first];if(issuer.liquidation==1||issuer.name.empty()||!issuer.generation){s.Status("This company is unavailable.",true);return true;}
         s.StartOrder(rows[0].first,rows[0].second,id.ToInt64(),issuer.generation);return true;
     }catch(...){s.Status("The trade could not be prepared.",true);return true;}
 }
@@ -906,7 +971,7 @@ bool NativeClientTrades::PersonalDayReserved()const noexcept{const auto& s=*impl
 bool NativeClientTrades::QuiescentForRetirement()const noexcept{const auto& s=*impl_;
     // A failed title restore never binds a wallet or enters Idle.
     const bool inactive=s.phase==Phase::Idle||(s.phase==Phase::WaitingCharacter&&!s.character);
-    return s.thread&&GetCurrentThreadId()==s.thread&&inactive&&!s.order&&!s.quote&&!s.receipt&&!s.pendingRequest
+    return s.thread&&GetCurrentThreadId()==s.thread&&inactive&&!s.basket&&!s.order&&!s.quote&&!s.receipt&&!s.pendingRequest
         &&!s.wallet->BlocksNativeTrading()&&s.wallet->CanShutdown()&&!s.ClosureBusy()&&!s.AllocationBusy();
 }
 bool NativeClientTrades::ResetAfterRetirement()noexcept{try{
