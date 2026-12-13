@@ -239,7 +239,35 @@ std::uint32_t Owner::ProcessId()const noexcept{return impl_->pid;}
 const std::filesystem::path& Owner::ProfileRoot()const noexcept{return impl_->profile;}
 struct Worker::Impl {Handle pipe,parent;Configuration config;std::uint64_t sequence=1,pending=0;bool ready=false,failed=false;Key session{},world{};unsigned count=0,pendingIndex=0;};
 Worker::Worker():impl_(std::make_unique<Impl>()){}
-Worker::~Worker()=default;
+namespace {
+volatile LONG stopServer=0;
+BOOL WINAPI ServerConsoleEvent(DWORD event){
+    if(event!=CTRL_CLOSE_EVENT&&event!=CTRL_C_EVENT&&event!=CTRL_BREAK_EVENT)return FALSE;
+    InterlockedExchange(&stopServer,1);
+    // Returning from CTRL_CLOSE ends the process. Give the engine thread
+    // time to process game_end; never invoke GameMaker on the control thread.
+    if(event==CTRL_CLOSE_EVENT)Sleep(3500);
+    return TRUE;
+}
+void ShowServerConsole(unsigned port){
+    const auto console=GetConsoleWindow();
+    if(!console)return;
+    SetConsoleTitleW((L"MultiStonks Server | Port "+std::to_wstring(port)).c_str());
+    // Aurie removes the close button and normally handles Ctrl+C itself.
+    if(SetConsoleCtrlHandler(ServerConsoleEvent,TRUE)){
+        GetSystemMenu(console,TRUE);
+        DrawMenuBar(console);
+    }
+    DWORD mode=0;
+    const auto input=GetStdHandle(STD_INPUT_HANDLE);
+    if(GetConsoleMode(input,&mode))SetConsoleMode(input,(mode|ENABLE_EXTENDED_FLAGS)&~ENABLE_QUICK_EDIT_MODE);
+    ShowWindow(console,SW_SHOWNOACTIVATE);
+}
+}
+Worker::~Worker(){SetConsoleCtrlHandler(ServerConsoleEvent,FALSE);}
+bool Worker::StopRequested()const noexcept{
+    return InterlockedCompareExchange(&stopServer,0,0)!=0||WaitForSingleObject(impl_->parent.h,0)==WAIT_OBJECT_0;
+}
 bool Worker::Requested()noexcept{return GetEnvironmentVariableW(EnvironmentName,nullptr,0)!=0;}
 std::unique_ptr<Worker> Worker::Adopt()noexcept{try{
     const auto text=Environment();const auto at=text.find(L',',2);Need(text.starts_with(L"1,")&&at!=text.npos&&text.find(L',',at+1)==text.npos);
@@ -253,7 +281,9 @@ std::unique_ptr<Worker> Worker::Adopt()noexcept{try{
         &&GetNamedPipeInfo(pipe,&kind,nullptr,nullptr,nullptr)&&(kind&PIPE_TYPE_MESSAGE));
     auto worker=std::unique_ptr<Worker>(new Worker);auto& s=*worker->impl_;s.pipe.h=pipe;s.parent.h=parent;
     Need(SetHandleInformation(pipe,HANDLE_FLAG_INHERIT,0)&&SetHandleInformation(parent,HANDLE_FLAG_INHERIT,0));SetEnvironmentVariableW(EnvironmentName,nullptr);
-    const auto message=Receive(s.pipe.h);Need(message&&message->kind==Start&&message->sequence==1);s.config=DecodeConfiguration(message->body.v);return worker;
+    const auto message=Receive(s.pipe.h);Need(message&&message->kind==Start&&message->sequence==1);s.config=DecodeConfiguration(message->body.v);
+    ShowServerConsole(s.config.port);
+    return worker;
 }catch(...){return {};}}
 const Configuration& Worker::Initial()const noexcept{return impl_->config;}
 bool Worker::SendReady(const Invitation& invitation)noexcept{try{auto& s=*impl_;if(s.failed||s.ready||invitation.index!=0||invitation.count!=s.config.players||invitation.port!=s.config.port)return false;

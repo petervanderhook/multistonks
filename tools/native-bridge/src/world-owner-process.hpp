@@ -57,6 +57,7 @@ public:
     static std::unique_ptr<Worker> Adopt()noexcept;
     ~Worker();
     const Configuration& Initial()const noexcept;
+    bool StopRequested()const noexcept;
     bool SendReady(const Invitation&)noexcept;
     std::optional<unsigned> TakeInvitationRequest()noexcept;
     bool ReplyInvitation(const Invitation&)noexcept;

@@ -3996,7 +3996,13 @@ void OnCodeDispatch(EngineCodeEvent& event) {
     insideCallback = true;
     struct Leave { ~Leave() { insideCallback = false; } } leave;
     const auto thread = GetCurrentThreadId();
-    if (!engineThread) engineThread = thread;
+    if (!engineThread) {
+        engineThread = thread;
+        if(nativeWorkerConfiguration){
+            engine->CallBuiltin("audio_master_gain",{RValue(0.0)});
+            engine->CallBuiltin("window_set_visible",{RValue(false)});
+        }
+    }
     if (thread != engineThread) {
         engineReadsDisabled = true;
         Log("Engine callback changed threads; probe disabled");

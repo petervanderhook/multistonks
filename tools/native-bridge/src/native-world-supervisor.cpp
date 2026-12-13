@@ -32,7 +32,7 @@ bool HideOwnedWorkerWindow(DWORD thread){
     if(match.count!=1)return false;
     // Hiding alone is insufficient: the native runner can reactivate its
     // already-invisible window and steal input from a human frontend. Only
-    // this ready private worker is noninteractive; its engine keeps running.
+    // this private worker is noninteractive; its engine keeps running.
     if(IsWindowEnabled(match.window))EnableWindow(match.window,FALSE);
     if(IsWindowVisible(match.window))ShowWindow(match.window,SW_HIDE);
     return !IsWindowEnabled(match.window)&&!IsWindowVisible(match.window);
@@ -318,9 +318,12 @@ struct NativeWorldSupervisor::Impl {
             if(log)log("local_world_worker window_hidden=1 window_input_disabled=1");}
     }
     void TickChild(){
-        if(childReady)HideChildWindow();
+        HideChildWindow();
+        // GameMaker can restore the saved volume when changing rooms.
+        engine->CallBuiltin("audio_master_gain",{RValue(0.0)});
+        if(child->StopRequested()){engine->CallBuiltin("game_end",{});return;}
         if(!childReady){if(const auto ready=childInvitation?childInvitation(0):std::nullopt){Need(child->SendReady(*ready));childReady=true;
-            engine->CallBuiltin("window_set_visible",{RValue(false)});HideChildWindow();if(log)log("local_world_worker private_handoff_ready=1");}return;}
+            if(log)log("local_world_worker private_handoff_ready=1");}return;}
         if(const auto index=child->TakeInvitationRequest()){const auto invitation=childInvitation?childInvitation(*index):std::nullopt;Need(invitation&&child->ReplyInvitation(*invitation));}
     }
     void TickParent(){
