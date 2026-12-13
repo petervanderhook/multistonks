@@ -212,6 +212,14 @@ struct WorkerActionInspector {
             return sum;
         };
         check(power(1000)>1e8&&power(1000)>20*power(100)&&power(1000)>20*power(3900),"telephone band attenuates extremes");
+        check(power(1600)>1.5*power(700)&&power(1600)>16*power(300)&&power(1600)>12*power(3200),"handset midrange emphasis");
+        voice::TelephoneCodec codec;
+        voice::Pcm silence{},loud{};
+        check(codec.Expand(codec.Compress(silence))==silence,"silent handset");
+        for(size_t i=0;i<loud.size();++i)loud[i]=static_cast<short>(32767*std::sin(i*1600*6.283185307/8000));
+        int peak=0;
+        for(auto v:codec.Expand(codec.Compress(loud)))peak=(std::max)(peak,std::abs(int(v)));
+        check(peak>6000&&peak<12000,"handset overload stays bounded");
         h.running=false;h.status.running=false;
         return checks;
     }

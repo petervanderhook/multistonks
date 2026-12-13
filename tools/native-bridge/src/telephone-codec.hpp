@@ -18,11 +18,12 @@ inline int Decode(unsigned char byte){
     return n&128?-value:value;
 }
 
-// Stateful Butterworth high and low passes at 300/3400 Hz followed by
-// gentle saturation, then telephone companding. One instance per talk burst.
+// Narrow handset band, resonant earpiece and soft overload before mu-law.
+// Applied once on transmit. Filter state spans frames within a talk burst.
 struct TelephoneCodec {
     struct Filter {
         double b0,b1,b2,a1,a2,x1=0,x2=0,y1=0,y2=0;
+        Filter()=default;
         Filter(double hz,bool high){
             const double k=std::tan(3.141592653589793*hz/8000.0);
             const double norm=1/(1+std::sqrt(2.0)*k+k*k);
@@ -35,12 +36,26 @@ struct TelephoneCodec {
             const double y=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;
             x2=x1;x1=x;y2=y1;y1=y;return y;
         }
-    } high{300,true},low{3400,false};
+            static Filter Presence(){
+            // Unity-peak band pass at 1.6 kHz, Q = 1.2 for an 8 kHz stream.
+            const double w=2*3.141592653589793*1600/8000;
+            const double alpha=std::sin(w)/(2*1.2);
+            Filter f{};
+            f.b0=alpha/(1+alpha);
+            f.b1=0;
+            f.b2=-f.b0;
+            f.a1=-2*std::cos(w)/(1+alpha);
+            f.a2=(1-alpha)/(1+alpha);
+            return f;
+        }
+    } high{460,true},low{2600,false},presence=Filter::Presence();
     Frame Compress(const Pcm& pcm){
         Frame result;
         for(size_t i=0;i<result.size();++i){
-            double sample=low.Step(high.Step(pcm[i]));
-            result[i]=Encode(static_cast<int>(22000*std::tanh(sample/18500)));
+            const double band=high.Step(pcm[i]);
+            const double driven=band+0.8*presence.Step(band);
+            const double sample=low.Step(16500*std::tanh(driven/12500));
+            result[i]=Encode(static_cast<int>(sample));
         }
         return result;
     }
