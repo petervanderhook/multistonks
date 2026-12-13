@@ -7,6 +7,10 @@ namespace stonks::cashgrant {
 struct Context {
     ledger::Key session{},world{},player{};
     std::uint64_t configurationRevision=0,creationEpoch=0,incarnation=0,presetCash=0;
+    // Host-only policy. The native character creator still initializes a preset
+    // before the authenticated grant replaces it. Never trust a client amount.
+    std::uint64_t hostStartingCash=0;
+    std::uint64_t BaseCash() const { return hostStartingCash?hostStartingCash:presetCash; }
 };
 struct Fact {
     ledger::Key world{},player{};

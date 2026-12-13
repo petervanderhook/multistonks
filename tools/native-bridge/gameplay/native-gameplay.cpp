@@ -97,6 +97,8 @@ struct NativeGameplay::Impl {
     // No zero-profile fallback: a separately reviewed native perk-aware guest
     // factory must replace this explicit unavailable state before any grant.
     static constexpr bool FinancialFactoryAvailable=false;
+    unsigned hostStartingCash=0;
+    std::uint64_t BaseCash(double preset) const { return hostStartingCash?hostStartingCash:Money(preset); }
     YYTKInterface* engine=nullptr;Aurie::AurieModule* module=nullptr;game::NativeSessionBridge* session=nullptr;quoteprobe::NativeQuoteProbe* quote=nullptr;
     actorcontext::calendar::NativeCalendarObserver* calendar=nullptr;
     std::unique_ptr<NativeStockTime> stockTime;std::unique_ptr<NativeAmyTime> amyTime;
@@ -479,7 +481,7 @@ struct NativeGameplay::Impl {
         stockProtectionRequired=nativeClientOwnedAllowed||!UntouchedFinancialRoster(*db,*roster);
         if(nativeClientOwnedAllowed){
             stage="configure_native_cash_grants";
-            const onboarding::Config config{pending.worldId,StartDate(),Money(pending.context.startingCash),onboarding::RuleRevision};
+            const onboarding::Config config{pending.worldId,StartDate(),BaseCash(pending.context.startingCash),onboarding::RuleRevision};
             const auto onboard=db->ConfigureOnboarding(pending.context.session,config);
             nativeCashGrantsAvailable=onboard==ledger::ResultCode::Committed||onboard==ledger::ResultCode::Duplicate;
             if(!nativeCashGrantsAvailable)Say("native_cash_grants_unavailable configuration_rejected=1 financial_ready=0");
@@ -488,7 +490,7 @@ struct NativeGameplay::Impl {
             const auto result=custodyStore->Configure(pending.worldId,pending.context.host);Need(result==custody::Code::Committed||result==custody::Code::Duplicate);
             const auto world=custodyStore->ReadWorld();Need(world.has_value());custodyWorldRevision=world->revision;marketRevision=world->marketRevision;
         }else{
-            onboarding::Config config{pending.worldId,StartDate(),Money(pending.context.startingCash),onboarding::RuleRevision};
+            onboarding::Config config{pending.worldId,StartDate(),BaseCash(pending.context.startingCash),onboarding::RuleRevision};
             stage="configure_onboarding";const auto onboard=db->ConfigureOnboarding(pending.context.session,config);Need(onboard==ledger::ResultCode::Committed||onboard==ledger::ResultCode::Duplicate);
             stage="configure_trading";const auto trading=db->ConfigureTrading(pending.context.session,pending.worldId);Need(trading==ledger::ResultCode::Committed||trading==ledger::ResultCode::Duplicate);
         }
@@ -510,7 +512,7 @@ struct NativeGameplay::Impl {
             const auto player=custodyStore->ReadPlayer(ticket->worldId,c.player);
             if(player&&player->retired){
                 const cashgrant::Context context{c.session,ticket->worldId,c.player,NativeConfigurationRevision,
-                    source->opening.provenance.creationEpoch,player->incarnation,Money(ticket->context.startingCash)};
+                    source->opening.provenance.creationEpoch,player->incarnation,Money(ticket->context.startingCash),hostStartingCash};
                 const auto completed=cashgrant::RetireOwnedCharacter(*Store(),*custodyStore,context);
                 if(completed.code==cashgrant::RetirementCode::Retired)++playerChangeSerial;
                 if(!completed.grantRetired)return out;
@@ -706,7 +708,7 @@ struct NativeGameplay::Impl {
             if(UInt(o,"configurationRevision")!=NativeConfigurationRevision||UInt(o,"creationEpoch")!=source->opening.provenance.creationEpoch)return Error("native_retirement_affinity_mismatch");
             auto* db=Store();Need(db);
             const cashgrant::Context context{c.session,ticket->worldId,c.player,NativeConfigurationRevision,
-                source->opening.provenance.creationEpoch,incarnation,Money(ticket->context.startingCash)};
+                source->opening.provenance.creationEpoch,incarnation,Money(ticket->context.startingCash),hostStartingCash};
             const auto retired=cashgrant::RetireOwnedCharacter(*db,*custodyStore,context);
             if(retired.code==cashgrant::RetirementCode::Retired)++playerChangeSerial;
             const auto current=custodyStore->ReadWorld();Need(current.has_value());custodyWorldRevision=current->revision;
@@ -719,7 +721,7 @@ struct NativeGameplay::Impl {
             Need(aj::ExactKeys(o,{"kind","configurationRevision","creationEpoch","incarnation"}));
             if(UInt(o,"configurationRevision")!=NativeConfigurationRevision||UInt(o,"creationEpoch")!=source->opening.provenance.creationEpoch)return Error("native_cash_grant_unavailable");
             auto* db=Store();Need(db);
-            const cashgrant::Context context{c.session,ticket->worldId,c.player,1,source->opening.provenance.creationEpoch,incarnation,Money(ticket->context.startingCash)};
+            const cashgrant::Context context{c.session,ticket->worldId,c.player,1,source->opening.provenance.creationEpoch,incarnation,Money(ticket->context.startingCash),hostStartingCash};
             const auto registered=custodyStore->ReadPlayer(ticket->worldId,c.player);
             const bool returning=registered&&!registered->retired;
             const auto previousGrant=db->ReadCharacter(c.player);
@@ -745,7 +747,7 @@ struct NativeGameplay::Impl {
             if(UInt(o,"configurationRevision")!=NativeConfigurationRevision||incarnation!=(previous?previous->incarnation+(previous->retired?1:0):(grant?grant->incarnation:1))||(grant&&(grant->retired||grant->incarnation!=incarnation)))return Error("custody_permit_mismatch");
             if(!previous||previous->retired){
                 if(!grant)return Error("native_cash_grant_required");
-                const cashgrant::Context context{c.session,ticket->worldId,c.player,1,source->opening.provenance.creationEpoch,incarnation,Money(ticket->context.startingCash)};
+                const cashgrant::Context context{c.session,ticket->worldId,c.player,1,source->opening.provenance.creationEpoch,incarnation,Money(ticket->context.startingCash),hostStartingCash};
                 const auto proof=cashgrant::Acquire(*db,context,false);
                 if(proof.code!=cashgrant::Code::Existing||!proof.fact||!cashgrant::Matches(*proof.fact,context))return Error("native_cash_grant_required");
             }
@@ -906,8 +908,10 @@ struct NativeGameplay::Impl {
         const auto result=db->ExecuteTrade(context,intent,GetTickCount64());if(!result.receipt)return Error(ledger::ResultName(result.code));return result.receipt->bytes;
     }
 };
-NativeGameplay::NativeGameplay(YYTK::YYTKInterface* engine,Aurie::AurieModule* module,game::NativeSessionBridge* session,quoteprobe::NativeQuoteProbe* quote,bool steam,std::filesystem::path root,Log log,actorcontext::calendar::NativeCalendarObserver* calendar,const std::filesystem::path& configuration):impl_(std::make_unique<Impl>()){
+NativeGameplay::NativeGameplay(YYTK::YYTKInterface* engine,Aurie::AurieModule* module,game::NativeSessionBridge* session,quoteprobe::NativeQuoteProbe* quote,bool steam,std::filesystem::path root,Log log,actorcontext::calendar::NativeCalendarObserver* calendar,const std::filesystem::path& configuration,unsigned startingCash):impl_(std::make_unique<Impl>()){
     auto& s=*impl_;s.engine=engine;s.module=module;s.session=session;s.quote=quote;s.steam=steam;s.root=std::move(root);s.log=std::move(log);s.calendar=calendar;
+    Need(!startingCash||(startingCash>=250000&&startingCash<=1000000000));
+    s.hostStartingCash=startingCash;
     // Trusted local installation settings are independent of the per-profile
     // world journal/custody directory. No peer supplies either path.
     const auto settings=configuration.empty()?s.root.parent_path():configuration;
@@ -953,7 +957,7 @@ bool NativeGameplay::ResumeSavedHost(DWORD thread,hostload::NativeHostLoad& owne
     if(custodyDb->MatchCheckpoint(saved.world,saved.host,saved.custodyRevision,saved.marketRevision,issuers)!=custody::Code::Committed){s.WaitForNative("resume_custody_frontier_mismatch");return false;}
     // Onboarding is retained, never configured anew during resume.
     const auto policy=db->ReadOnboarding();if(!policy||policy->config.world!=saved.world
-        ||policy->config.baseCash!=Money(candidate->creation.context.startingCash)||policy->config.ruleRevision!=onboarding::RuleRevision){s.WaitForNative("resume_onboarding_mismatch");return false;}
+        ||policy->config.baseCash!=s.BaseCash(candidate->creation.context.startingCash)||policy->config.ruleRevision!=onboarding::RuleRevision){s.WaitForNative("resume_onboarding_mismatch");return false;}
     s.stage="resume_install_native_scopes";Need(s.quote->BindEngineThread(thread));
     s.ticket=candidate->creation;s.source=candidate->opening;s.clockController=candidate->controller;s.resumedHost=true;
     if(!s.timeInstalled){Need(s.stockTime->Install(thread));s.timeInstalled=true;}Need(s.amyTime->Install(thread,*s.clockController));

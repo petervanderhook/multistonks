@@ -5243,7 +5243,8 @@ AurieStatus InitializeBridge(AurieModule* module) {
     if (clockProbeAllowed) optionsClock = std::make_unique<stonks::options::OptionsClock>(engine,module,gameDirectory,Log);
     if (clockProbeAllowed) nativeToolbarCommand=std::make_unique<stonks::toolbar::NativeToolbarCommand>(engine,module,currentBuild==&builds[0],optionsClock.get(),Log);
     if (clockProbeAllowed) {
-        worldClockRate=std::make_unique<stonks::clockrate::NativeClockRate>(module,currentBuild==&builds[0],Log,ResolveBeforeDayRollover);
+        worldClockRate=std::make_unique<stonks::clockrate::NativeClockRate>(module,currentBuild==&builds[0],Log,ResolveBeforeDayRollover,
+            nativeWorkerConfiguration?nativeWorkerConfiguration->speedPercent:60);
     }
     if (clockProbeAllowed) actorGuards = std::make_unique<stonks::actors::ActorGuards>(engine,module,gameDirectory,Log);
     if (clockProbeAllowed) quoteProbe = std::make_unique<stonks::quoteprobe::NativeQuoteProbe>(engine,gameDirectory,Log);
@@ -5304,7 +5305,8 @@ AurieStatus InitializeBridge(AurieModule* module) {
                 calendar.currentHostContext=CurrentNativeCalendarContext;
                 nativeCalendarObserver=std::make_unique<stonks::actorcontext::calendar::NativeCalendarObserver>(engine,module,currentBuild==&builds[0],std::move(calendar),true);
                 nativeGameplay=std::make_unique<stonks::gameplay::NativeGameplay>(engine,module,nativeSession.get(),quoteProbe.get(),
-                    currentBuild==&builds[0],nativeHostStateRoot,Log,nativeCalendarObserver.get(),gameDirectory);
+                    currentBuild==&builds[0],nativeHostStateRoot,Log,nativeCalendarObserver.get(),gameDirectory,
+                    nativeWorkerConfiguration?nativeWorkerConfiguration->startingCash:0);
             }
             // Loading a host must retain capture for subsequent ordinary saves.
             // Existing files are never retroactively turned into checkpoints.

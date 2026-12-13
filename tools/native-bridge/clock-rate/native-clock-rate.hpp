@@ -19,14 +19,14 @@ void InvokeBeforeRollover(const std::function<void()>&,bool& active,BoundaryCoun
 class NativeClockRate {
 public:
     using BeforeRollover=std::function<void()>;
-    NativeClockRate(Aurie::AurieModule*, bool steam, std::function<void(const std::string&)>, BeforeRollover={});
+    NativeClockRate(Aurie::AurieModule*, bool steam, std::function<void(const std::string&)>, BeforeRollover={},unsigned speedPercent=60);
     ~NativeClockRate();
     // A joined native character executes its controller UI but receives its
     // clock from the host. false changes ONLY this pinned +0.5 operand to0.
     bool Enter(DWORD engineThread,bool advanceClock=true);
     void Leave() noexcept;
     std::uint64_t ScaledSteps() const noexcept;
-    static constexpr double ActualRate() noexcept { return 0.6; }
+    double ActualRate() const noexcept { return rate_; }
     // Trusted engine-thread, quiescent registration only. Called inside the
     // pinned regular increment BEFORE the original when numeric timer plus
     // scaled operand is >100. Callback must retain the current controller,
@@ -44,5 +44,6 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    const double rate_;
 };
 }

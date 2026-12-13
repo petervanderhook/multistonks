@@ -12,7 +12,8 @@ void Need(bool b){if(!b)throw 1;}
 template<class T>bool Nonzero(const T& k){return std::any_of(k.begin(),k.end(),[](auto b){return b!=0;});}
 bool Positive(std::uint64_t n){return n&&n<=Max;}
 bool Preset(std::uint64_t n){return n==250000||n==500000||n==750000||n==1000000;}
-bool Valid(const Context& c){return Nonzero(c.session)&&Nonzero(c.world)&&Nonzero(c.player)&&Positive(c.configurationRevision)&&Positive(c.creationEpoch)&&Positive(c.incarnation)&&Preset(c.presetCash);}
+bool Valid(const Context& c){return Nonzero(c.session)&&Nonzero(c.world)&&Nonzero(c.player)&&Positive(c.configurationRevision)&&Positive(c.creationEpoch)&&Positive(c.incarnation)&&Preset(c.presetCash)
+    &&c.BaseCash()>=250000&&c.BaseCash()<=1000000000;}
 template<class T>std::string Hex(const T& k){constexpr char h[]="0123456789abcdef";std::string s;for(auto n:k){s+=h[n>>4];s+=h[n&15];}return s;}
 template<class T>T Unhex(const std::string* s){T k{};Need(s&&s->size()==k.size()*2);auto digit=[](char c)->unsigned{if(c>='0'&&c<='9')return static_cast<unsigned>(c-'0');Need(c>='a'&&c<='f');return static_cast<unsigned>(c-'a'+10);};for(std::size_t i=0;i<k.size();++i)k[i]=static_cast<unsigned char>(digit((*s)[i*2])*16+digit((*s)[i*2+1]));return k;}
 std::uint64_t UInt(const j::Object& o,const char* k){auto n=j::Integer(o,k);Need(n.has_value());return *n;}
@@ -43,7 +44,7 @@ std::optional<Fact> Decode(std::string_view text)noexcept{try{const auto o=j::Pa
 bool Matches(const Fact& f,const Context& c)noexcept{try{return Valid(c)&&Valid(f)&&f.world==c.world&&f.player==c.player&&f.configurationRevision==c.configurationRevision&&f.creationEpoch==c.creationEpoch&&f.incarnation==c.incarnation&&f.presetCash==c.presetCash&&f.grantRequestId==RequestId(c)&&Encode(f).has_value();}catch(...){return false;}}
 Result Acquire(ledger::ReceiptStore& db,const Context& c,bool registered)noexcept{try{
  if(!Valid(c)||db.CurrentSession()!=c.session)return {};if(registered)return {Code::Returning,{}};
- const auto policy=db.ReadOnboarding();if(!policy||policy->config.world!=c.world||policy->config.baseCash!=c.presetCash)return {};
+ const auto policy=db.ReadOnboarding();if(!policy||policy->config.world!=c.world||policy->config.baseCash!=c.BaseCash())return {};
  const auto actor=db.ReadActor(c.player);if(!actor)return {};const auto prior=db.ReadCharacter(c.player);Evidence evidence{c};
  if(prior&&!prior->retired){if(prior->incarnation!=c.incarnation)return {Code::Conflict,{}};evidence=DecodeEvidence(actor->bytes,c);if(evidence.cash!=prior->openingCash)return {Code::Conflict,{}};
  }else{evidence.previous=prior?prior->incarnation:0;evidence.expectedActor=actor->revision;if(evidence.previous>=Max||evidence.previous+1!=c.incarnation)return {Code::Conflict,{}};}
@@ -62,7 +63,7 @@ ledger::ResultCode ObserveDaily(ledger::ReceiptStore& db,const ledger::Key& sess
 RetirementResult RetireOwnedCharacter(ledger::ReceiptStore& db,custody::Store& shared,const Context& c)noexcept{try{
  if(!Valid(c)||c.incarnation>=Max||db.CurrentSession()!=c.session)return {};
  const auto policy=db.ReadOnboarding();const auto world=shared.ReadWorld();
- if(!policy||policy->config.world!=c.world||policy->config.baseCash!=c.presetCash||!world||world->world!=c.world||world->host==c.player)return {};
+ if(!policy||policy->config.world!=c.world||policy->config.baseCash!=c.BaseCash()||!world||world->world!=c.world||world->host==c.player)return {};
  auto disposition=shared.ReadRetirement(c.world,c.player,c.incarnation);
  if(disposition){
   const auto state="NCR1|"+Selection(c)+"|custodyWorldRevision="+std::to_string(disposition->worldRevision);

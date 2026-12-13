@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -16,7 +17,7 @@ namespace Multistonks {
 public sealed class PayloadFile { public string name; public string sha256; }
 public sealed class Package { public int schema; public string version; public List<PayloadFile> files; }
 public sealed class OwnedFile { public string path; public string sha256; }
-public sealed class WorldSave { public string id; public string name; }
+public sealed class WorldSave { public string id; public string name; public string game; }
 public sealed class InstallState {
  public int schema=1; public string edition; public string originalDirectory; public string executableSha256;
  public string originalExecutableSha256; public string originalDataSha256;
@@ -246,10 +247,10 @@ public static partial class App {
   }
   File.Delete(marker);
  }
- public static WorldSave NewWorld(string root,string name) {
+ public static WorldSave NewWorld(string root,string name,string game=null) {
   RequireComplete(root);
-  var state=State(root); Need(state.worlds.Count<128,"The world list is full."); name=(name??"").Trim(); Need(name.Length>0&&name.Length<=64&&!name.Any(Char.IsControl),"Enter a world label of 1–64 characters.");
-  var world=new WorldSave {id=Guid.NewGuid().ToString("N").Substring(0,16),name=name}; var profile=Path.Combine(root,"p","c-"+world.id); Need(!Directory.Exists(profile),"World folder already exists.");
+  var state=State(root); Need(state.worlds.Count<128,"The multiplayer save list is full."); name=(name??"").Trim(); Need(name.Length>0&&name.Length<=64&&!name.Any(Char.IsControl),"Enter a username of 1–64 characters.");
+  var world=new WorldSave {id=Guid.NewGuid().ToString("N").Substring(0,16),name=name,game=game}; var profile=Path.Combine(root,"p","c-"+world.id); Need(!Directory.Exists(profile),"World folder already exists.");
   Need((profile+"\\l").Length<=150,"World save path is too long."); Need(Hash(Exe(root))==state.executableSha256,"The installed game changed.");
   foreach(var part in new[]{"l/STONKS_9800","r","host-day-history"}) Directory.CreateDirectory(Path.Combine(profile,part.Replace('/',Path.DirectorySeparatorChar)));
   // Show absolute prices across date ranges. The game's % toggle still saves
@@ -259,9 +260,32 @@ public static partial class App {
   var metadata=new Dictionary<string,object> {{"schema",1},{"edition",state.edition=="Steam"?1:2},{"executable",Exe(root)},{"executableSha256",state.executableSha256},{"localAppData",Path.Combine(profile,"l")},{"appData",Path.Combine(profile,"r")},{"nonce",Hex(nonce)}};
   WriteNew(Path.Combine(profile,"mp-profile.json"),Json.Serialize(metadata)); state.worlds.Add(world); state.selectedProfile=world.id; ReplaceState(root,state); return world;
  }
+ // A running game cannot replace its save directory. A new host request
+ // from the title screen can restart once, after the old process has exited.
+ const int HostRequestLimit=2048;
  public static int Launch(string root,string id,Action<int> started) {
+  string channel=@"Local\MultiStonks.Host."+Guid.NewGuid().ToString("N");
+  using(var memory=MemoryMappedFile.CreateNew(channel,4+HostRequestLimit))
+  using(var view=memory.CreateViewAccessor()) {
+   int result=RunGame(root,id,started,channel);
+   int length=view.ReadInt32(0);
+   if(length==0||result!=0)return result;
+   Need(length>0&&length<=HostRequestLimit,"Invalid host settings.");
+   var bytes=new byte[length];
+   view.ReadArray(4,bytes,0,length);
+   var request=Json.Deserialize<Dictionary<string,object>>(new UTF8Encoding(false,true).GetString(bytes));
+   var game=request["gameName"] as string;
+   Need(!String.IsNullOrWhiteSpace(game)&&game.Length<=96&&!game.Any(Char.IsControl),"Invalid game name.");
+   var previous=State(root).worlds.Single(w=>w.id==id);
+   var fresh=NewWorld(root,previous.name,game);
+   // Negative length marks the return trip. Never retry a failed startup.
+   view.Write(0,-length);
+   return RunGame(root,fresh.id,pid=>{},channel);
+  }
+ }
+ static int RunGame(string root,string id,Action<int> started,string channel) {
   RequireComplete(root);
-  var state=State(root); var world=state.worlds.SingleOrDefault(w=>w.id==id); Need(world!=null,"Choose an existing world."); Need(Hash(Exe(root))==state.executableSha256,"The installed game changed.");
+  var state=State(root); var world=state.worlds.SingleOrDefault(w=>w.id==id); Need(world!=null,"Choose a multiplayer profile."); Need(Hash(Exe(root))==state.executableSha256,"The installed game changed.");
   var profile=Path.Combine(root,"p","c-"+world.id); OrdinaryAncestors(profile); var metadata=Read<Dictionary<string,object>>(Path.Combine(profile,"mp-profile.json"));
   Need((string)metadata["executable"]==Exe(root)&&(string)metadata["executableSha256"]==state.executableSha256&&(string)metadata["localAppData"]==Path.Combine(profile,"l")&&(string)metadata["appData"]==Path.Combine(profile,"r"),"World save metadata does not match this installation.");
   // Only remember an existing, validated profile. The preference is never a path.
@@ -269,6 +293,7 @@ public static partial class App {
   var start=new ProcessStartInfo(Exe(root),"-inawindow") {UseShellExecute=false,WorkingDirectory=Game(root),CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
   start.EnvironmentVariables["LOCALAPPDATA"]=Path.Combine(profile,"l"); start.EnvironmentVariables["APPDATA"]=Path.Combine(profile,"r"); start.EnvironmentVariables.Remove("STONKS_DEV_TEST_NAMESPACE");
   start.EnvironmentVariables["MULTISTONKS_PROFILE_NAME"]=world.name;
+  start.EnvironmentVariables["MULTISTONKS_HOST_CHANNEL"]=channel;
   if(state.edition=="Steam") { start.EnvironmentVariables["SteamAppId"]="1539140"; start.EnvironmentVariables["SteamGameId"]="1539140"; }
   using(var process=Process.Start(start)) {
    // Drain immediately and stay alive. A pipe that nobody drains can block the
@@ -482,7 +507,7 @@ public static partial class App {
      Hide();
      Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}
       catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}
-      finally{BeginInvoke((Action)(()=>Show()));}});
+      finally{BeginInvoke((Action)(()=>{Show();RefreshWorlds();}));}});
     });
     ButtonAt("Uninstall",426,182,164,ConfirmUninstall);
    }
@@ -508,7 +533,7 @@ public static partial class App {
   void RefreshWorlds() {
    var state=State(root);
    worlds.Items.Clear();
-   foreach(var world in state.worlds)worlds.Items.Add(world.name);
+   foreach(var world in state.worlds)worlds.Items.Add(String.IsNullOrEmpty(world.game)?world.name:world.name+" ("+world.game+")");
    if(worlds.Items.Count==0)return;
    worlds.SelectedIndex=Math.Max(0,state.worlds.FindIndex(w=>w.id==state.selectedProfile));
   }

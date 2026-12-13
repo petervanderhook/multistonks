@@ -61,7 +61,7 @@ public:
     NativeGameplay(YYTK::YYTKInterface*,Aurie::AurieModule*,game::NativeSessionBridge*,quoteprobe::NativeQuoteProbe*,
         bool steam,std::filesystem::path privateRoot,Log,
         actorcontext::calendar::NativeCalendarObserver* calendar=nullptr,
-        const std::filesystem::path& localConfigurationDirectory={});
+        const std::filesystem::path& localConfigurationDirectory={},unsigned startingCash=0);
     ~NativeGameplay();
     void Tick(DWORD engineThread,const std::optional<creation::Record>&,
         const std::optional<saveevidence::WorldObservation>&);

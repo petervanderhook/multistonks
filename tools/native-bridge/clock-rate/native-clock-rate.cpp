@@ -49,8 +49,8 @@ struct NativeClockRate::Impl {
     std::function<void(const std::string&)> log;
     BeforeRollover beforeRollover;bool boundaryActive=false;BoundaryCounts boundaryCounts;
 };
-NativeClockRate::NativeClockRate(AurieModule* module,bool steam,std::function<void(const std::string&)> log,BeforeRollover beforeRollover)
-    :impl_(std::make_unique<Impl>()) {impl_->module=module;impl_->steam=steam;impl_->log=std::move(log);
+NativeClockRate::NativeClockRate(AurieModule* module,bool steam,std::function<void(const std::string&)> log,BeforeRollover beforeRollover,unsigned speedPercent)
+    :impl_(std::make_unique<Impl>()),rate_(speedPercent==100?1.0:speedPercent==80?0.8:0.6) {impl_->module=module;impl_->steam=steam;impl_->log=std::move(log);
     impl_->beforeRollover=std::move(beforeRollover);}
 NativeClockRate::~NativeClockRate()=default;
 bool NativeClockRate::Enter(DWORD engineThread,bool advanceClock) {

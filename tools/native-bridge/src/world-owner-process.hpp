@@ -14,6 +14,8 @@ struct Configuration {
     unsigned difficulty=1,cashPreset=2,companies=12,dividends=0,luck=0,players=4;
     std::uint16_t port=0;
     bool allInterfaces=false;
+    // Zero selects the original native cash preset on saves made before custom grants.
+    unsigned startingCash=0, speedPercent=60;
 };
 bool Valid(const Configuration&)noexcept;
 struct Invitation {

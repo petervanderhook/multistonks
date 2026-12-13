@@ -10,6 +10,8 @@
 #include "../client-character/native-character-journals.hpp"
 #include "../client-character/native-checkpoint-journals.hpp"
 #include <algorithm>
+#include <cstring>
+#include <string_view>
 
 namespace stonks::worldprocess {
 using namespace YYTK;
@@ -36,14 +38,50 @@ bool HideOwnedWorkerWindow(DWORD thread){
     return !IsWindowEnabled(match.window)&&!IsWindowVisible(match.window);
 }
 Configuration Parse(std::string_view text){
-    Need(text.size()<=2048);const auto object=j::Parse(text);Need(object&&j::ExactKeys(*object,{"schema","requestId","playerName","gameName","difficulty","cashPreset","companyCount","dividendsOption","luckOption","playerLimit","port","listenScope"}));
+    Need(text.size()<=2048);const auto object=j::Parse(text);Need(object&&j::ExactKeys(*object,{"schema","requestId","playerName","gameName","difficulty","cashPreset","companyCount","dividendsOption","luckOption","playerLimit","port","listenScope","startingCash","speedPercent"}));
     const auto num=[&](const char* name,std::uint64_t max){const auto n=j::Integer(*object,name);Need(n&&*n<=max);return *n;};
     Need(num("schema",2)==2);Configuration c;c.request=num("requestId",9007199254740000ULL);
     const auto player=j::String(*object,"playerName"),game=j::String(*object,"gameName");Need(player&&game);c.playerName=*player;c.gameName=*game;
     c.difficulty=static_cast<unsigned>(num("difficulty",3));c.cashPreset=static_cast<unsigned>(num("cashPreset",3));c.companies=static_cast<unsigned>(num("companyCount",14));
     c.dividends=static_cast<unsigned>(num("dividendsOption",1));c.luck=static_cast<unsigned>(num("luckOption",2));c.players=static_cast<unsigned>(num("playerLimit",stonks::PlayerCapacity));
+    c.startingCash=static_cast<unsigned>(num("startingCash",1000000000));Need(c.startingCash>=250000);
+    c.speedPercent=static_cast<unsigned>(num("speedPercent",100));
     c.port=static_cast<std::uint16_t>(num("port",65535));c.allInterfaces=num("listenScope",1)!=0;Need(Valid(c));return c;
 }
+// One local launcher session, no files or credentials. The old process writes
+// a validated form and exits. Only a fresh, unbound frontend can consume it.
+struct HostTransfer {
+    static constexpr int Capacity=2048;
+    HANDLE mapping=nullptr;
+    struct Form { LONG length; char bytes[Capacity]; }* form=nullptr;
+    HostTransfer() {
+        wchar_t name[96]{};
+        const auto length=GetEnvironmentVariableW(L"MULTISTONKS_HOST_CHANNEL",name,96);
+        constexpr std::wstring_view prefix=LR"(Local\MultiStonks.Host.)";
+        if(length!=prefix.size()+32)return;
+        const std::wstring_view key(name,length);
+        if(!key.starts_with(prefix)||key.substr(prefix.size()).find_first_not_of(L"0123456789abcdef")!=key.npos)return;
+        mapping=OpenFileMappingW(FILE_MAP_WRITE,FALSE,name);
+        if(mapping)form=static_cast<Form*>(MapViewOfFile(mapping,FILE_MAP_WRITE,0,0,sizeof(Form)));
+    }
+    ~HostTransfer(){if(form)UnmapViewOfFile(form);if(mapping)CloseHandle(mapping);}
+    HostTransfer(const HostTransfer&)=delete;
+    HostTransfer& operator=(const HostTransfer&)=delete;
+    bool CanRestart()const{return form&&form->length==0;}
+    void Send(const std::string& text){
+        Need(CanRestart()&&!text.empty()&&text.size()<=Capacity);
+        std::memcpy(form->bytes,text.data(),text.size());
+        InterlockedExchange(&form->length,static_cast<LONG>(text.size()));
+    }
+    std::string Receive(){
+        if(!form||form->length>=0)return {};
+        Need(form->length>=-Capacity);
+        std::string text(form->bytes,static_cast<std::size_t>(-form->length));
+        Parse(text);
+        InterlockedExchange(&form->length,0);
+        return text;
+    }
+};
 std::string EncodeSecret(const Invitation& i){constexpr char h[]="0123456789abcdef";std::string out;out.reserve(96);
     const auto append=[&](const auto& bytes){for(auto b:bytes){out+=h[b>>4];out+=h[b&15];}};append(i.identity);append(i.secret);return out;
 }
@@ -74,6 +112,12 @@ struct NativeWorldSupervisor::Impl {
     bool queuedSave=false,savePolling=false;std::uint64_t saveRequest=0,nextSavePoll=0;
     bool resumedOwner=false;std::optional<game::SavedPlayerContext> resumedPlayer;
     std::string phase="idle",note="",lastPhase;
+    HostTransfer transfer;
+    bool transferChecked=false;
+    bool CanStart() {
+        const auto state=profile.Inspect();
+        return enabled&&!child&&!owner&&!failed&&phase!="restarting"&&state.opened&&(!state.bound||transfer.CanRestart());
+    }
     const char* resumeStage="idle";
     Impl(YYTKInterface* e,game::NativeSessionBridge& s,mpprofile::NativeMultiplayerProfile& p,unsigned edition,bool enabled,std::unique_ptr<Worker> child,ChildInvitation reader,std::function<void(const std::string&)> log)
         :engine(e),session(s),profile(p),edition(edition),enabled(enabled),child(std::move(child)),childInvitation(std::move(reader)),log(std::move(log)){}
@@ -166,10 +210,10 @@ struct NativeWorldSupervisor::Impl {
         Configuration config;config.request=handled+1;config.playerName="World worker";config.gameName="Restored world";config.players=players;config.port=connection.record->port;
         resumeStage="worker_restore";
         owner=Owner::Resume(config,edition,container,selectedProfile,expected.world,selected->generation,expected.player);
-        if(!owner){phase="failed";note="The saved world could not be restored. Its checkpoint and newer data were preserved.";return SavedWorldStart::Rejected;}
+        if(!owner){phase="failed";note="Could not load the game. Your save is intact.";return SavedWorldStart::Rejected;}
         resumeStage="personal_recovery_parent";
         if(recoveryReceipt){Need(checkpoints.SelectRecoveryParent(*recoveryReceipt,selected->generation,recoveryInventory.fingerprints)==clientcheckpointstore::Code::Stored);if(log)log("local_world_owner personal_recovery_parent_selected=1 later_observations_preserved=1 trade_frontier_unchanged=1");}
-        handled=config.request;resumedOwner=true;resumedPlayer=expected;phase="starting_worker";note="Restoring your hosted world...";
+        handled=config.request;resumedOwner=true;resumedPlayer=expected;phase="starting_worker";note="Loading game...";
         Set("stonks_mp_owned_worker_pid",RValue(static_cast<double>(owner->ProcessId())));
         if(log)log("local_world_owner restored_worker_launched=1 pid="+std::to_string(owner->ProcessId())+" profile="+owner->ProfileRoot().filename().string());
         return SavedWorldStart::Starting;
@@ -197,7 +241,7 @@ struct NativeWorldSupervisor::Impl {
                     if(kind&&*kind=="world_owner_status"&&isOwner&&*isOwner<=1&&count&&*count<stonks::PlayerCapacity
                         &&(*isOwner||*count==0)){
                         controlOwner=*isOwner==1;inviteCount=static_cast<unsigned>(*count);
-                        if(controlOwner){phase="player";note="Host controls restored for the running world.";
+                        if(controlOwner){phase="player";note="Hosting.";
                             if(log)log("local_world_owner restored_via_authenticated_session=1");}
                     }
                 }
@@ -260,7 +304,8 @@ struct NativeWorldSupervisor::Impl {
     }
     void Publish(){
         Set("stonks_mp_owned_host_enabled",RValue(enabled&&!child?1.0:0.0));
-        const bool available=enabled&&!child&&!owner&&!failed&&profile.Inspect().opened&&!profile.Inspect().bound;
+        const bool available=CanStart();
+        Set("stonks_mp_host_restarts",RValue(available&&profile.Inspect().bound?1.0:0.0));
         Set("stonks_mp_owned_host_available",RValue(available?1.0:0.0));
         Set("stonks_mp_owned_host_request_id",RValue(static_cast<double>(handled)));
         Set("stonks_mp_owned_host_phase",RValue(phase));Set("stonks_mp_owned_host_note",RValue(note));
@@ -279,17 +324,34 @@ struct NativeWorldSupervisor::Impl {
         if(const auto index=child->TakeInvitationRequest()){const auto invitation=childInvitation?childInvitation(*index):std::nullopt;Need(invitation&&child->ReplyInvitation(*invitation));}
     }
     void TickParent(){
+        if(!transferChecked&&profile.Inspect().opened){
+            transferChecked=true;
+            if(!profile.Inspect().bound){
+                const auto pending=transfer.Receive();
+                if(!pending.empty())Set("stonks_mp_resume_host_request",RValue(pending));
+            }
+        }
+        if(phase=="restarting")return;
         const auto request=Read("stonks_mp_owned_host_request");
         if(request.m_Kind==VALUE_STRING&&!request.ToString().empty()){
             Set("stonks_mp_owned_host_request",RValue(""));
-            try{const auto config=Parse(request.ToString());Need(config.request>handled&&!owner&&!failed&&profile.Inspect().opened&&!profile.Inspect().bound);
+            try{const auto config=Parse(request.ToString());Need(config.request>handled&&CanStart());
                 handled=config.request;const auto control=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
                 Need(!engine->CallBuiltin("instance_exists",{control}).ToBoolean());
+                if(profile.Inspect().bound){
+                    const auto menu=engine->CallBuiltin("asset_get_index",{RValue("o_pc_menu")});
+                    Need(engine->CallBuiltin("instance_exists",{menu}).ToBoolean()&&!session.GetJoinBootstrap());
+                    transfer.Send(request.ToString());
+                    phase="restarting";note="Starting a new game...";
+                    Publish();
+                    engine->CallBuiltin("game_end",{});
+                    return;
+                }
                 owner=Owner::Launch(config,edition,profile.NativeGameRoot().parent_path().parent_path().parent_path());Need(owner!=nullptr);
-                phase="starting_worker";note="Starting your hosted world...";
+                phase="starting_worker";note="Starting server...";
                 Set("stonks_mp_owned_worker_pid",RValue(static_cast<double>(owner->ProcessId())));
                 if(log)log("local_world_owner launched pid="+std::to_string(owner->ProcessId())+" profile="+owner->ProfileRoot().filename().string());
-            }catch(...){phase="failed";note="The hosted world could not start. Existing saves were preserved.";failed=true;}
+            }catch(...){phase="failed";note="Could not start the server. Your saves are intact.";failed=true;}
         }
         if(!owner||failed){TickReconnectedOwner();Publish();return;}
         const auto state=owner->Poll();if(state==State::Exited||state==State::Failed){phase="failed";note="The local world connection ended. The world was not restarted.";failed=true;Publish();return;}
@@ -298,14 +360,14 @@ struct NativeWorldSupervisor::Impl {
                 game::LocalHostInvitation local{invitation->session,invitation->identity,invitation->secret,invitation->port,invitation->count};
                 const bool accepted=resumedOwner&&resumedPlayer?session.ResumeSavedPlayer(*resumedPlayer)==game::SavedPlayerJoin::Started:session.JoinOwnedLoopback(local);SecureZeroMemory(local.secret.data(),local.secret.size());Need(accepted);
                 expectedWorld=invitation->world;expectedSession=invitation->session;expectedPlayer=invitation->identity;inviteCount=invitation->count-1;
-                joined=true;phase="connecting_player";note="World ready. Connecting your character...";
+                joined=true;phase="connecting_player";note="Connecting...";
             }else{
                 Need(OwnsCurrentJoin()&&invitation->index>0);auto encoded=EncodeSecret(*invitation);
                 Set("stonks_mp_native_invite",RValue(encoded));SecureZeroMemory(encoded.data(),encoded.size());
             }
             SecureZeroMemory(invitation->secret.data(),invitation->secret.size());
         }
-        if(joined&&OwnsCurrentJoin()){phase="player";note="Create or resume your character in the hosted world.";}
+        if(joined&&OwnsCurrentJoin()){phase="player";note="Choose your character.";}
         TickReconnectedOwner();
         Publish();
     }
@@ -323,6 +385,6 @@ bool NativeWorldSupervisor::SaveCurrentWorld()noexcept{auto& s=*impl_;try{return
 SavedWorldStart NativeWorldSupervisor::ResumeForCharacter(const game::SavedPlayerContext& expected,const clientcharacter::NativeLoadSelection& selection)noexcept{try{const auto result=impl_->Resume(expected,selection);if(result==SavedWorldStart::Rejected&&impl_->log)impl_->log(std::string("local_world_owner resume_rejected=1 stage=")+impl_->resumeStage);return result;}catch(...){if(impl_->log)impl_->log(std::string("local_world_owner resume_rejected=1 stage=")+impl_->resumeStage);return SavedWorldStart::Rejected;}}
 void NativeWorldSupervisor::Tick(DWORD thread)noexcept{auto& s=*impl_;if(!thread||GetCurrentThreadId()!=thread||(s.thread&&s.thread!=thread))return;s.thread=thread;
     try{if(s.child)s.TickChild();else if(s.enabled)s.TickParent();}
-    catch(...){s.failed=true;s.phase="failed";s.note="Local world startup could not continue; no automatic restart.";try{if(!s.child)s.Publish();}catch(...){}}
+    catch(...){s.failed=true;s.phase="failed";s.note="Could not start the server.";try{if(!s.child)s.Publish();}catch(...){}}
 }
 }

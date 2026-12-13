@@ -219,7 +219,7 @@ mp_setup_defaults = fun () {
     }
   }
   return { schema: 2, player_name: initial_name, game_name: "My game", difficulty: 1,
-      cash_preset: 2, company_count: 12, dividends_option: 0, luck_option: 0, players: 3, listen_scope: 0 }
+      cash_preset: 2, starting_cash: "750000", speed: 0, company_count: 12, dividends_option: 0, luck_option: 0, players: 3, listen_scope: 0 }
 }
 
 mp_setup_index_valid = fun (value, maximum) {
@@ -258,6 +258,13 @@ mp_setup_ensure = fun () {
         }
         index += 1
       }
+      multiplayer.setup_draft.starting_cash = string((multiplayer.setup_draft.cash_preset + 1) * 250000)
+      if (variable_struct_exists(saved, "starting_cash") and mp_setup_text_valid("starting_cash", saved.starting_cash)) {
+        multiplayer.setup_draft.starting_cash = saved.starting_cash
+      }
+      if (variable_struct_exists(saved, "speed") and mp_setup_index_valid(saved.speed, 2)) {
+        multiplayer.setup_draft.speed = saved.speed
+      }
       if (variable_struct_exists(saved, "company_count") and mp_setup_index_valid(saved.company_count, 14)
           and saved.company_count >= 6) {
         multiplayer.setup_draft.company_count = saved.company_count
@@ -291,7 +298,7 @@ mp_native_load_join_step = fun () {
   mp_title_open("join")
   multiplayer.guest_native_requested = false
   multiplayer.retire_confirm = false
-  multiplayer.session_note = "This Internet save requires its original host and your original multiplayer profile."
+  multiplayer.session_note = "Reconnect to the original host."
   if (variable_global_exists("stonks_mp_native_load_join_status")) {
     let note = variable_global_get("stonks_mp_native_load_join_status")
     if (is_string(note) and string_byte_length(note) > 0 and string_byte_length(note) <= 256) {
@@ -400,16 +407,16 @@ draw_native_save_marker = fun () {
 
 mp_title_close = fun () {
   if (multiplayer.host_create_phase == "starting_worker" or multiplayer.host_create_phase == "connecting_player") {
-    multiplayer.session_note = "Waiting for your hosted world and character connection."
+    multiplayer.session_note = "Connecting..."
     return
   }
   if (multiplayer.host_create_phase == "queued") {
-    multiplayer.session_note = "Waiting for native Host acceptance."
+    multiplayer.session_note = "Starting server..."
     return
   }
   if (!is_undefined(multiplayer.host_create_pending)) {
     multiplayer.host_create_pending = undefined
-    reject_session("Host creation cancelled before submission.")
+    reject_session("Hosting cancelled.")
   }
   let was_setup = multiplayer.title_menu
   multiplayer.restore_native_choice = 0
@@ -483,6 +490,7 @@ mp_title_field = fun (x, y, width, label, field) {
     }
     value += "|"
   } else {
+    if (field == "starting_cash" and value != "") { value = player_yen(real(value)) }
     value = short_title_note(value, width - 9)
   }
   draw_set_valign(fa_middle)
@@ -1113,8 +1121,7 @@ mp_guest_native_character_copy = fun () {
         note: "Restore your character to keep your progress. Starting over permanently retires this character." }
   }
   return { title: "Your multiplayer character", button: "Create character",
-      note: "Choose your name, birthday and perks in the game's character screens."
-          + "\n\nYour character is saved locally for this multiplayer world." }
+      note: "Choose your name, birthday and perks." }
 }
 
 mp_guest_native_begin = fun () {
@@ -1459,37 +1466,34 @@ draw_title_probe = fun () {
       mp_title_panel(24, 52, 231, 190)
       mp_title_panel(245, 52, 456, 190)
       mp_title_label(35, 63, "Host a game")
-      mp_title_note(35, 83, 182, 64, "Host a game. Everyone shares its date, companies and game rules.")
       mp_title_button(35, 160, 183, "Host [H]", true, false)
       mp_title_label(256, 63, "Join a game")
-      mp_title_note(256, 83, 184, 64, "Use the host's IP address and port. Your character belongs to that server.")
       mp_title_button(256, 160, 186, "Join [J]", true, false)
     } else if (page == "host" or page == "rules") {
       mp_title_button(24, 45, 114, "Connection", true, page == "host")
-      mp_title_button(145, 45, 114, "World rules", true, page == "rules")
+      mp_title_button(145, 45, 114, "Game settings", true, page == "rules")
       if (page == "host") {
         mp_title_field(27, 76, 200, "Your name", "player_name")
         mp_title_field(27, 113, 200, "Game name", "game_name")
-        mp_title_field(27, 150, 92, "Port", "port")
+        mp_title_field(27, 150, 200, "Port", "port")
         let players = ["3 players", "4 players", "8 players", "200 players"]
-        mp_title_button(129, 160, 98, players[multiplayer.setup_draft.players], multiplayer.session_role == "", false)
-        mp_title_panel(244, 76, 454, 190)
-        mp_title_note(255, 86, 188, 64, "All interfaces lets anyone who can reach this port join a free slot.")
-        let listen = ["Listen: This PC only", "Listen: All interfaces"]
-        mp_title_button(255, 160, 188, listen[multiplayer.setup_draft.listen_scope], multiplayer.session_role == "", false)
+        mp_title_label(251, 76, "Player limit")
+        mp_title_button(251, 86, 200, players[multiplayer.setup_draft.players], multiplayer.session_role == "", false)
+        mp_title_label(251, 150, "Network access")
+        let listen = ["This PC only", "Anyone with IP and port"]
+        mp_title_button(251, 160, 200, listen[multiplayer.setup_draft.listen_scope], multiplayer.session_role == "", false)
       } else {
-        let difficulty = ["Native preset 0", "Native preset 1", "Native preset 2", "Native preset 3"]
-        let cash = ["250,000", "500,000", "750,000", "1,000,000"]
-        let dividends = ["Native option 0", "Native option 1"]
-        let luck = ["Native option 0", "Native option 1", "Native option 2"]
-        mp_title_label(27, 79, "Time flow")
-        mp_title_button(27, 91, 200, "60% (fixed)", false, false)
+        let difficulty = ["Easy", "Normal", "Hard", "Realistic"]
+        let speeds = ["60%", "80%", "100%"]
+        let dividends = ["Monthly", "Annual"]
+        let luck = ["High", "Low", "None"]
+        mp_title_label(27, 79, "Game speed")
+        mp_title_button(27, 91, 200, speeds[multiplayer.setup_draft.speed], multiplayer.session_role == "", false)
         mp_title_label(251, 79, "Difficulty")
         mp_title_button(251, 91, 200, difficulty[multiplayer.setup_draft.difficulty], multiplayer.session_role == "", false)
         mp_title_label(27, 119, "Companies")
         mp_title_button(27, 129, 200, string(multiplayer.setup_draft.company_count), multiplayer.session_role == "", false)
-        mp_title_label(251, 119, "Starting cash")
-        mp_title_button(251, 129, 200, cash[multiplayer.setup_draft.cash_preset], multiplayer.session_role == "", false)
+        mp_title_field(251, 119, 200, "Starting cash", "starting_cash")
         mp_title_label(27, 158, "Dividends")
         mp_title_button(27, 170, 200, dividends[multiplayer.setup_draft.dividends_option], multiplayer.session_role == "", false)
         mp_title_label(251, 158, "Luck")
@@ -1499,15 +1503,11 @@ draw_title_probe = fun () {
       mp_title_field(27, 51, 200, "Your name", "player_name")
       mp_title_field(251, 51, 200, "Server address (IPv4)", "address")
       mp_title_field(27, 89, 92, "Port", "port")
-      mp_title_panel(27, 151, 451, 193)
-      let description = "Use New profile in the launcher for a different world. To finish character setup, join the same host again."
       if (!is_undefined(multiplayer.guest_world)) {
         let world = multiplayer.guest_world
-        description = "Shared market: " + string(world.date.year) + "-" + string(world.date.month)
-            + "-" + string(world.date.day) + ", " + string(array_length(world.companies))
-            + " companies. Waiting for your account."
+        mp_title_label(27, 159, string(world.date.year) + "-" + string(world.date.month)
+            + "-" + string(world.date.day) + "    " + string(array_length(world.companies)) + " companies")
       }
-      mp_title_note(36, 159, 405, 28, description)
     } else if (page == "character" or page == "exchange") {
       mp_guest_draw(page)
     }
@@ -1516,7 +1516,7 @@ draw_title_probe = fun () {
       if (multiplayer.session_role == "host" and multiplayer.session_ready) {
         mp_title_button(165, 224, 102, "Leave server", true, false)
       } else {
-        mp_title_button(24, 224, 143, "Create host game", !busy and native_session_available()
+        mp_title_button(24, 224, 143, "Host game", !busy and native_session_available()
             and native_host_creation_available(), false)
       }
     } else if (page == "join") {
@@ -1528,17 +1528,20 @@ draw_title_probe = fun () {
     }
     let note = multiplayer.session_note
     if (!native_session_available()) {
-      note = "Native multiplayer connection is unavailable in this build."
+      note = "Multiplayer unavailable."
     } else if ((page == "host" or page == "rules") and !native_host_creation_available()
         and multiplayer.host_create_phase != "starting_worker" and multiplayer.host_create_phase != "connecting_player") {
-      note = "Native Host creation is unavailable in this build."
+      note = "Hosting unavailable."
+    } else if (multiplayer.native_edit_field == "starting_cash") {
+      note = "¥250,000 to ¥1,000,000,000"
     } else if (multiplayer.native_edit_field != "") {
-      note = "Type or paste. Enter: finish / Esc: cancel / Tab: next field."
+      note = "Enter to save    Esc to cancel"
     } else if ((page == "host" or page == "rules")
         and multiplayer.host_create_expected > 0 and multiplayer.host_create_note != "") {
       note = multiplayer.host_create_note
-    } else if (page == "rules" and !busy) {
-      note = "Draft native options. Timed messages and calls stay unchanged."
+    } else if ((page == "host" or page == "rules") and !busy and note == ""
+        and variable_global_exists("stonks_mp_host_restarts") and variable_global_get("stonks_mp_host_restarts") == 1) {
+      note = "Hosting a new game will restart STONKS."
     }
     if (page == "exchange" and is_struct(multiplayer.guest_quote)) {
       let quote = multiplayer.guest_quote
@@ -7309,7 +7312,7 @@ start_native_session = fun (role) {
   send_native_command(command)
   write_probe("native session request queued " + string(multiplayer.native_expected_request))
   command = ""
-  multiplayer.session_note = "Opening native connection..."
+  multiplayer.session_note = "Connecting..."
 }
 
 step_native_session = fun () {
@@ -7620,7 +7623,7 @@ mp_setup_text_valid = fun (field, text) {
     if (string_byte_length(text) > 64) {
       return false
     }
-  } else if (field == "trade_quantity") {
+  } else if (field == "starting_cash" or field == "trade_quantity") {
     maximum = 15
     allowed = "0123456789"
   } else if (field != "player_name" and field != "game_name") {
@@ -7691,7 +7694,7 @@ mp_title_fields = fun () {
     return ["player_name", "address", "port"]
   }
   if (multiplayer.title_page == "rules") {
-    return []
+    return ["starting_cash"]
   }
   return ["player_name", "game_name", "port"]
 }
@@ -7890,11 +7893,16 @@ mp_title_validate_host = fun () {
     multiplayer.session_note = "Enter your name and a game name."
     return false
   }
-  if (!mp_setup_index_valid(draft.difficulty, 3) or !mp_setup_index_valid(draft.cash_preset, 3)
+  if (!mp_setup_text_valid("starting_cash", draft.starting_cash) or draft.starting_cash == ""
+      or real(draft.starting_cash) < 250000 or real(draft.starting_cash) > 1000000000) {
+    multiplayer.session_note = "Enter ¥250,000 to ¥1,000,000,000."
+    return false
+  }
+  if (!mp_setup_index_valid(draft.speed, 2) or !mp_setup_index_valid(draft.difficulty, 3) or !mp_setup_index_valid(draft.cash_preset, 3)
       or !mp_setup_index_valid(draft.dividends_option, 1) or !mp_setup_index_valid(draft.luck_option, 2)
       or !mp_setup_index_valid(draft.players, 3) or !mp_setup_index_valid(draft.listen_scope, 1) or !mp_setup_index_valid(draft.company_count, 14)
       or draft.company_count < 6) {
-    multiplayer.session_note = "Choose supported native world options."
+    multiplayer.session_note = "Check your game settings."
     return false
   }
   mp_setup_save_draft()
@@ -7935,6 +7943,7 @@ mp_owned_host_submit = fun (request) {
   let body = { schema: 2, requestId: request, playerName: draft.player_name, gameName: draft.game_name,
       difficulty: draft.difficulty, cashPreset: draft.cash_preset, companyCount: draft.company_count,
       dividendsOption: draft.dividends_option, luckOption: draft.luck_option,
+      startingCash: real(draft.starting_cash), speedPercent: 60 + draft.speed * 20,
       playerLimit: limits[draft.players], port: port, listenScope: draft.listen_scope }
   let serialized = json_stringify(body)
   if (string_byte_length(serialized) > 2048) {
@@ -7944,12 +7953,42 @@ mp_owned_host_submit = fun (request) {
   variable_global_set("stonks_mp_owned_host_request", serialized)
   multiplayer.host_create_pending = undefined
   multiplayer.host_create_phase = "starting_worker"
-  multiplayer.host_create_note = "Starting your hosted world..."
+  multiplayer.host_create_note = "Starting server..."
   multiplayer.session_note = multiplayer.host_create_note
   return true
 }
 
 mp_owned_host_step = fun () {
+  if (variable_global_exists("stonks_mp_resume_host_request") and multiplayer.host_create_expected == 0
+      and native_host_creation_available() and title_screen_active()) {
+    let pending = variable_global_get("stonks_mp_resume_host_request")
+    if (is_string(pending) and pending != "") {
+      variable_global_set("stonks_mp_resume_host_request", "")
+      let settings = json_parse(pending)
+      mp_title_open("host")
+      multiplayer.setup_draft.player_name = settings.playerName
+      multiplayer.setup_draft.game_name = settings.gameName
+      multiplayer.setup_draft.starting_cash = string(settings.startingCash)
+      multiplayer.setup_draft.speed = (settings.speedPercent - 60) / 20
+      multiplayer.setup_draft.difficulty = settings.difficulty
+      multiplayer.setup_draft.company_count = settings.companyCount
+      multiplayer.setup_draft.dividends_option = settings.dividendsOption
+      multiplayer.setup_draft.luck_option = settings.luckOption
+      multiplayer.setup_draft.listen_scope = settings.listenScope
+      let limits = [3, 4, 8, 200]
+      let i = 0
+      while (i < 4) {
+        if (settings.playerLimit == limits[i]) { multiplayer.setup_draft.players = i }
+        i += 1
+      }
+      multiplayer.native_port = string(settings.port)
+      multiplayer.host_create_expected = settings.requestId
+      multiplayer.host_create_phase = "starting_worker"
+      multiplayer.host_create_note = "Starting server..."
+      variable_global_set("stonks_mp_host_create_counter", settings.requestId)
+      variable_global_set("stonks_mp_owned_host_request", pending)
+    }
+  }
   if (!native_owned_host_enabled() or multiplayer.host_create_expected <= 0
       or !variable_global_exists("stonks_mp_owned_host_request_id")
       or variable_global_get("stonks_mp_owned_host_request_id") != multiplayer.host_create_expected
@@ -7987,7 +8026,7 @@ mp_host_creation_step = fun () {
     -- Consume locally before publishing: no per-frame retry or implicit recreation.
     multiplayer.host_create_pending = undefined
     multiplayer.host_create_phase = "queued"
-    multiplayer.host_create_note = "World rules submitted; waiting for native acceptance."
+    multiplayer.host_create_note = "Starting game..."
     variable_global_set("stonks_mp_host_create_request", serialized)
   }
   if (!multiplayer.native_mode or multiplayer.session_role != "host" or multiplayer.session_end
@@ -8026,7 +8065,7 @@ mp_title_connect = fun (role) {
   }
   if (role == "host") {
     if (!native_host_creation_available()) {
-      multiplayer.session_note = "Native Host creation is unavailable in this build."
+      multiplayer.session_note = "Hosting unavailable."
       return
     }
     if (!mp_title_validate_host()) {
@@ -8065,7 +8104,7 @@ mp_title_connect = fun (role) {
     }
     multiplayer.host_create_pending = mp_host_creation_request(multiplayer.host_create_expected)
     multiplayer.host_create_phase = "opening"
-    multiplayer.host_create_note = "Opening authenticated transport before world creation."
+    multiplayer.host_create_note = "Starting server..."
   }
   start_session(role)
   if (role == "host" and (!multiplayer.native_mode or multiplayer.session_role != "host")) {
@@ -8167,19 +8206,19 @@ input_title_menu = fun () {
         begin_native_edit("player_name")
       } else if (x >= 27 and x <= 227 and y >= 123 and y <= 141) {
         begin_native_edit("game_name")
-      } else if (x >= 27 and x <= 119 and y >= 160 and y <= 178) {
+      } else if (x >= 27 and x <= 227 and y >= 160 and y <= 178) {
         begin_native_edit("port")
-      } else if (x >= 129 and x <= 227 and y >= 160 and y <= 177) {
+      } else if (x >= 251 and x <= 451 and y >= 86 and y <= 103) {
         multiplayer.setup_draft.players = (multiplayer.setup_draft.players + 1) % 4
         mp_setup_save_draft()
-      } else if (x >= 255 and x <= 443 and y >= 160 and y <= 177) {
+      } else if (x >= 251 and x <= 451 and y >= 160 and y <= 177) {
         multiplayer.setup_draft.listen_scope = 1 - multiplayer.setup_draft.listen_scope
         mp_setup_save_draft()
       }
     } else if (page == "rules" and editable) {
       if (y >= 91 and y <= 108) {
         if (x >= 27 and x <= 227) {
-          return
+          multiplayer.setup_draft.speed = (multiplayer.setup_draft.speed + 1) % 3
         } else if (x >= 251 and x <= 451) {
           multiplayer.setup_draft.difficulty = (multiplayer.setup_draft.difficulty + 1) % 4
         }
@@ -8189,7 +8228,7 @@ input_title_menu = fun () {
           -- Native End Step applies 6 + level_diff[5]; its row permits indices 0..8.
           multiplayer.setup_draft.company_count = 6 + (multiplayer.setup_draft.company_count - 5) % 9
         } else if (x >= 251 and x <= 451) {
-          multiplayer.setup_draft.cash_preset = (multiplayer.setup_draft.cash_preset + 1) % 4
+          begin_native_edit("starting_cash")
         }
         mp_setup_save_draft()
       } else if (y >= 170 and y <= 187) {
@@ -8389,7 +8428,7 @@ multiplayer = {
   development_clock_ui: file_exists("native-clock-probe.enabled"),
   development_share_introduction: undefined,
   session_role: "",
-  session_note: "Host a game or join by IP and port.",
+  session_note: "",
   native_mode: false,
   native_action_pending: false,
   native_last_probe_id: 0,
