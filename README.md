@@ -2,10 +2,10 @@
 
 A multiplayer mod for STONKS-9800 on Windows. Currently in development.
 
-**[Download build 208 for Windows x64](https://github.com/petervanderhook/multistonks/releases/download/friend-test-208/MultiStonks-friend-test-208-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
+**[Download build 209 for Windows x64](https://github.com/petervanderhook/multistonks/releases/download/friend-test-209/MultiStonks-friend-test-209-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
 
-Both players need MultiStonks 208 and STONKS-9800 0.11.0.5 on Steam or GOG.
-Build 208 installs separately in `%LOCALAPPDATA%\MultiStonks-01105`.
+Both players need MultiStonks 209 and STONKS-9800 0.11.0.5 on Steam or GOG.
+Build 209 installs separately in `%LOCALAPPDATA%\MultiStonks-01105`.
 
 Extract the full ZIP, run `Multistonks.exe`,
 and select your supported game installation. Keep the same build on all PCs.
@@ -16,7 +16,7 @@ Anyone who can reach the port can claim a free slot. Use a trusted network.
 First connections are encrypted but unauthenticated. Use **Load Game** and
 the same profile to return to an existing character.
 
-Real two-PC and internet play still need verification.
+Build 209 adds calendar conversion for guests in other time zones and retries interrupted connections for up to 30 seconds. If recovery fails, follow the in-game prompt to restart and load your character. Two-PC LAN recovery and internet play still need verification.
 
 Targets Steam 0.11.0.5 and GOG 0.11.0.5. The development build includes Host/Join,
 encrypted direct-IP sessions, native character/perk selection,
