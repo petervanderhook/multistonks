@@ -2914,9 +2914,9 @@ market_mail = fun (story) {
     invitation: false, amy: false, page_count: 1, page: 0, phone: false, choice: false,
     same_day: false, horse_final: false, horse_year: news_calendar().year, annual_review: false,
     yes_label: "", no_label: "", outing: false, share: false, investment: false,
-    insider: undefined, result_note: "", duration: 30000000, action: undefined,
+    insider: undefined, result_note: "", duration: 90000000, action: undefined,
     arguments: [], decline: undefined, answer_bind: undefined,
-    state: "pending", expires: get_timer() + 30000000
+    state: "pending", expires: get_timer() + 90000000
   }
   array_push(multiplayer.notices, notice)
   multiplayer.news_sequence = notice.id
@@ -3101,15 +3101,11 @@ replace_host_information_notices = fun () {
       if (variable_instance_exists(popup, "title") and is_string(variable_instance_get(popup, "title"))) {
         title = variable_instance_get(popup, "title")
       }
-      -- Informational notifications use wall time. Decisions use game time.
+      -- Response windows use elapsed real time, independently of simulation speed.
       let timed = choice_offer or acknowledgement or personal_invitation
-      let duration = 30000000
+      let duration = 90000000
       let starts = get_timer()
-      if (timed) {
-        starts = news_game_seconds()
-        duration = 604800
-        if (phone_offer) { duration = 172800 }
-      }
+      if (phone_offer) { duration = 30000000 }
       let answer_bind = undefined
       if (variable_instance_exists(popup, "answer_bind")) {
         answer_bind = variable_instance_get(popup, "answer_bind")
@@ -3178,7 +3174,7 @@ replace_host_information_notices = fun () {
         decline: decline,
         answer_bind: answer_bind,
         state: "pending",
-        game_timed: timed, expires: starts + duration, minimum_until: get_timer() + 30000000, response_rate: multiplayer.mail_rate
+        response_timed: timed, expires: starts + duration
       }
       if (variable_struct_exists(candidate, "house_terms") and !is_undefined(candidate.house_terms)) {
         notice.house_terms = candidate.house_terms
@@ -3215,9 +3211,6 @@ replace_host_information_notices = fun () {
         array_push(multiplayer.notices, notice)
       }
       multiplayer.news_sequence = notice.id
-      if (!phone_offer or !multiplayer.activity_out) { mail_focus_arrival(notice) }
-      news_insert_history(notice)
-      multiplayer.news_dirty = true
       -- Follow the phone handler's actual new question, even when it is
       -- initialized several frames later. Never steal an unrelated headline.
       let follow = false
@@ -3230,7 +3223,17 @@ replace_host_information_notices = fun () {
           multiplayer.call_follow = undefined
         }
       }
-      if (outing_confirmation or follow) {
+      -- Home's Go Out is a local confirmation, not an incoming invitation.
+      -- Keep its original callbacks and expiry without creating mail or a ticker entry.
+      if (outing_confirmation and choice_offer and !follow and !multiplayer.events_open and global.vybrano == 1) {
+        if (!is_undefined(multiplayer.outing_prompt)) { expire_news_notice(multiplayer.outing_prompt) }
+        multiplayer.outing_prompt = notice
+      } else {
+        if (!phone_offer or !multiplayer.activity_out) { mail_focus_arrival(notice) }
+        news_insert_history(notice)
+        multiplayer.news_dirty = true
+      }
+      if ((outing_confirmation and multiplayer.events_open) or follow) {
         if (follow) { notice.category = "Phone Calls" }
         mail_open_inbox()
         multiplayer.events_open = true
@@ -3239,7 +3242,7 @@ replace_host_information_notices = fun () {
       }
       write_probe("host information notice moved to live overlay: " + title)
       if (choice_offer) {
-        write_probe("news choice response window " + string(duration / 3600) + " game hours")
+        write_probe("news choice response window " + string(duration / 1000000) + " seconds")
       }
       if (acknowledgement) {
         -- Native type0 Destroy invokes its OK action. The original callback
@@ -3493,50 +3496,12 @@ valid_news_share = fun (arguments) {
   return available >= quantity and cost > 0 and cost <= 1000000000000000 and global.money >= cost
 }
 
-news_game_seconds = fun () {
-  return multiplayer.mail_seconds
-}
-
--- A fast calendar cannot run out a live decision before the reader has
--- 30 real seconds. Native eligibility checks still run at answer time.
-news_grace_seconds = fun (notice) {
-  if (!variable_struct_exists(notice, "minimum_until") or is_undefined(notice.minimum_until)
-      or news_game_seconds() < notice.expires) { return 0 }
-  return max(0, ceil((notice.minimum_until - get_timer()) / 1000000))
-}
-
--- Measure simulated hours per second across several frames and day transitions.
--- A time jump on join must not become the displayed response window.
-news_sample_rate = fun (seconds, now) {
-  let elapsed = now - multiplayer.mail_sample_at
-  if (multiplayer.mail_sample_at > 0 and elapsed < 5000000) { return }
-  let advanced = seconds - multiplayer.mail_sample_game
-  if (multiplayer.mail_sample_at > 0 and elapsed <= 10000000 and advanced > 0) {
-    let rate = advanced / 3600 * 1000000 / elapsed
-    if (rate <= 30) { multiplayer.mail_rate = rate }
-  }
-  multiplayer.mail_sample_game = seconds
-  multiplayer.mail_sample_at = now
-}
-
--- Freeze the conversion for a given offer so its countdown never jumps up
--- when the clock is sampled again. Eligibility still uses both real deadlines.
-news_hours_left = fun (notice) {
-  let hours = max(0, (notice.expires - news_game_seconds()) / 3600)
-  if (variable_struct_exists(notice, "minimum_until") and is_real(notice.minimum_until)) {
-    let rate = multiplayer.mail_rate
-    if (variable_struct_exists(notice, "response_rate") and is_real(notice.response_rate)) { rate = notice.response_rate }
-    if (is_real(rate)) { hours = max(hours, (notice.minimum_until - get_timer()) / 1000000 * rate) }
-  }
-  return ceil(hours)
-}
-
 news_now = fun (notice) {
-  if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
-    if (news_grace_seconds(notice) > 0) { return notice.expires - 1 }
-    return news_game_seconds()
-  }
   return get_timer()
+}
+
+news_seconds_left = fun (notice) {
+  return max(0, ceil((notice.expires - news_now(notice)) / 1000000))
 }
 
 news_calendar = fun () {
@@ -4136,6 +4101,10 @@ draw_news_ticker = fun (activity) {
   if (variable_global_exists("stonks_mp_replay_status")) {
     replay_status = variable_global_get("stonks_mp_replay_status")
   }
+  let profile = ""
+  if (!activity and !multiplayer.events_open and variable_global_exists("vybrano") and global.vybrano == 4) {
+    profile = profile_caption()
+  }
   if (is_string(replay_status) and replay_status != "") {
     -- Keep the news queue and its current scroll position while catching up.
     multiplayer.news_ticker_clock = get_timer()
@@ -4143,6 +4112,25 @@ draw_news_ticker = fun (activity) {
     let scale_x = min(1, (layout.text_right - layout.text_left) / max(1, string_width(replay_status)))
     draw_text_transformed(origin_x + layout.text_left, origin_y + layout.text_y,
         replay_status, scale_x, layout.text_scale_y, 0)
+  } else if (profile != "") {
+    -- Never change the native character name or save key for display.
+    multiplayer.news_ticker_clock = get_timer()
+    draw_set_color(news_color("color2", make_color_rgb(0, 48, 59)))
+    let width = layout.text_right - layout.text_left
+    let scroll = max(0, string_width(profile) - width)
+    let offset = 0
+    if (scroll > 0) { offset = clamp(floor(get_timer() / 45000) % (scroll + 64) - 32, 0, scroll) }
+    let pos = 1
+    let x = layout.text_left - offset
+    while (pos <= string_length(profile) and x < layout.text_right) {
+      let glyph = string_char_at(profile, pos)
+      let size = string_width(glyph)
+      if (x >= layout.text_left and x + size <= layout.text_right) {
+        draw_text(origin_x + x, origin_y + layout.text_y, glyph)
+      }
+      x += size
+      pos += 1
+    }
   } else if (news_ticker_step(layout.text_left, layout.text_right, get_timer())) {
     draw_set_color(news_color("color2", make_color_rgb(0, 48, 59)))
     -- Visible camera-top inset, before CRT. Apply the camera origin once;
@@ -4508,6 +4496,7 @@ news_restore_archive = fun (state) {
   market_news_reset()
   news_ticker_reset(0)
   multiplayer.notices = []
+  multiplayer.outing_prompt = undefined
   multiplayer.event_history = []
   multiplayer.events_open = false
   multiplayer.events_selected = undefined
@@ -4871,8 +4860,12 @@ mail_button = fun (left, top, right, bottom, label, active, blue, ink) {
     mail_rectangle(left + 1, top + 1, right - 1, bottom - 1, true)
   }
   draw_set_color(color)
-  let text = mail_fit(label, right - left - 4)
-  mail_text(floor((left + right - string_width(text)) / 2), floor((top + bottom - 12) / 2), text)
+  -- Snap both edges before measuring. Resampling the bitmap font drops
+  -- strokes at fractional desktop scales, especially on the small tabs.
+  let first = mail_x(left)
+  let last = mail_x(right)
+  let text = mail_fit(label, last - first - 3)
+  draw_text(floor((first + last - string_width(text)) / 2), mail_text_y(top, bottom), text)
 }
 
 mail_icon = fun (x, y, kind) {
@@ -4912,7 +4905,8 @@ mail_tab = fun (x, y, width, label, icon, active, hover, blue, ink) {
   mail_icon(x + 5, y + 5, icon)
   draw_set_color(ink)
   if (active) { draw_set_color(16777215) }
-  mail_text(x + 21, y + 2, mail_fit(label, width - 23))
+  let first = mail_x(x + 20)
+  draw_text(first, mail_text_y(y, y + 17), mail_fit(label, mail_x(x + width) - first - 2))
 }
 
 -- The roster response is scoped to the current authenticated session.
@@ -5239,10 +5233,19 @@ forum_reset = fun () {
   multiplayer.worth_series = undefined
 }
 
+-- Shared edges for drawing and input. Reserve extra width for the longer
+-- labels without compressing the font.
+forum_edges = fun () {
+  return [19, 93, 148, 199, 255, 338, 417, 494]
+}
+
 forum_click = fun (x, y) {
   if (x < 19 or x >= 494) { return }
   if (y >= 65 and y <= 79) {
-    let board = 1 + floor((x - 19) / 68)
+    let edges = forum_edges()
+    let board = 1
+    while (board < 7 and x >= edges[board]) { board += 1 }
+    if (x > edges[board] - 2) { return }
     if (multiplayer.board == board) { return }
     multiplayer.board = board
     forum_reset()
@@ -5326,10 +5329,10 @@ forum_plot = fun (ox, oy, blue, ink) {
   let series = multiplayer.worth_series
   if (is_undefined(series) or array_length(series.points) == 0) { return }
   draw_set_color(ink)
-  mail_text(ox + 24, oy + 146, mail_fit(series.name, 194))
-  mail_text(ox + 290, oy + 146, "Net worth / Last 365 days")
-  mail_text(ox + 24, oy + 161, mail_fit(player_yen(series.high), 101))
-  mail_text(ox + 24, oy + 209, mail_fit(player_yen(series.low), 101))
+  draw_text(mail_x(ox + 24), mail_text_y(oy + 146, oy + 157), mail_fit(series.name, mail_x(ox + 218) - mail_x(ox + 24)))
+  draw_text(mail_x(ox + 290), mail_text_y(oy + 146, oy + 157), "Net worth / Last 365 days")
+  draw_text(mail_x(ox + 24), mail_text_y(oy + 161, oy + 172), mail_fit(player_yen(series.high), mail_x(ox + 125) - mail_x(ox + 24)))
+  draw_text(mail_x(ox + 24), mail_text_y(oy + 209, oy + 220), mail_fit(player_yen(series.low), mail_x(ox + 125) - mail_x(ox + 24)))
   draw_set_color(make_color_rgb(209, 209, 213))
   mail_line(ox + 126, oy + 164, ox + 490, oy + 164)
   mail_line(ox + 126, oy + 192, ox + 490, oy + 192)
@@ -5351,17 +5354,17 @@ forum_plot = fun (ox, oy, blue, ink) {
     last_y = y
     i += 1
   }
-  mail_text(ox + 126, oy + 225, "364d ago")
-  mail_text(ox + 450, oy + 225, "Today")
+  draw_text(mail_x(ox + 126), mail_text_y(oy + 225, oy + 236), "364d ago")
+  draw_text(mail_x(ox + 450), mail_text_y(oy + 225, oy + 236), "Today")
 }
 
 draw_forum = fun (ox, oy, blue, ink) {
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 17)
   let titles = ["Property", "Cars", "Art", "Cash", "Net worth", "Gambling", "Arcade"]
+  let edges = forum_edges()
   let i = 0
   while (i < array_length(titles)) {
-    let left = ox + 19 + 68 * i
-    mail_button(left, oy + 65, left + 66, oy + 79, titles[i], multiplayer.board == i + 1, blue, ink)
+    mail_button(ox + edges[i], oy + 65, ox + edges[i + 1] - 2, oy + 79, titles[i], multiplayer.board == i + 1, blue, ink)
     i += 1
   }
   let worth = multiplayer.board == 5
@@ -5389,7 +5392,7 @@ draw_forum = fun (ox, oy, blue, ink) {
     if (selected and !worth) {
       -- Only public podium results are visible here. Keep Fortune private.
       draw_set_color(ink)
-      mail_text(ox + 24, oy + 213, mail_fit(leader.name, 204))
+      draw_text(mail_x(ox + 24), mail_text_y(oy + 213, oy + 224), mail_fit(leader.name, mail_x(ox + 228) - mail_x(ox + 24)))
       let detail = titles[multiplayer.board - 1] + " #" + string(i + 1)
       if (array_length(multiplayer.leaders) > 1) {
         let gap = multiplayer.leaders[0].count - leader.count
@@ -5402,7 +5405,7 @@ draw_forum = fun (ox, oy, blue, ink) {
         if (units[multiplayer.board - 1] != "") { difference = string(gap) + units[multiplayer.board - 1] }
         detail += "    " + difference + comparison
       }
-      mail_text(ox + 24, oy + 227, mail_fit(detail, 460))
+      draw_text(mail_x(ox + 24), mail_text_y(oy + 227, oy + 238), mail_fit(detail, mail_x(ox + 484) - mail_x(ox + 24)))
     }
     i += 1
   }
@@ -5411,7 +5414,7 @@ draw_forum = fun (ox, oy, blue, ink) {
   let note = "Select a player to view their details."
   if (i == 0) { note = "No rankings yet." }
   if (!multiplayer.directory) { note = "Update the host to enable rankings." }
-  mail_text(ox + 20, oy + 249, note)
+  draw_text(mail_x(ox + 20), mail_text_y(oy + 249, oy + 260), note)
 }
 
 draw_irc = fun (ox, oy, ink, blue) {
@@ -5427,7 +5430,7 @@ draw_irc = fun (ox, oy, ink, blue) {
       draw_set_color(irc_color(player_slot(i)))
       mail_rectangle(ox + 21, y + 4, ox + 27, y + 10, false)
       draw_set_color(ink)
-      let label = string(player_slot(i)) + " " + string_split(player.name, " ")[0]
+      let label = string(player_slot(i)) + " " + player.name
       draw_text(roster_x, mail_text_y(y, y + 15), mail_fit(label, mail_x(ox + 115) - roster_x))
       online += 1
     }
@@ -5606,12 +5609,8 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
       mail_text(ox + 65, oy + top + 13, short_title_note(preview, 223))
     }
     let time = "Open"
-    if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
-      let hours = news_hours_left(notice)
-      time = string(hours) + "h"
-      if (!notice.phone and hours > 48) { time = string(ceil(hours / 24)) + "d" }
-      if (variable_struct_exists(notice, "same_day") and notice.same_day) { time = "Today" }
-      if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { time = "On trip" }
+    if (variable_struct_exists(notice, "response_timed") and notice.response_timed) {
+      time = string(news_seconds_left(notice)) + "s"
     }
     mail_text(ox + 294, oy + top + 7, time)
     let labels = news_choice_labels(notice)
@@ -5657,12 +5656,12 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     if (multiplayer.player_incoming > 0) { contacts += " !" }
     mail_tab(ox + 16, oy + 41, 86, contacts, "book", multiplayer.players_open, hover and mx >= 16 and mx <= 102, blue, ink)
     mail_tab(ox + 184, oy + 41, 58, "IRC", "chat", multiplayer.irc_open, hover and mx >= 184 and mx <= 242, blue, ink)
-    mail_tab(ox + 246, oy + 41, 90, "Stonk Forum", "book", multiplayer.forum_open, hover and mx >= 246 and mx <= 336, blue, ink)
+    mail_tab(ox + 246, oy + 41, 110, "Stonk Forum", "book", multiplayer.forum_open, hover and mx >= 246 and mx <= 356, blue, ink)
   }
   mail_tab(ox + 108, oy + 41, 70, "Inbox", "folder", tab == "Inbox", hover and mx >= 108 and mx <= 178, blue, ink)
   let decisions = mail_decisions()
   let caption = "Decisions (" + string(array_length(decisions)) + ")"
-  mail_tab(ox + 340, oy + 41, 117, caption, "mail", tab == "Decisions", hover and mx >= 340 and mx <= 457, blue, ink)
+  mail_tab(ox + 360, oy + 41, 136, caption, "mail", tab == "Decisions", hover and mx >= 360 and mx <= 496, blue, ink)
   mail_box(ox + 14, oy + 248, ox + 498, oy + 260, silver, true)
   if (multiplayer.irc_open) {
     draw_irc(ox, oy, ink, blue)
@@ -5782,12 +5781,10 @@ draw_host_notice = fun (origin_x, origin_y) {
   let status = notice.state
   if (news_pending(notice)) {
     status = "Unread"
-    if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
-      let hours = news_hours_left(notice)
-      status = string(hours) + "h left"
-      if (!notice.phone and hours > 24) { status = string(ceil(hours / 24)) + " days left" }
-      if (variable_struct_exists(notice, "same_day") and notice.same_day) { status = "Today only" }
-      if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { status = "During vacation" }
+    if (variable_struct_exists(notice, "response_timed") and notice.response_timed) {
+      status = string(news_seconds_left(notice)) + "s left"
+      if (variable_struct_exists(notice, "same_day") and notice.same_day) { status += " (today only)" }
+      if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { status += " (on trip)" }
     }
   }
   mail_text(origin_x + 490 - string_width(status), origin_y + 249, status)
@@ -5948,6 +5945,20 @@ activity_busy = fun () {
       or instance_number(asset_get_index("o_horse")) > 0 or instance_number(asset_get_index("o_meeting")) > 0
 }
 
+multiplayer_username = fun () {
+  if (!is_undefined(multiplayer.username) and multiplayer.username != "") { return multiplayer.username }
+  if (is_struct(multiplayer.setup_draft) and variable_struct_exists(multiplayer.setup_draft, "player_name")) {
+    let username = string_trim(multiplayer.setup_draft.player_name)
+    if (username != "") { return string_copy(username, 1, 24) }
+  }
+  return mp_setup_defaults().player_name
+}
+
+profile_caption = fun () {
+  if (!variable_global_exists("myname") or !is_string(global.myname) or global.myname == "") { return "" }
+  return multiplayer_username() + " [" + global.myname + "]"
+}
+
 player_report = fun () {
   let report = {kind: "friends", op: "list"}
   if (!variable_global_exists("stonks_mp_client_character_present")
@@ -5956,7 +5967,7 @@ player_report = fun () {
       or variable_global_get("stonks_mp_guest_world_applied") != 1
       or !variable_global_exists("myname") or !is_string(global.myname)
       or global.myname == "" or journey_pending()) { return report }
-  report.name = string_copy(global.myname, 1, 24)
+  report.name = multiplayer_username()
   if (multiplayer.directory) {
     report.start = multiplayer.player_start
     if (multiplayer.out_supported and multiplayer.activity_out) { report.out = 1 }
@@ -6010,18 +6021,16 @@ player_phone_action = fun (slot, ticket, op) {
 player_phone_notice = fun () {
   let item = multiplayer.player_call
   if (is_undefined(item) or (multiplayer.activity_out and item.phone != "connected")) { return undefined }
-  let minimum = undefined
-  let rate = multiplayer.mail_rate
-  if (variable_struct_exists(item, "response_rate")) { rate = item.response_rate }
-  if (variable_struct_exists(item, "minimum_until")) { minimum = item.minimum_until }
-  if (item.phone != "connected" and news_game_seconds() >= item.answerBy
-      and (is_undefined(minimum) or get_timer() >= minimum)) { return undefined }
+  if (item.phone != "connected" and (!variable_struct_exists(item, "ring_until") or get_timer() >= item.ring_until)) { return undefined }
+  let deadline = 0
+  if (item.phone != "connected") { deadline = item.ring_until }
   return { player_call: item.phone, slot: item.slot, ticket: item.ticket,
-      title: item.name, call_id: item.callId, game_timed: true, expires: item.answerBy, duration: 172800, minimum_until: minimum, response_rate: rate }
+      title: item.name, call_id: item.callId, expires: deadline, duration: 30000000 }
 }
 
 players_refresh = fun () {
   if (multiplayer.irc_session != multiplayer.native_session_id) {
+    multiplayer.username = ""
     irc_reset()
     player_directory_reset()
   }
@@ -6098,13 +6107,11 @@ players_refresh = fun () {
                   or item.state == "you") { return }
               if (variable_struct_exists(item, "answerMs")) {
                 if (!is_real(item.answerMs) or item.answerMs < 0 or item.answerMs > 30000) { return }
-                item.minimum_until = get_timer() + item.answerMs * 1000
-                item.response_rate = multiplayer.mail_rate
+                item.ring_until = now + item.answerMs * 1000
                 let prior = multiplayer.player_call
                 if (!is_undefined(prior) and prior.ticket == item.ticket and prior.slot == item.slot
-                    and variable_struct_exists(prior, "minimum_until") and variable_struct_exists(prior, "response_rate")) {
-                  item.response_rate = prior.response_rate
-                  item.minimum_until = min(prior.minimum_until, item.minimum_until)
+                    and variable_struct_exists(prior, "ring_until")) {
+                  item.ring_until = min(prior.ring_until, item.ring_until)
                 }
               }
               item.answerBy = item.answerDay * 86400.0 + item.answerSecond
@@ -6165,6 +6172,10 @@ players_refresh = fun () {
               multiplayer.player_start = min(multiplayer.player_start, max(0, total - 8))
             }
             multiplayer.player_rows = rows
+          }
+          if (variable_struct_exists(reply, "username") and is_string(reply.username)
+              and reply.username != "" and string_byte_length(reply.username) <= 96) {
+            multiplayer.username = reply.username
           }
           if (variable_struct_exists(reply, "chat")) { irc_receive(reply.chat) }
           if (variable_struct_exists(reply, "directory") and reply.directory == 1) { multiplayer.directory = true }
@@ -6270,6 +6281,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     if (variable_struct_exists(item, "name")) { name = item.name }
     if (focus and mx >= 18 and mx <= 278) {
       detail = name
+      if (item.state == "you") { detail = profile_caption() }
       if (player_slot(i) == 1) { detail += " (Host)" }
     }
     let medal = player_medal(player_slot(i))
@@ -6290,7 +6302,9 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     mail_text(ox + 20 + shift, oy + top + 3, prefix + name)
     let status = controls[0]
     if (item.seconds > 0) {
-      if (item.seconds > 86400) {
+      if (item.seconds <= 90) {
+        status += " " + string(item.seconds) + "s"
+      } else if (item.seconds > 86400) {
         status += " " + string(ceil(item.seconds / 86400)) + "d"
       } else {
         status += " " + string(ceil(item.seconds / 3600)) + "h"
@@ -6416,7 +6430,7 @@ phone_caption = fun (notice) {
     width = 118
   }
   if (!variable_struct_exists(notice, "player_call") or notice.player_call != "connected") {
-    suffix = " " + string(news_hours_left(notice)) + "h"
+    suffix = " " + string(news_seconds_left(notice)) + "s"
   }
   let name = string_copy(notice.title, 1, 24)
   while (string_length(name) > 0 and string_width(prefix + name + suffix) > width) {
@@ -6584,6 +6598,9 @@ draw_host_events = fun () {
     }
     button += 1
   }
+  if (!is_undefined(multiplayer.outing_prompt) and !multiplayer.events_open) {
+    draw_outing(multiplayer.outing_prompt, toolbar, origin_x, origin_y, accent, ink)
+  }
   if (multiplayer.events_open) {
     let desktop = mail_view(toolbar.width, toolbar.background_top)
     let mx = (hover_x * toolbar.width / display_get_gui_width() - desktop.x) / desktop.scale
@@ -6653,9 +6670,58 @@ mail_block_background = fun () {
   }
 }
 
+outing_layout = fun (width, height) {
+  let left = floor((width - 252) / 2)
+  let top = floor((height - 98) / 2)
+  return { left: left, top: top,
+    x: device_mouse_x_to_gui(0) * width / display_get_gui_width() - left,
+    y: device_mouse_y_to_gui(0) * height / display_get_gui_height() - top }
+}
+
+outing_hit = fun (box) {
+  if (box.y < 70 or box.y > 90) { return 0 }
+  if (box.x >= 13 and box.x <= 119) { return 1 }
+  if (box.x >= 133 and box.x <= 239) { return 2 }
+  return 0
+}
+
+draw_outing = fun (notice, toolbar, origin_x, origin_y, accent, ink) {
+  let box = outing_layout(toolbar.width, toolbar.height)
+  let x = origin_x + box.left
+  let y = origin_y + box.top
+  let hit = outing_hit(box)
+  mail_box(x, y, x + 252, y + 98, 16777215, false)
+  draw_set_color(accent)
+  draw_rectangle(x + 2, y + 2, x + 250, y + 19, false)
+  draw_set_color(ink)
+  draw_text(x + 8, y + 4, "Go out")
+  draw_text(x + 219, y + 4, string(news_seconds_left(notice)) + "s")
+  scribble(notice.text).starting_format(font_get_name(draw_get_font()), ink).wrap(228, 42, false)
+      .align(fa_left, fa_top).draw(x + 12, y + 24)
+  mail_button(x + 13, y + 70, x + 119, y + 90, "Yes", hit == 1, accent, ink)
+  mail_button(x + 133, y + 70, x + 239, y + 90, "No", hit == 2, accent, ink)
+}
+
 input_host_events = fun () {
   if (!host_world_active() or native_question_owns_input()) {
     return
+  }
+  let prompt = multiplayer.outing_prompt
+  if (!is_undefined(prompt)) {
+    if (!news_pending(prompt) or !multiplayer_toolbar_visible() or multiplayer.events_open or global.vybrano != 1) {
+      multiplayer.outing_prompt = undefined
+      if (prompt.state == "pending") { expire_news_notice(prompt) }
+    } else {
+      let camera = view_get_camera(0)
+      let hit = outing_hit(outing_layout(camera_get_view_width(camera), camera_get_view_height(camera)))
+      let pressed = mouse_check_button_pressed(mb_left)
+      if (pressed or mouse_check_button(mb_left)) { mouse_clear(mb_left) }
+      if (pressed and hit != 0) {
+        multiplayer.outing_prompt = undefined
+        resolve_news_choice(prompt, hit == 1)
+      }
+      return
+    }
   }
   let x = device_mouse_x_to_gui(0)
   let y = device_mouse_y_to_gui(0)
@@ -6735,7 +6801,7 @@ input_host_events = fun () {
       multiplayer.events_open = false
       multiplayer.events_selected = undefined
     } else if (y >= 41 and y <= 58) {
-      if (x >= 340 and x <= 457) {
+      if (x >= 360 and x <= 496) {
         multiplayer.forum_open = false
         multiplayer.players_open = false
         multiplayer.irc_open = false
@@ -6747,7 +6813,7 @@ input_host_events = fun () {
       } else if (x >= 108 and x <= 178) {
         mail_open_inbox()
       } else if (multiplayer.native_mode and multiplayer.session_ready and multiplayer.session_role == "guest"
-          and ((x >= 16 and x <= 102) or (x >= 184 and x <= 242) or (x >= 246 and x <= 336))) {
+          and ((x >= 16 and x <= 102) or (x >= 184 and x <= 242) or (x >= 246 and x <= 356))) {
         multiplayer.decisions_open = false
         multiplayer.players_open = x <= 102
         multiplayer.irc_open = x >= 184 and x <= 242
@@ -8306,6 +8372,7 @@ multiplayer = {
   setup_loaded: false,
   native_load_join_seen: 0,
   setup_draft: undefined,
+  username: "",
   host_create_pending: undefined,
   host_create_expected: 0,
   host_create_phase: "idle",
@@ -8393,7 +8460,6 @@ multiplayer = {
   irc_limit: 0,
   irc_after: 0,
   irc_scroll: 0,
-  mail_seconds: 0, mail_rate: 4.8, mail_sample_at: 0, mail_sample_game: 0,
   player_rows: [],
   player_offset: 0,
   player_start: 0,
@@ -8429,6 +8495,7 @@ multiplayer = {
   news_ticker_overflow: false,
   news_pruned_day: -1,
   news_capacity_warning: false,
+  outing_prompt: undefined,
   events_open: false,
   reload_dismissed: "",
   mail_layout: undefined,
@@ -8486,24 +8553,6 @@ multiplayer = {
     let sport = multiplayer.activity_out and (instance_number(asset_get_index("o_pachinko")) > 0
         or instance_number(asset_get_index("o_player_golf")) > 0)
     activity_camera_update(sport)
-    if (at_title) {
-      multiplayer.mail_seconds = 0
-      multiplayer.mail_sample_at = 0
-      multiplayer.mail_rate = 4.8
-    }
-    if (host_world_active()) {
-      let clock = instance_find(asset_get_index("o_control"), 0)
-      if (instance_exists(clock) and variable_instance_exists(clock, "mydatetime")) {
-        let serial = variable_instance_get(clock, "mydatetime")
-        -- Native timer rises from 0 to 100 each day. Match the host frame
-        -- so a call placed late in the day still gets the full 48 hours.
-        let progress = variable_instance_get(clock, "timer")
-        if (is_real(serial) and serial > 0 and is_real(progress)) {
-          multiplayer.mail_seconds = floor(serial * 86400.0 + clamp(progress, 0, 100) * 864 + 0.5)
-          news_sample_rate(multiplayer.mail_seconds, get_timer())
-        }
-      }
-    }
     let notice_index = array_length(multiplayer.notices) - 1
     while (notice_index >= 0) {
       let item = multiplayer.notices[notice_index]
@@ -8528,7 +8577,7 @@ multiplayer = {
     input_host_events()
     update_player_audio(phone_held)
     update_vacation_toolbar()
-    let mail_active = multiplayer.events_open and !native_question_owns_input()
+    let mail_active = (multiplayer.events_open or !is_undefined(multiplayer.outing_prompt)) and !native_question_owns_input()
     variable_global_set("stonks_mp_news_input_open", mail_active)
     if (mail_active) { mail_block_background() }
     if (at_title and !multiplayer.saw_title_input) {
@@ -8613,6 +8662,7 @@ multiplayer = {
     multiplayer.live_world = undefined
     multiplayer.scene_world = undefined
     multiplayer.notices = []
+    multiplayer.outing_prompt = undefined
     multiplayer.event_history = []
     multiplayer.news_sequence = 0
     multiplayer.news_dirty = true
@@ -8744,7 +8794,7 @@ multiplayer = {
   mp_world_save_result: fun () {
     if (!variable_global_exists("stonks_mp_world_save_result")) { return }
     let complete = variable_global_get("stonks_mp_world_save_result") == 3
-    let duration = 30000000
+    let duration = 90000000
     let title = "World snapshot saved"
     let text = "The shared world snapshot has been saved."
     if (!complete) {
@@ -8778,7 +8828,7 @@ multiplayer = {
     multiplayer.processing_share = undefined
     variable_global_set("stonks_mp_share_request", 0)
     journey_freeze()
-    let duration = 30000000
+    let duration = 90000000
     let notice = {
       id: multiplayer.news_sequence + 1,
       calendar: news_calendar(), title: "Bankruptcy", category: "Events", invitation: false, amy: false,
@@ -8814,6 +8864,7 @@ multiplayer = {
     -- The old actor's callbacks must never execute against the new character.
     -- Its saved archive remains with the retired native slot.
     multiplayer.notices = []
+    multiplayer.outing_prompt = undefined
     multiplayer.event_history = []
     multiplayer.events_open = false
     multiplayer.events_selected = undefined
@@ -8835,7 +8886,7 @@ multiplayer = {
       return
     }
     news_share_result(text)
-    let duration = 30000000
+    let duration = 90000000
     let notice = {
       id: multiplayer.news_sequence + 1,
       calendar: news_calendar(), title: "Trade", category: "News", invitation: false, amy: false,
