@@ -1,14 +1,14 @@
 # Windows installer and build instructions
 
-## Friend test 217
+## Friend test 218
 
-Use `MultiStonks-friend-test-217-win-x64.zip` with Steam or GOG 0.11.0.5.
+Use `MultiStonks-friend-test-218-win-x64.zip` with Steam or GOG 0.11.0.5.
 The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. All players need the same build.
 
-After installation or update, choose whether to create a desktop shortcut
-and launch MultiStonks. **Launch** automatically creates the first profile.
+Enter your username to create your first multiplayer profile. It becomes the editable
+name in Host and Join. Choose whether to create a desktop shortcut and launch Multistonks.
 News and Inbox default to All and select the oldest pending message. Expired keeps its newest-first archive. Scroll Contacts or the shared IRC channel with the mouse wheel. Stonk Forum shows the top three online players in five categories. The host keeps daily net worth samples in memory for up to 365 in-game days. Restarting the host clears the graph.
 
 The launcher remembers the last profile you created or played. If you see
@@ -84,7 +84,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-217 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-218 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames
@@ -107,12 +107,14 @@ from the new package. An interrupted update can resume from that same package.
 Updates preserve the prepared image, existing worlds, settings and local identities.
 Changing the underlying game build requires a separate installation.
 
-Removal refuses while a game or world worker from that installation is running.
-It deletes only recorded, unchanged game assets. Changed files, unknown files,
-private profiles, connection identities, recovery data and the retained image stay.
-An ownership manifest cannot designate profile files for removal. Failed setup
-records a partial-install manifest when possible, removable through `--uninstall`.
-A hard process/power interruption during setup still needs recovery qualification.
+Close the multiplayer game and any hosted world before uninstalling.
+**Uninstall** in the standard installed launcher permanently removes the dedicated
+installation folder, including all multiplayer profiles, saves, settings and saved
+update access. It also clears the update cache and removes the matching shortcut.
+The original Steam or GOG installation and singleplayer saves stay in place.
+
+Custom installations and the maintenance command `--uninstall` retain the conservative
+file removal behavior. They preserve profiles and remove only recorded, unchanged game assets.
 
 Run the preservation/rejection checks against a fresh ignored directory:
 

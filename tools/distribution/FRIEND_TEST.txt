@@ -34,8 +34,8 @@ New worlds default to 200 players including the host. Choose 3, 4 or 8 for
 smaller games. Existing worlds keep their original capacity. Live sessions
 at the 200-player limit have not been tested.
 
-Click Launch. The launcher creates your first multiplayer save profile
-automatically. Use New profile only for another server or separate game.
+Enter a username to create your first profile, then choose Launch.
+Host and Join use this name by default. You can edit it before connecting.
 Use Load Game with the same profile to resume a saved character.
 If the network drops, allow up to 30 seconds for an automatic reconnect.
 If a restart message appears, reopen MultiStonks with the same profile
@@ -99,10 +99,10 @@ Everyone needs the same mod version. Steam and GOG players can use the
 same mod package with their respective supported game versions.
 An internet host still needs a reachable listen port/port forwarding.
 
-Remove mod deletes only unchanged files recorded during setup. Multiplayer
-saves, connection data, recovery archives and unknown/changed files remain.
-Reinstall the same package into the same folder to retain its world list.
-Close the game and its hosted world before removal or reinstalling.
+Close the game and its hosted world before uninstalling.
+Uninstall permanently removes the standard installation, multiplayer
+saves, profiles, settings, shortcut and update cache. Your original
+game and singleplayer saves remain intact.
 
 The package contains mod code and loader dependencies only. Required game
 assets are copied locally from each player's own supported installation.

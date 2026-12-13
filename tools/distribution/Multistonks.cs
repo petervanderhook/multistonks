@@ -276,6 +276,62 @@ public static partial class App {
    var stdout=process.StandardOutput.BaseStream.CopyToAsync(Stream.Null); var stderr=process.StandardError.BaseStream.CopyToAsync(Stream.Null); started(process.Id); process.WaitForExit(); Task.WaitAll(stdout,stderr); return process.ExitCode;
   }
  }
+ static string DefaultRoot {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-01105");}}
+ static bool SamePath(string a,string b){return String.Equals(Full(a),Full(b),StringComparison.OrdinalIgnoreCase);}
+ // The interactive purge is confined to the dedicated installation and updater
+ // directories. Neither a manifest entry nor a command-line root can expand it.
+ static void CheckRemovalTree(string path){
+  OrdinaryAncestors(path);
+  foreach(var entry in Directory.EnumerateFileSystemEntries(path)){
+   var attributes=File.GetAttributes(entry);
+   Need((attributes&FileAttributes.ReparsePoint)==0,"Remove the linked item before uninstalling: "+entry);
+   if((attributes&FileAttributes.Directory)!=0)CheckRemovalTree(entry);
+  }
+ }
+ static void ClearRemovalTree(string path,string keep){
+  OrdinaryAncestors(path);
+  foreach(var entry in Directory.GetFileSystemEntries(path)){
+   var attributes=File.GetAttributes(entry);
+   Need((attributes&FileAttributes.ReparsePoint)==0,"Cannot remove a linked item.");
+   if((attributes&FileAttributes.Directory)!=0){
+    ClearRemovalTree(entry,null);
+    Directory.Delete(entry,false);
+   }else if(!String.Equals(entry,keep,StringComparison.OrdinalIgnoreCase)){
+    File.Delete(entry);
+   }
+  }
+ }
+ static void RemoveInstalledCopy(string root){
+  Need(SamePath(root,DefaultRoot)&&SamePath(Image,Path.Combine(root,"Multistonks.exe")),"Open the installed launcher to uninstall.");
+  Idle(root);
+  var state=State(root);
+  string original=Full(state.originalDirectory);
+  foreach(var folder in new[]{root,Cache}){
+   Need(!SamePath(original,folder)&&!Under(original,folder)&&!Under(folder,original),"The original game folder overlaps the multiplayer installation.");
+   if(Directory.Exists(folder))CheckRemovalTree(folder);
+  }
+  // Keep the signed-in user's other installations and their desktop links.
+  if(Directory.Exists(Cache)){ClearRemovalTree(Cache,null);Directory.Delete(Cache,false);}
+  ClearRemovalTree(root,Image);
+  try{DesktopLink(root,true);}catch(Exception){/* Keep unrelated shortcuts. */}
+  // Windows locks the running launcher until exit. A temporary copy can
+  // remove only the identical launcher and its already empty folder.
+  var temp=Path.GetTempPath();OrdinaryAncestors(temp);
+  var helper=Path.Combine(temp,"Multistonks-Uninstall-"+Guid.NewGuid().ToString("N")+".exe");
+  File.Copy(Image,helper,false);
+  Need(Hash(helper)==Hash(Image),"Uninstaller verification failed.");
+  Process.Start(new ProcessStartInfo(helper,"--finish-uninstall "+Process.GetCurrentProcess().Id){WorkingDirectory=temp,UseShellExecute=false});
+ }
+ static void FinishUninstall(int pid){
+  Process parent=null;
+  try{parent=Process.GetProcessById(pid);}catch(ArgumentException){}
+  if(parent!=null)using(parent)Need(parent.WaitForExit(15000),"Close the launcher to finish uninstalling.");
+  var root=DefaultRoot;var launcher=Path.Combine(root,"Multistonks.exe");
+  OrdinaryAncestors(root);
+  Need(!SamePath(Image,launcher)&&Directory.GetFileSystemEntries(root).Length==1&&Hash(launcher)==Hash(Image),"The installation changed during removal.");
+  File.Delete(launcher);
+  Directory.Delete(root,false);
+ }
  public static void Uninstall(string root) {
   RequireComplete(root);
   var metadata=File.Exists(StatePath(root))?StatePath(root):Path.Combine(root,"incomplete-installation.json"); var state=State(root,metadata); Idle(root); ForgetAccess(root); foreach(var entry in state.files) {
@@ -290,7 +346,9 @@ public static partial class App {
  static void Result(Dictionary<string,string> args,object value) { if(args.ContainsKey("--result")) WriteNew(Path.GetFullPath(args["--result"]),Json.Serialize(value)); }
  [STAThread] public static int Main(string[] argv) {
   Dictionary<string,string> args=null; try {
-   args=Arguments(argv); var root=Full(args.ContainsKey("--root")?args["--root"]:(File.Exists(StatePath(PackageRoot))?PackageRoot:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-01105")));
+   args=Arguments(argv);
+   if(args.ContainsKey("--finish-uninstall")){FinishUninstall(Int32.Parse(args["--finish-uninstall"]));return 0;}
+   var root=Full(args.ContainsKey("--root")?args["--root"]:(File.Exists(StatePath(PackageRoot))?PackageRoot:DefaultRoot));
    if(args.ContainsKey("--install")) { var state=Install(args["--game"],root,args["--edition"]); Result(args,new {ok=true,root=root,edition=state.edition,originalsUnchanged=true}); return 0; }
    if(args.ContainsKey("--apply-auto")) { ApplyAutomatic(root,args); return 0; }
    if(args.ContainsKey("--update")) { Update(root); Result(args,new {ok=true,savesPreserved=true}); return 0; }
@@ -328,13 +386,39 @@ public static partial class App {
   } finally {if(shortcut!=null)Marshal.FinalReleaseComObject(shortcut);Marshal.FinalReleaseComObject(shell);}
  }
  public sealed partial class Launcher : Form {
+  void ConfirmUninstall(){
+   Idle(root);
+   bool full=SamePath(root,DefaultRoot);
+   var warning=full?"Uninstall Multistonks? This permanently deletes all multiplayer profiles, saves, settings, saved update access and cached updates on this PC for this installation.\n\nYour original game and singleplayer saves stay intact."
+                   :"Remove this custom installation's game files? Its multiplayer profiles and saves will be kept.";
+   if(MessageBox.Show(this,warning,"Uninstall Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+   UseWaitCursor=true;
+   try{
+    if(full)RemoveInstalledCopy(root);
+    else{Uninstall(root);try{DesktopLink(root,true);}catch(Exception){}}
+    Close();
+   }finally{UseWaitCursor=false;}
+  }
   void FinishSetup(string title) {
    UseWaitCursor=false;
-   using(var prompt=new Form {Text=title,ClientSize=new System.Drawing.Size(510,192),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
-    var link=new CheckBox {Text="Create desktop shortcut",Left=20,Top=67,Width=440};
-    var play=new CheckBox {Text="Launch MultiStonks",Left=20,Top=97,Width=440};
-    var finish=new Button {Text="Finish",Left=369,Top=143,Width=120,Height=30,DialogResult=DialogResult.OK};
-    prompt.Controls.Add(new Label {Text=title+"\n"+root,Left=20,Top=12,Width=470,Height=50});
+   bool first=State(root).worlds.Count==0;
+   int offset=first?50:0;
+   using(var prompt=new Form {Icon=Icon,Text="Multistonks Setup",ClientSize=new System.Drawing.Size(396,184+offset),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
+    var name=new TextBox {Left=18,Top=46,Width=358,MaxLength=24};
+    var link=new CheckBox {Text="Create desktop shortcut",Left=18,Top=50+offset,Width=358};
+    var play=new CheckBox {Text="Launch Multistonks",Left=18,Top=79+offset,Width=358};
+    var finish=new Button {Text="Finish",Left=257,Top=129+offset,Width=120,Height=32,Enabled=!first};
+    prompt.Controls.Add(new Label {Text=first?"Enter your username.":title,Left=18,Top=18,Width=358});
+    if(first){
+     prompt.Controls.Add(name);
+     name.TextChanged+=(s,e)=>finish.Enabled=ValidUsername(name.Text);
+    }
+    finish.Click+=(s,e)=>{
+     try{
+      if(first)NewWorld(root,name.Text);
+      prompt.DialogResult=DialogResult.OK;
+     }catch(Exception error){MessageBox.Show(prompt,error.Message,"Multistonks Setup",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+    };
     prompt.Controls.Add(link);prompt.Controls.Add(play);prompt.Controls.Add(finish);prompt.AcceptButton=finish;
     if(prompt.ShowDialog(this)==DialogResult.OK){
      if(link.Checked)try{DesktopLink(root,false);}catch(Exception e){MessageBox.Show(this,e.Message,"Shortcut unavailable");}
@@ -347,14 +431,41 @@ public static partial class App {
   Button ButtonAt(string text,int x,int y,int width,Action action) { var button=new Button {Text=text,Left=x,Top=y,Width=width,Height=32}; button.Click+=(s,e)=>{try {action();}catch(Exception error){MessageBox.Show(this,error.Message,"Multistonks",MessageBoxButtons.OK,MessageBoxIcon.Error);}}; Controls.Add(button); return button; }
   public Launcher(string root) {
    this.root=root; Icon=System.Drawing.Icon.ExtractAssociatedIcon(Image); Text="Multistonks — friend-test build"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
-   Controls.Add(new Label {Text="Multistonks",Left=18,Top=16,Width=560,Height=35,Font=new System.Drawing.Font("Segoe UI",16)});
-   if(!File.Exists(StatePath(root))) {
-    Controls.Add(new Label {Text="Choose your installed STONKS-9800. Setup creates a separate 0.11.0.5 multiplayer copy.",Left=18,Top=62,Width=575,Height=35}); edition.Items.AddRange(new object[]{"Steam","GOG"}); edition.SelectedIndex=0; edition.DropDownStyle=ComboBoxStyle.DropDownList; edition.SetBounds(18,110,100,28); Controls.Add(edition);
-    source.SetBounds(18,153,475,28); source.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"); Controls.Add(source);
-    ButtonAt("Browse…",500,150,90,()=>{using(var picker=new FolderBrowserDialog()) if(picker.ShowDialog(this)==DialogResult.OK) source.Text=picker.SelectedPath;});
-    Controls.Add(new Label {Text="Steam 0.11.0.5 / GOG 0.11.0.5\nYour original installation and singleplayer saves stay untouched.",Left=18,Top=200,Width=570,Height=55});
-    ButtonAt("Install multiplayer",18,270,180,()=>{UseWaitCursor=true;try {Install(source.Text,root,(string)edition.SelectedItem);FinishSetup("MultiStonks installed");}finally{UseWaitCursor=false;}});
-   } else if(!String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) {
+   bool setup=!File.Exists(StatePath(root));
+   if(setup)Text="Multistonks Setup";
+   Controls.Add(new Label {Text=setup?"Multistonks Setup":"Multistonks",Left=18,Top=16,Width=560,Height=35,Font=new System.Drawing.Font("Segoe UI",16)});
+   if(setup) {
+    ClientSize=new System.Drawing.Size(610,259);
+    Controls.Add(new Label {Text="Select your version.",Left=18,Top=63,Width=570,Height=20});
+    edition.DropDownStyle=ComboBoxStyle.DropDownList;
+    edition.Items.AddRange(new object[]{"Steam","GOG"});edition.SetBounds(18,85,172,28);Controls.Add(edition);
+    var folders=new[]{
+     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"),
+     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"GOG Galaxy","Games","STONKS-9800 Stock Market Simulator")
+    };
+    Controls.Add(new Label {Text="Adjust the path to match your STONKS-9800 folder.",Left=18,Top=131,Width=570,Height=20});
+    source.SetBounds(18,156,475,28);Controls.Add(source);
+    int previous=-1;
+    edition.SelectedIndexChanged+=(s,e)=>{
+     if(previous>=0)folders[previous]=source.Text;
+     previous=edition.SelectedIndex;
+     if(previous>=0)source.Text=folders[previous];
+    };
+    edition.SelectedIndex=0;
+    ButtonAt("Browse…",500,151,90,()=>{
+     using(var picker=new FolderBrowserDialog()){
+      if(Directory.Exists(source.Text))picker.SelectedPath=source.Text;
+      if(picker.ShowDialog(this)==DialogResult.OK)source.Text=picker.SelectedPath;
+     }
+    });
+    ButtonAt("Install Multistonks",18,207,172,()=>{
+     UseWaitCursor=true;
+     try {Install(source.Text,root,(string)edition.SelectedItem);FinishSetup("Multistonks installed");}
+     finally{UseWaitCursor=false;}
+    });
+    return;
+   }
+   if(!String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) {
     var version=Payload(PackageRoot).version;
     Controls.Add(new Label {Text="Update your existing multiplayer installation to "+version+"?\n\n"+root+"\n\nClose all game windows and the installed launcher first. Your multiplayer profiles, save files and game settings will stay in place.",Left=18,Top=66,Width=570,Height=165});
     ButtonAt("Update multiplayer",18,255,180,()=>{UseWaitCursor=true;try {App.Update(root);FinishSetup("MultiStonks updated");}finally{UseWaitCursor=false;}});
@@ -364,18 +475,41 @@ public static partial class App {
     Controls.Add(new Label {Text="Select or create a multiplayer profile and then play with friends through the Multiplayer option in the Main Menu.",Left=18,Top=60,Width=572,Height=39});
     Controls.Add(new Label {Text="Multiplayer profile",Left=18,Top=108,Width=395,Height=22});
     worlds.SetBounds(18,134,395,28); Controls.Add(worlds); RefreshWorlds();
-    ButtonAt("New profile…",426,130,164,()=>{using(var prompt=new Form {Icon=Icon,Text="Multiplayer profile",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();}}});
-    AcceptButton=ButtonAt("Launch",18,182,395,()=>{var state=State(root);var selected=state.worlds.Count==0?NewWorld(root,"Multiplayer"):state.worlds[Math.Max(0,worlds.SelectedIndex)];if(state.worlds.Count==0)RefreshWorlds();Hide();Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}finally{BeginInvoke((Action)(()=>Show()));}});});
-    ButtonAt("Remove mod",426,182,164,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);try{DesktopLink(root,true);}catch(Exception){/* Keep unrecognized or inaccessible shortcuts. */}Close();}});
+    ButtonAt("New profile…",426,130,164,()=>PromptProfile());
+    AcceptButton=ButtonAt("Launch",18,182,395,()=>{
+     if(worlds.Items.Count==0&&!PromptProfile())return;
+     var selected=State(root).worlds[worlds.SelectedIndex];
+     Hide();
+     Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}
+      catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}
+      finally{BeginInvoke((Action)(()=>Show()));}});
+    });
+    ButtonAt("Uninstall",426,182,164,ConfirmUninstall);
    }
    status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
    if(File.Exists(StatePath(root))&&String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) SetupUpdates();
+  }
+  bool PromptProfile(){
+   using(var prompt=new Form {Icon=Icon,Text="Multiplayer profile",ClientSize=new System.Drawing.Size(370,144),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+    var name=new TextBox {Left=16,Top=44,Width=338,MaxLength=24};
+    var cancel=new Button {Text="Cancel",Left=132,Top=94,Width=104,Height=32,DialogResult=DialogResult.Cancel};
+    var create=new Button {Text="Create",Left=246,Top=94,Width=108,Height=32,Enabled=false,DialogResult=DialogResult.OK};
+    name.TextChanged+=(s,e)=>create.Enabled=ValidUsername(name.Text);
+    prompt.Controls.AddRange(new Control[]{new Label {Text="Enter your username.",Left=16,Top=16,Width=338},name,cancel,create});
+    prompt.AcceptButton=create;prompt.CancelButton=cancel;
+    if(prompt.ShowDialog(this)!=DialogResult.OK)return false;
+    NewWorld(root,name.Text);RefreshWorlds();return true;
+   }
+  }
+  static bool ValidUsername(string value){
+   string name=value.Trim();
+   return name.Length>0&&name.Length<=24&&!name.Any(Char.IsControl)&&!name.Contains("|")&&Encoding.UTF8.GetByteCount(name)<=64;
   }
   void RefreshWorlds() {
    var state=State(root);
    worlds.Items.Clear();
    foreach(var world in state.worlds)worlds.Items.Add(world.name);
-   if(worlds.Items.Count==0)worlds.Items.Add("Default (automatic)");
+   if(worlds.Items.Count==0)return;
    worlds.SelectedIndex=Math.Max(0,state.worlds.FindIndex(w=>w.id==state.selectedProfile));
   }
  }
