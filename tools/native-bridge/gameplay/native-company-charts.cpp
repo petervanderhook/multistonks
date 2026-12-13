@@ -9,8 +9,8 @@ using namespace YYTK;
 void Need(bool v){if(!v)throw 1;}
 double Number(const RValue& v){Need(v.m_Kind==VALUE_REAL||v.m_Kind==VALUE_INT32||v.m_Kind==VALUE_INT64);const auto n=v.ToDouble();Need(std::isfinite(n)&&std::abs(n)<=static_cast<double>(clientworld::MaxExact));return n;}
 RValue Member(YYTKInterface& e,const RValue& self,const char* key){Need(e.CallBuiltin("variable_instance_exists",{self,RValue(key)}).ToBoolean());return e.CallBuiltin("variable_instance_get",{self,RValue(key)});}
-RValue Control(YYTKInterface& e,std::int64_t id,const clientworld::Snapshot& world){
- Need(id>=0&&id<=INT32_MAX);const auto object=e.CallBuiltin("asset_get_index",{RValue("o_control")});Need(Number(e.CallBuiltin("instance_number",{object}))==1);auto self=e.CallBuiltin("instance_find",{object,RValue(0)});Need(e.CallBuiltin("instance_exists",{self}).ToBoolean()&&Member(e,self,"id").ToInt64()==id&&Number(Member(e,self,"onlyload"))<0&&Number(Member(e,self,"mydatetime"))==world.clock.nativeDateTime);return self;
+RValue Control(YYTKInterface& e,std::int64_t id,const clientworld::Clock& clock){
+ Need(id>=0&&id<=INT32_MAX);const auto object=e.CallBuiltin("asset_get_index",{RValue("o_control")});Need(Number(e.CallBuiltin("instance_number",{object}))==1);auto self=e.CallBuiltin("instance_find",{object,RValue(0)});Need(e.CallBuiltin("instance_exists",{self}).ToBoolean()&&Member(e,self,"id").ToInt64()==id&&Number(Member(e,self,"onlyload"))<0&&Number(Member(e,self,"mydatetime"))==clock.nativeDateTime);return self;
 }
 void Map(YYTKInterface& e,const RValue& value){Need(e.CallBuiltin("ds_exists",{value,RValue(1.0)}).ToBoolean());}
 RValue Field(YYTKInterface& e,const RValue& map,const char* key){Map(e,map);Need(e.CallBuiltin("ds_map_exists",{map,RValue(key)}).ToBoolean());return e.CallBuiltin("ds_map_find_value",{map,RValue(key)});}
@@ -270,7 +270,7 @@ bool Equal(const RValue& a,const RValue& b){
 }
 std::optional<Frame> Read(YYTKInterface& e,DWORD engineThread,std::int64_t controller,const clientworld::Snapshot& world,std::uint64_t ordinal,const char*& stage)noexcept{try{
  stage="controller";
- Need(engineThread&&engineThread==GetCurrentThreadId()&&clientworld::Validate(world));auto self=Control(e,controller,world);
+ Need(engineThread&&engineThread==GetCurrentThreadId()&&clientworld::Validate(world));auto self=Control(e,controller,world.clock);
  Frame f;f.world=world;
  const auto count=static_cast<unsigned>(world.companies.size());
  const auto selected=static_cast<unsigned>((ordinal/Pages)%(count+CommodityCount));
@@ -349,18 +349,20 @@ std::optional<Frame> Read(YYTKInterface& e,DWORD engineThread,std::int64_t contr
  stage="deposit_offers";
  for(unsigned i=0;i<f.bank.depositFactors.size();++i)
   f.bank.depositFactors[i]=Number(Member(e,self,DepositOffers[i]));
- stage="validation";Control(e,controller,world);Need(Valid(f));stage="encoding";return f;
+ stage="validation";Control(e,controller,world.clock);Need(Valid(f));stage="encoding";return f;
  }catch(...){return {};}}
-bool NativeMirror::Apply(YYTKInterface& e,std::int64_t controller,const Frame& f)noexcept{
+bool NativeMirror::Apply(YYTKInterface& e,std::int64_t controller,const Frame& f,const clientworld::Clock& guestClock)noexcept{
  std::vector<Write> plan;std::size_t attempted=0;try{
  stage_="data";Need(thread_&&thread_==GetCurrentThreadId()&&!faulted_&&assembler_.Merge(f));
  // Merge validates the frame. If preflight fails after a page is merged,
  // force a full repair on retry. Incomplete and absent slots stay unset.
  const auto previous=installed_;installed_={};
- stage_="controller";auto self=Control(e,controller,f.world);
+ stage_="controller";auto self=Control(e,controller,guestClock);
  auto nextInstalled=installed_;
  const auto count=static_cast<unsigned>(f.world.companies.size());
- const double today=std::floor(f.world.clock.nativeDateTime);
+ // ApplyHost installed the engine-verified guest clock. The authenticated
+ // chart frame still carries the original host timestamp and anchors.
+ const double today=std::floor(guestClock.nativeDate);
  auto prepare=[&](const char* name,unsigned capacity,unsigned base){
  auto chart=Member(e,self,name),series=Field(e,chart,"series");List(e,series,capacity);
  bool changed=false;
@@ -382,7 +384,9 @@ bool NativeMirror::Apply(YYTKInterface& e,std::int64_t controller,const Frame& f
   auto native=SeriesAt(e,chart,series,s.slot-base);const auto day=Number(native.day);
   // A replacement issuer can reuse a slot on the same day. Install its own
   // complete history before switching to incremental page and tail repairs.
-  const bool full=previous[s.slot]!=s.generation||day!=history.day;
+  const auto localDay=LocalSeriesDay(history.day,f.world.clock,guestClock);
+  Need(localDay>=-1&&localDay<=4000000);
+  const bool full=previous[s.slot]!=s.generation||day!=localDay;
   VisitRepairSamples(full,s.slot,f.page,[&](unsigned i){
    auto before=Point(e,native.data,i);
    if(Number(before)!=history.values[i]){
@@ -390,7 +394,7 @@ bool NativeMirror::Apply(YYTKInterface& e,std::int64_t controller,const Frame& f
     changed=true;
    }
   });
-  if(day!=history.day){plan.push_back({Target::Map,native.map,RValue("day"),native.day,RValue(history.day)});changed=true;}nextInstalled[s.slot]=s.generation;}
+  if(day!=localDay){plan.push_back({Target::Map,native.map,RValue("day"),native.day,RValue(localDay)});changed=true;}nextInstalled[s.slot]=s.generation;}
  if(changed){auto dirty=Field(e,chart,"dirty");Need(dirty.m_Kind==VALUE_BOOL);if(!dirty.ToBoolean())plan.push_back({Target::Map,chart,RValue("dirty"),dirty,RValue(true)});}
  };
  stage_="history_preflight";prepare("chartCompany",clientworld::MaxCompanies,0);
@@ -419,7 +423,7 @@ bool NativeMirror::Apply(YYTKInterface& e,std::int64_t controller,const Frame& f
   quote("mikkei_level",m.level);
   quote("mikkei_divisor",m.divisor);
   stage_="index_history";
-  if(m.dailyIndex)VisitIndexWeek(e,f.world.clock.nativeDateTime,[&](const RValue& entry,unsigned age,const RValue& before){
+  if(m.dailyIndex)VisitIndexWeek(e,guestClock.nativeDateTime,[&](const RValue& entry,unsigned age,const RValue& before){
    const double value=(*m.dailyIndex)[age];
    if(value>0&&Number(before)!=value)
     plan.push_back({Target::StructField,entry,RValue("lvl"),before,RValue(value)});
@@ -496,8 +500,8 @@ bool NativeMirror::Apply(YYTKInterface& e,std::int64_t controller,const Frame& f
   if(Number(before)!=f.bank.depositFactors[i])
    plan.push_back({Target::DepositOffer,self,RValue(DepositOffers[i]),before,RValue(f.bank.depositFactors[i])});
  }
- stage_="target_preflight";Control(e,controller,f.world);for(const auto& w:plan)Need(Equal(Get(e,w),w.before));
- stage_="write";for(const auto& w:plan){++attempted;Set(e,w,false);}stage_="readback";for(const auto& w:plan)Need(Equal(Get(e,w),w.after));Control(e,controller,f.world);installed_=nextInstalled;previousCount_=count;previousDay_=today;stage_="complete";return true;
+ stage_="target_preflight";Control(e,controller,guestClock);for(const auto& w:plan)Need(Equal(Get(e,w),w.before));
+ stage_="write";for(const auto& w:plan){++attempted;Set(e,w,false);}stage_="readback";for(const auto& w:plan)Need(Equal(Get(e,w),w.after));Control(e,controller,guestClock);installed_=nextInstalled;previousCount_=count;previousDay_=today;stage_="complete";return true;
  }catch(...){if(attempted){bool okay=true;for(auto i=attempted;i>0;--i)try{Set(e,plan[i-1],true);}catch(...){okay=false;}for(std::size_t i=0;i<attempted;++i)try{if(!Equal(Get(e,plan[i]),plan[i].before))okay=false;}catch(...){okay=false;}faulted_=true;stage_=okay?"rolled_back":"rollback_failed";}return false;}
 }
 void NativeMirror::Reset()noexcept{assembler_.Reset();installed_={};previousCount_=CommodityBase;previousDay_=-1;faulted_=false;stage_="idle";}

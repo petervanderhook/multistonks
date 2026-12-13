@@ -31,6 +31,12 @@ struct Page {
     unsigned slot=0,offset=0;std::vector<double> values;
     bool operator==(const Page&)const=default;
 };
+// Series anchors are integral native dates. Keep the assembler in host days,
+// but install each point at the same age relative to the guest's controller.
+// Preserve -1, the engine's uninitialized chart sentinel.
+inline double LocalSeriesDay(double day,const clientworld::Clock& host,const clientworld::Clock& guest)noexcept{
+    return day<0?day:day+(std::floor(guest.nativeDate)-std::floor(host.nativeDate));
+}
 // Validated frames carry one historical page and two current samples per
 // issuer. Revisit the whole chart on first install or a changed native anchor.
 template<class Visit>
@@ -248,7 +254,7 @@ public:
         pending.Transfer(context,firstSequence,assembler_);
     }
     bool BindEngineThread(DWORD)noexcept;
-    bool Apply(YYTK::YYTKInterface&,std::int64_t controller,const Frame&)noexcept;
+    bool Apply(YYTK::YYTKInterface&,std::int64_t controller,const Frame&,const clientworld::Clock& guestClock)noexcept;
     // A successful Apply can still be waiting on historical pages. Only
     // count series actually installed and read back for this generation.
     bool HistoryInstalled(const Frame& frame)const noexcept{

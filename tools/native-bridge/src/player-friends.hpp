@@ -5,6 +5,7 @@
 #include "../gameplay/action-json.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <deque>
 #include <optional>
 #include <stdexcept>
@@ -17,10 +18,14 @@ using Tick=std::uint64_t;
 constexpr unsigned Limit=stonks::PlayerCapacity;
 constexpr std::size_t RequestBytes=512;
 constexpr Tick ProfileLifetime=10000;
+constexpr unsigned BoardCount=5,Places=3,HistoryDays=365,HistoryChunk=96;
 struct Profile {
     std::string name;
     std::optional<std::int64_t> assets;
     Tick received=0;
+    // Explicit reports for homes, cars, art, cash, and net worth. Never
+    // populate Forum values from a friend's private Fortune field.
+    std::array<std::optional<std::int64_t>,BoardCount> scores{};
 };
 // actionjson already verifies UTF-8. Exclude control and direction override
 // characters so a name cannot create a second row or reorder its status.
@@ -49,6 +54,12 @@ inline std::string QuotedName(std::string_view name){
 inline bool IsPhone(std::string_view op){return op=="dial"||op=="answer"||op=="hangup";}
 constexpr std::string_view Poll=R"({"kind":"friends","op":"list"})";
 constexpr std::string_view Unavailable=R"({"code":"unavailable","you":0,"rows":[]})";
+struct DirectoryView {
+    unsigned page=0; // old clients request a physical page of slots
+    std::optional<unsigned> start;
+    unsigned board=0,focus=0,age=0;
+    bool onlineOnly=false;
+};
 struct Request {
     std::string op;
     unsigned slot=0;
@@ -56,7 +67,7 @@ struct Request {
     Profile profile{};
     std::string message{};
     std::optional<Tick> after{};
-    unsigned page=0;
+    DirectoryView view{};
 };
 inline std::optional<Request> Parse(std::string_view text) {
     namespace json=gameplay::actionjson;
@@ -76,27 +87,71 @@ inline std::optional<Request> Parse(std::string_view text) {
         return result;
     }
     if(*op=="list"){
+        Request result{"list"};
+        auto yen=[&](const char* key,const char* sign,std::optional<std::int64_t>& target){
+            if(!obj->contains(key)&&!obj->contains(sign))return true;
+            auto value=json::Integer(*obj,key),negative=json::Integer(*obj,sign);
+            if(!value||*value>1000000000000000ULL||!negative||*negative>1)return false;
+            auto magnitude=static_cast<std::int64_t>(*value);
+            target=*negative?-magnitude:magnitude;
+            obj->erase(key);obj->erase(sign);
+            return true;
+        };
+        if(obj->contains("start")){
+            auto start=json::Integer(*obj,"start");
+            if(!start||*start>=Limit||obj->contains("page"))return {};
+            result.view.start=static_cast<unsigned>(*start);
+            obj->erase("start");
+            if(json::ExactKeys(*obj,{"kind","op"}))return result;
+            if(obj->contains("board")){
+                auto board=json::Integer(*obj,"board");
+                if(!board||*board<1||*board>BoardCount||obj->contains("after"))return {};
+                result.view.board=static_cast<unsigned>(*board);
+                obj->erase("board");
+                if(*board==5){
+                    if(obj->contains("focus")){
+                        auto focus=json::Integer(*obj,"focus");
+                        if(!focus||!*focus||*focus>Limit)return {};
+                        result.view.focus=static_cast<unsigned>(*focus);
+                        obj->erase("focus");
+                    }
+                    if(obj->contains("age")){
+                        auto age=json::Integer(*obj,"age");
+                        if(!age||*age>=HistoryDays)return {};
+                        result.view.age=static_cast<unsigned>(*age);
+                        obj->erase("age");
+                    }
+                }
+            }
+            constexpr const char* collections[]={"homes","cars","art"};
+            for(unsigned i=0;i<3;++i){
+                auto key=collections[i];
+                if(!obj->contains(key))continue;
+                auto count=json::Integer(*obj,key);
+                if(!count||*count>10000)return {};
+                result.profile.scores[i]=static_cast<std::int64_t>(*count);
+                obj->erase(key);
+            }
+            if(!yen("cash","cashNeg",result.profile.scores[3])
+                ||!yen("worth","worthNeg",result.profile.scores[4]))return {};
+        }
         const auto name=json::String(*obj,"name");
         if(!name||!Displayable(*name))return {};
-        Request result{"list"};
         result.profile.name=*name;
         if(obj->contains("page")){
             auto page=json::Integer(*obj,"page");
             if(!page||*page>=(Limit+RosterPageSize-1)/RosterPageSize)return {};
-            result.page=static_cast<unsigned>(*page);
+            result.view.page=static_cast<unsigned>(*page);
             obj->erase("page");
         }
         if(obj->contains("after")){
             result.after=json::Integer(*obj,"after");
             if(!result.after)return {};
+            result.view.onlineOnly=true;
             obj->erase("after");
         }
-        if(json::ExactKeys(*obj,{"kind","op","name"}))return result;
-        if(!json::ExactKeys(*obj,{"kind","op","name","amount","negative"}))return {};
-        auto amount=json::Integer(*obj,"amount"),negative=json::Integer(*obj,"negative");
-        if(!amount||*amount>1000000000000000ULL||!negative||*negative>1)return {};
-        auto yen=static_cast<std::int64_t>(*amount);
-        result.profile.assets=*negative?-yen:yen;
+        if(!yen("amount","negative",result.profile.assets)
+            ||!json::ExactKeys(*obj,{"kind","op","name"}))return {};
         return result;
     }
     if(!json::ExactKeys(*obj,{"kind","op","slot","token"}))return {};
@@ -195,7 +250,7 @@ class Roster {
         void ClearRequest(){from=0;until=0;++token;}
     };
     std::vector<std::array<Pair,Limit>> pairs{Limit};
-    std::array<unsigned,Limit> pages{};
+    std::array<DirectoryView,Limit> views{};
     Switchboard phone;
     // The channel is scoped to this live world. Keep only bounded, plain-text
     // scrollback, separate from save files, receipts and friend-only balances.
@@ -208,9 +263,12 @@ class Roster {
         if(now<nextPost[me])return "wait";
         nextPost[me]=now+750;
         const auto id=++lastPost;
+        using namespace std::chrono;
+        const year_month_day date{sys_days{1899y/12/30}+days{static_cast<int>(civilDay)}};
         chat.push_back({id,"{\"id\":"+std::to_string(id)+",\"slot\":"+std::to_string(me+1)
             +",\"minute\":"+std::to_string(gameSeconds/60%1440)+",\"name\":"+QuotedName(profiles[me].name)
-            +",\"text\":"+QuotedName(request.message)+"}"});
+            +",\"text\":"+QuotedName(request.message)+",\"year\":"+std::to_string(int(date.year()))
+            +",\"month\":"+std::to_string(unsigned(date.month()))+",\"day\":"+std::to_string(unsigned(date.day()))+"}"});
         if(chat.size()>32)chat.pop_front();
         return "posted";
     }
@@ -219,25 +277,52 @@ class Roster {
         bool first=true;
         for(const auto& post:chat){
             if(post.id<=after)continue;
-            if(json.size()+post.json.size()+3>4096)break;
+            if(json.size()+post.json.size()+3>gameplay::actionjson::MaxBytes)break;
             if(!first)json+=",";
             json+=post.json;
             first=false;
         }
         json+="]";
     }
-    Tick gameSeconds=0;
+    Tick gameSeconds=0,civilDay=0;
     std::array<Tick,Limit> online{};
     std::array<Profile,Limit> profiles{};
+    // Session-only history, allocated on first report. Absolute day tags
+    // distinguish a missing observation from both zero and a previous year.
+    struct Daily {Tick dayPlusOne=0;std::int64_t yen=0;};
+    struct History {
+        std::string name;
+        Tick incarnation=0;
+        std::vector<Daily> days;
+    };
+    std::array<History,Limit> history{};
+    void Observe(ledger::ReceiptStore& store,unsigned me){
+        auto& profile=profiles[me];
+        auto& series=history[me];
+        if(profile.name.empty())return; // reconnect and pre-creation polls
+        if(profile.name!=series.name)series={};
+        if(!profile.scores[4])return;
+        const auto grant=store.ReadCharacter(players[me]);
+        if(grant&&grant->retired){series={};profile={};return;}
+        const auto incarnation=grant?grant->incarnation:0;
+        if(series.incarnation!=incarnation)series={};
+        series.name=profile.name;
+        series.incarnation=incarnation;
+        if(series.days.empty())series.days.resize(HistoryDays);
+        series.days[civilDay%HistoryDays]={civilDay+1,*profile.scores[4]};
+    }
     std::vector<Key> players;
     Key session{};
     Pair& At(unsigned i,unsigned j){return pairs[(std::min)(i,j)][(std::max)(i,j)];}
     void Sync(const std::array<Tick,Limit>& live,Tick now){
         for(unsigned i=0;i<players.size();++i){
-            if(online[i]!=live[i])profiles[i]={};
+            if(online[i]!=live[i]){profiles[i]={};views[i]={};}
             else if(now-profiles[i].received>=ProfileLifetime){
-                if(phone.InCall(i))profiles[i].assets.reset();
-                else profiles[i]={};
+                // Keep an active caller's display name, never stale figures.
+                if(phone.InCall(i)){
+                    profiles[i].assets.reset();
+                    profiles[i].scores={};
+                }else profiles[i]={};
             }
         }
         for(unsigned i=0;i<players.size();++i)for(unsigned j=0;j<i;++j){
@@ -276,8 +361,97 @@ class Roster {
         store.SetFriends(session,players[me],players[other],true);
         p.linked=true;p.linkedAt=now;p.ClearRequest();return "accepted";
     }
+    void AppendRow(std::string& json,unsigned me,unsigned i){
+        const auto& p=At(me,i);
+        const char* state=i==me?"you":p.linked?(online[i]?"friend":"away"):!online[i]?"offline":
+            !p.from?"online":p.from==me+1?"sent":"incoming";
+        json+="{\"state\":\""+std::string(state)+"\",\"token\":"+std::to_string(p.token)
+            +",\"seconds\":"+std::to_string(p.from?p.until-gameSeconds:0);
+        if(views[me].start)json+=",\"slot\":"+std::to_string(i+1);
+        const auto& profile=profiles[i];
+        if(i!=me&&online[i]&&!profile.name.empty()&&!profiles[me].name.empty())json+=phone.View(me,i);
+        if(online[i]&&!profile.name.empty())json+=",\"name\":"+QuotedName(profile.name);
+        if(i!=me&&online[i]&&p.linked&&profile.assets&&profile.received>p.linkedAt)
+            json+=",\"assets\":"+std::to_string(*profile.assets);
+        json+="}";
+    }
+    static unsigned ClampStart(unsigned start,unsigned total){
+        return total>RosterPageSize?(std::min)(start,total-RosterPageSize):0;
+    }
+    // Return at most three one-based slots. Zero denotes an unfilled place.
+    // Slot traversal breaks ties deterministically without publishing anyone
+    // below the podium, even if the requester submits a nonzero offset.
+    using Podium=std::array<unsigned,Places>;
+    Podium Winners(unsigned index)const{
+        Podium slots{};
+        for(unsigned i=0;i<players.size();++i){
+            const auto score=profiles[i].scores[index];
+            if(!online[i]||profiles[i].name.empty()||!score||(index<3&&*score==0))continue;
+            for(unsigned place=0;place<Places;++place){
+                if(slots[place]&&score<=profiles[slots[place]-1].scores[index])continue;
+                for(unsigned shift=Places-1;shift>place;--shift)slots[shift]=slots[shift-1];
+                slots[place]=i+1;
+                break;
+            }
+        }
+        return slots;
+    }
+    void AppendMedals(std::string& json)const{
+        json+=",\"medals\":[";
+        for(unsigned index=0;index<BoardCount;++index){
+            const auto slots=Winners(index);
+            for(unsigned place=0;place<Places;++place){
+                if(index||place)json+=",";
+                json+=std::to_string(slots[place]);
+            }
+        }
+        json+="]";
+    }
+    void AppendHistory(std::string& json,const DirectoryView& view,const Podium& slots)const{
+        // Recheck eligibility on every chunk. A stale focus cannot be used
+        // to read a former winner after they leave the top three.
+        const bool eligible=view.focus&&std::find(slots.begin(),slots.end(),view.focus)!=slots.end();
+        const unsigned slot=eligible?view.focus:slots[0],age=eligible?view.age:0;
+        const auto day=civilDay;
+        const auto& days=history[slot-1].days;
+        json+=",\"focus\":"+std::to_string(slot)+",\"day\":"+std::to_string(day)
+            +",\"age\":"+std::to_string(age)+",\"history\":[";
+        auto keep=json.size();
+        for(unsigned n=age;n<(std::min)(HistoryDays,age+HistoryChunk)&&n<=day;++n){
+            if(n!=age)json+=",";
+            const auto& value=days[(day-n)%HistoryDays];
+            if(value.dayPlusOne==day-n+1){
+                json+=std::to_string(value.yen);
+                keep=json.size();
+            }else json+="\"\"";
+        }
+        json.resize(keep);
+        json+="]";
+    }
+    void AppendBoard(std::string& json,const DirectoryView& view)const{
+        const unsigned index=view.board-1;
+        const auto slots=Winners(index);
+        unsigned total=0;
+        while(total<Places&&slots[total])++total;
+        json+=",\"board\":"+std::to_string(view.board)+",\"rankTotal\":"+std::to_string(total)
+            +",\"rankOffset\":0,\"leaders\":[";
+        for(unsigned row=0;row<total;++row){
+            const auto i=slots[row]-1;
+            if(row)json+=",";
+            json+="{\"slot\":"+std::to_string(slots[row])+",\"name\":"+QuotedName(profiles[i].name)
+                +",\"count\":"+std::to_string(*profiles[i].scores[index])+"}";
+        }
+        json+="]";
+        if(view.board==5&&total)AppendHistory(json,view,slots);
+    }
 public:
-    void SetGameSeconds(Tick seconds){gameSeconds=(std::max)(gameSeconds,seconds);phone.SetGameSeconds(gameSeconds);}
+    void SetGameSeconds(Tick seconds,int hostDay=0){
+        gameSeconds=(std::max)(gameSeconds,seconds);
+        phone.SetGameSeconds(gameSeconds);
+        // The native serial includes a timezone and intraday progress. The
+        // host's displayed year/month/day owns chat dates and daily reports.
+        civilDay=hostDay>0?static_cast<Tick>(hostDay):gameSeconds/86400;
+    }
     voice::Routes VoiceRoutes()const{return phone.Routes(online);}
     void Open(ledger::ReceiptStore& store,const Key& world,const std::vector<Key>& roster){
         Roster fresh;
@@ -311,9 +485,10 @@ public:
         if(request.op=="list"){
             // The authenticated owner supplies native Fortune. Do not keep
             // a reported balance when nobody is allowed to receive it.
-            pages[me]=request.page;
+            views[me]=request.view;
             profiles[me]=request.profile;
             profiles[me].received=now;
+            Observe(store,me);
             if(profiles[me].name.empty())phone.Sync(me,false,false);
         }
         for(unsigned i=0;i<players.size();++i)if(profiles[i].assets){
@@ -321,38 +496,53 @@ public:
             for(unsigned j=0;j<players.size();++j)if(i!=j&&live[j]&&At(i,j).linked)visible=true;
             if(!visible)profiles[i].assets.reset();
         }
-        // Limit each poll to one page. Surface a ringing call immediately
-        // even if its caller is on another page. Actions use absolute slots.
-        const unsigned total=static_cast<unsigned>(players.size());
-        const unsigned requested=phone.InCall(me)?phone.PeerSlot(me)/RosterPageSize:pages[me];
-        const unsigned first=(std::min)(requested,(total-1)/RosterPageSize)*RosterPageSize;
+        const auto& view=views[me];
+        std::array<unsigned,Limit> slots{};
+        unsigned total=0,incoming=0;
+        bool share=false;
+        for(unsigned i=0;i<players.size();++i){
+            const auto& p=At(me,i);
+            if(view.start){
+                const bool present=live[i]&&!profiles[i].name.empty();
+                const bool away=!live[i]&&p.linked&&!view.onlineOnly;
+                if(!present&&!away)continue;
+            }
+            slots[total++]=i;
+            if(i==me)continue;
+            if(p.from&&p.from!=me+1)++incoming;
+            if(live[i]&&p.linked)share=true;
+        }
+        // Legacy clients rely on the page containing the caller. Compact
+        // clients receive a separate call so their scroll position is stable.
+        unsigned first=0;
+        if(!view.start){
+            const unsigned requested=phone.InCall(me)?phone.PeerSlot(me)/RosterPageSize:view.page;
+            first=(std::min)(requested,(total-1)/RosterPageSize)*RosterPageSize;
+        }else if(!view.board)first=ClampStart(*view.start,total);
         auto json=std::string("{\"code\":\"")+std::string(code)+"\",\"you\":"+std::to_string(me+1)+",\"rows\":[";
-        for(unsigned i=first;i<(std::min)(total,first+RosterPageSize);++i){
-            auto& p=At(me,i);
-            const char* state=i==me?"you":p.linked?(live[i]?"friend":"away"):!live[i]?"offline":
-                !p.from?"online":p.from==me+1?"sent":"incoming";
-            if(i!=first)json+=",";
-            json+="{\"state\":\""+std::string(state)+"\",\"token\":"+std::to_string(p.token)
-                +",\"seconds\":"+std::to_string(p.from?p.until-gameSeconds:0);
-            const auto& profile=profiles[i];
-            if(i!=me&&live[i]&&!profile.name.empty()&&!profiles[me].name.empty())json+=phone.View(me,i);
-            if(live[i]&&!profile.name.empty())json+=",\"name\":"+QuotedName(profile.name);
-            if(i!=me&&live[i]&&p.linked&&profile.assets&&profile.received>p.linkedAt)
-                json+=",\"assets\":"+std::to_string(*profile.assets);
-            json+="}";
+        // One set of eight rows per response keeps even fully escaped names
+        // within the transport envelope. Ranking polls replace contact rows.
+        if(!view.board)for(unsigned row=first;row<(std::min)(total,first+RosterPageSize);++row){
+            if(row!=first)json+=",";
+            AppendRow(json,me,slots[row]);
         }
         json+="]";
-        if(total>RosterPageSize){
-            unsigned incoming=0;bool share=false;
-            for(unsigned i=0;i<total;++i)if(i!=me){
-                const auto& p=At(me,i);
-                if(p.from&&p.from!=me+1)++incoming;
-                if(live[i]&&p.linked)share=true;
-            }
+        if(view.start||request.op=="list")json+=",\"directory\":1";
+        if(view.start||total>RosterPageSize){
             json+=",\"offset\":"+std::to_string(first)+",\"total\":"+std::to_string(total)
                 +",\"incoming\":"+std::to_string(incoming)+",\"share\":"+(share?"true":"false");
         }
+        if(view.start){
+            json+=",\"compact\":true";
+            if(phone.InCall(me)){
+                json+=",\"call\":";
+                AppendRow(json,me,phone.PeerSlot(me));
+            }
+            if(view.board)AppendBoard(json,view);
+            else AppendMedals(json);
+        }
         if(request.after&&!profiles[me].name.empty())AppendChat(json,*request.after);
+        if(json.size()+1>gameplay::actionjson::MaxBytes)return std::string(Unavailable);
         return json+"}";
     }
 };

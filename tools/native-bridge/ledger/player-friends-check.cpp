@@ -25,6 +25,23 @@ int wmain(int argc,wchar_t** argv){
         R"({"kind":"friends","op":"list","name":"Mio","amount":3,"negative":2})",
         R"({"kind":"friends","op":"list","name":"Mio","amount":1000000000000001,"negative":0})",
         R"({"kind":"friends","op":"list","name":"Mio","player":2})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":200})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"page":0})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":0})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":6})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":3,"focus":1})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":5,"focus":201})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":5,"age":365})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"art":10001})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"cash":1000000000000001,"cashNeg":0})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"cashNeg":0})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"worth":1,"worthNeg":2})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"worth":0})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":1,"after":0})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"cars":10001})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"homes":"1"})",
+        R"({"kind":"friends","op":"list","name":"Mio","homes":2})",
+        R"({"kind":"friends","op":"list","start":0,"cars":1})",
         R"({"kind":"friends","op":"ask","slot":201,"token":2})",
         R"({"kind":"friends","op":"ask","slot":2,"token":0})",
         R"({"kind":"friends","op":"accept","slot":1,"token":2,"player":1})",
@@ -37,7 +54,9 @@ int wmain(int argc,wchar_t** argv){
         for(auto p:players)assert(store.AddActor(p,"{}")==ledger::ResultCode::Committed);
         auto rev=store.WorldRevision();
         {
-            Roster room;room.Open(store,world,players);room.SetGameSeconds(3600);
+            Roster room;room.Open(store,world,players);
+            // UTC serial has crossed into March, host calendar is still Feb 29.
+            room.SetGameSeconds(29281ULL*86400+3600,29280);
             auto say=Parse(R"({"kind":"friends","op":"chat","text":"hello \"MEC\"","after":0})");
             auto read=Parse(R"({"kind":"friends","op":"list","name":"Kai","after":0})");
             assert(say&&read);
@@ -54,6 +73,7 @@ int wmain(int argc,wchar_t** argv){
             auto lines=poll(5);
             const std::string expectedLine=R"msg("id":1,"slot":1,"minute":60,"name":"Mio \"A\"","text":"hello \"MEC\"")msg";
             assert(lines.find(expectedLine)!=std::string::npos);
+            assert(lines.find(R"("year":1980,"month":2,"day":29)")!=std::string::npos);
             assert(lines.find("1234567")==std::string::npos);
             read->after=1;assert(poll(6).find("hello")==std::string::npos);
             for(int i=1;i<=32;++i){
@@ -198,6 +218,134 @@ int wmain(int argc,wchar_t** argv){
         assert(last.find(R"("you":200)")!=std::string::npos);
         assert(r.Reply(store,world,a,7,live,{"ask",200,2},12002).find("sent")!=std::string::npos);
         assert(r.Reply(store,world,players.back(),200,live,*lastPage,12003).find(R"("incoming":1)")!=std::string::npos);
+        {
+            auto empty=Parse(R"({"kind":"friends","op":"list","start":0})");
+            auto contacts=Parse(R"({"kind":"friends","op":"list","name":"Mio","start":0,"homes":7,"cars":0,"amount":1234567,"negative":0})");
+            auto homes=Parse(R"({"kind":"friends","op":"list","name":"Kai","start":199,"board":1,"homes":3,"cars":2})");
+            auto cars=Parse(R"({"kind":"friends","op":"list","name":"Kai","start":0,"board":2,"homes":3,"cars":2})");
+            auto chat=Parse(R"({"kind":"friends","op":"list","name":"Mio","start":0,"after":0})");
+            assert(empty&&contacts&&homes&&cars&&chat);
+            auto has=[](const std::string& s,const char* sub){return s.find(sub)!=s.npos;};
+            auto call=[&](unsigned slot,const Request& q,Tick now=13000){
+                auto who=players.at(slot-1);
+                auto peer=std::find_if(live.begin(),live.end(),[&](const auto& p){return p.identity==who;});
+                assert(peer!=live.end());
+                const auto s=r.Reply(store,world,who,peer->connectionGeneration,live,q,now);
+                assert(s!=Unavailable&&s.size()<=4096);
+                return s;
+            };
+            r.Open(store,world,players);
+            r.SetGameSeconds(3600);
+            const auto legacy=call(1,{"list"});
+            assert(has(legacy,R"("directory":1)")&&!has(legacy,"compact"));
+            const auto none=call(1,*empty);
+            assert(has(none,R"("rows":[])")&&has(none,R"("offset":0,"total":0)")&&has(none,R"("compact":true)"));
+            assert(has(call(1,*contacts),R"("offset":0,"total":1)"));
+            auto sparse=call(200,*homes);
+            assert(has(sparse,R"("rows":[])")&&has(sparse,R"("rankTotal":2,"rankOffset":0)"));
+            assert(has(sparse,R"("leaders":[{"slot":1,"name":"Mio","count":7},{"slot":200,"name":"Kai","count":3}])"));
+            assert(!has(sparse,"assets")&&!has(sparse,"1234567"));
+            assert(has(call(200,*cars),R"("leaders":[{"slot":200,"name":"Kai","count":2}])"));
+            assert(has(call(1,*contacts),R"("slot":200,)"));
+            for(unsigned slot=3;slot<=10;++slot)call(slot,*contacts);
+            auto scrolled=*contacts;
+            scrolled.view.start=1;
+            const auto first=call(1,scrolled);
+            assert(has(first,R"("offset":1,"total":10)")&&has(first,R"("slot":3,)")&&!has(first,R"("slot":200,)"));
+            assert(has(call(200,{"dial",1,3}),R"("phone":"dialing")"));
+            const auto ringing=call(1,scrolled);
+            assert(has(ringing,R"("offset":1,"total":10)")&&has(ringing,R"("call":{)")&&has(ringing,R"("slot":200,"phone":"ringing")"));
+            const auto ranked=call(200,*homes);
+            assert(has(ranked,R"("rankTotal":3,"rankOffset":0,"leaders":[{"slot":1,)"));
+            assert(!has(ranked,R"("slot":200,)")&&!has(ranked,R"("slot":5,)"));
+            assert(has(ranked,R"("slot":1,"phone":"dialing")")&&!has(ranked,"assets"));
+            assert(has(call(1,{"hangup",200,4}),R"("code":"ended")"));
+            auto tail=call(1,*homes);
+            assert(!has(tail,R"("call":)"));
+            // Only Contacts include offline friends. Chat is a list of online characters.
+            const auto friendPeer=live[2];
+            assert(friendPeer.identity==b);
+            live.erase(live.begin()+2);
+            assert(has(call(1,*contacts),R"("state":"away")"));
+            assert(!has(call(1,*chat),R"("state":"away")"));
+            live.push_back(friendPeer);
+            assert(has(call(1,*contacts,23001),R"("total":1,)"));
+            assert(has(call(200,*cars,23002),R"("rankTotal":1,)"));
+            // Adversarially long escaped names and chat with every slot occupied.
+            auto escaped=*contacts;
+            escaped.profile.name=std::string(96,'"');
+            for(unsigned slot=1;slot<=200;++slot)call(slot,escaped,23003);
+            auto post=Request{"chat"};
+            post.message=std::string(72,'\\');
+            post.after=0;
+            assert(has(call(1,post,23004),R"("posted")"));
+            auto lastRows=*chat;
+            lastRows.view.start=199;
+            auto full=call(1,lastRows,23005);
+            assert(has(full,R"("offset":192,"total":200)")&&has(full,R"("slot":200,)")&&has(full,R"("chat":[{"id":1,)"));
+            assert(has(call(200,*homes,23006),R"("rankTotal":3,"rankOffset":0,)"));
+
+            // Non-reporting and legacy clients cannot contribute friend-only
+            // balances to the public boards. Changing start cannot expose #4.
+            r.Open(store,world,players);
+            const auto day=[&](int d){r.SetGameSeconds((d+1)*86400+10,d);};
+            day(100);
+            auto watch=Parse(R"({"kind":"friends","op":"list","name":"Viewer","start":199,"board":5,"focus":200,"age":0})");
+            auto richest=Parse(R"({"kind":"friends","op":"list","name":"Aya","start":0,"board":5,"focus":200,"age":0,"homes":1,"cars":2,"art":3,"cash":7,"cashNeg":1,"worth":42,"worthNeg":0,"amount":777777,"negative":0})");
+            auto poor=Parse(R"({"kind":"friends","op":"list","name":"Ben","start":0,"art":5,"cash":0,"cashNeg":0,"worth":99,"worthNeg":1})");
+            assert(watch&&richest&&poor);
+            call(200,*report);
+            auto blank=call(3,*watch);
+            assert(has(blank,R"("rankTotal":0)")&&!has(blank,"history")&&!has(blank,"focus"));
+            call(200,*richest);
+            richest->profile.scores[4]=43;
+            call(200,*richest);
+            day(102);
+            richest->profile.scores[4]=0;
+            call(200,*richest);
+            call(4,*poor);
+            auto survey=call(3,*watch);
+            assert(has(survey,R"("focus":200,"day":102,"age":0,"history":[0,"",43])"));
+            assert(!has(survey,"777777")&&!has(survey,"1234567"));
+            assert(has(survey,R"("slot":4,"name":"Ben","count":-99)"));
+            auto art=*watch;
+            art.view={};art.view.start=0;art.view.board=3;
+            assert(has(call(3,art),R"("leaders":[{"slot":4,"name":"Ben","count":5},{"slot":200,"name":"Aya","count":3}])"));
+            art.view.board=4;
+            assert(has(call(3,art),R"("leaders":[{"slot":4,"name":"Ben","count":0},{"slot":200,"name":"Aya","count":-7}])"));
+            assert(has(call(3,*chat),R"("medals":[200,0,0,200,0,0,4,200,0,4,200,0,200,4,0])"));
+            watch->view.age=1;
+            assert(has(call(3,*watch),R"("age":1,"history":["",43])"));
+            // Same character reconnects before the next daily observation.
+            auto lastPeer=std::find_if(live.begin(),live.end(),[&](const auto& p){return p.identity==players.back();});
+            assert(lastPeer!=live.end());
+            ++lastPeer->connectionGeneration;
+            call(200,*richest);
+            assert(has(call(3,*watch),R"("age":1,"history":["",43])"));
+            poor->profile.scores[4]=17;
+            for(unsigned slot=4;slot<=6;++slot)call(slot,*poor);
+            auto demoted=call(3,*watch);
+            assert(has(demoted,R"("focus":4,"day":102,"age":0,"history":[17])")&&!has(demoted,"Aya"));
+            richest->profile.name="New";
+            richest->profile.scores[4]=99;
+            call(200,*richest);
+            assert(has(call(3,*watch),R"("age":1,"history":[])"));
+            // A full chunk with worst-case numbers and names stays bounded,
+            // and historical ages cannot wrap into a previous year.
+            richest->profile.name=std::string(96,'"');
+            richest->profile.scores[4]=-1000000000000000LL;
+            for(unsigned slot=4;slot<=6;++slot)call(slot,*empty);
+            for(int d=103;d<=198;++d){day(d);call(200,*richest);}
+            watch->view.age=0;
+            auto sample=call(3,*watch);
+            auto start=sample.find(R"("history":[)");
+            assert(start!=sample.npos&&std::count(sample.begin()+start,sample.end(),',')==95);
+            day(467);
+            watch->view.age=364;
+            assert(has(call(3,*watch),R"("age":364,"history":[-1000000000000000])"));
+            day(563);
+            assert(has(call(3,*watch),R"("age":364,"history":[])"));
+        }
         Key otherWorld{10};
         assert(store.BeginSession(otherWorld)==ledger::ResultCode::Committed);
         assert(!store.Friends(otherWorld,a,b));
@@ -205,5 +353,27 @@ int wmain(int argc,wchar_t** argv){
         try{store.SetFriends(world,a,b,false);}catch(...){blocked=true;}
         assert(blocked);
     }
-    std::cout<<"Call and friendship lifecycle, scoping, stale responses, expiry and persistent pairs passed\n";
+    {
+        // Never splice two lives together, even if the player reuses a name
+        // and the next poll comes after both retirement and replacement.
+        ledger::ReceiptStore store(root/L"new-life.sqlite");
+        Key id{99};
+        assert(store.BeginSession(world)==ledger::ResultCode::Committed);
+        assert(store.AddActor(a,R"({"state":"uninitialized"})")==ledger::ResultCode::Committed);
+        assert(store.ConfigureOnboarding(world,{id,{1980,1,1},750000})==ledger::ResultCode::Committed);
+        const auto state=[](Tick){return std::string("{}");};
+        auto selection=ledger::Fingerprint("same name");
+        assert(store.InitializeCharacter({world,a,id,1,0,0,selection},state).code==ledger::ResultCode::Committed);
+        auto q=Parse(R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":5,"worth":400,"worthNeg":0})");
+        assert(q);
+        Roster room;room.Open(store,world,{a});room.SetGameSeconds(29222ULL*86400,29221);
+        const std::vector<Peer> only{{a,7}};
+        assert(room.Reply(store,world,a,7,only,*q,1).find(R"("history":[400])")!=std::string::npos);
+        assert(store.RetireCharacter({world,a,2,ledger::Fingerprint("retire")},1,1,"{}").code==ledger::ResultCode::Committed);
+        assert(store.InitializeCharacter({world,a,id,3,1,2,selection},state).code==ledger::ResultCode::Committed);
+        room.SetGameSeconds(29223ULL*86400,29222);
+        q->profile.scores[4]=55;
+        assert(room.Reply(store,world,a,7,only,*q,2).find(R"("history":[55])")!=std::string::npos);
+    }
+    std::cout<<"Call and friendship lifecycle, compact roster, IRC dates, podiums, and daily history passed\n";
 }

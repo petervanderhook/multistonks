@@ -28,7 +28,12 @@ struct JoinBootstrap {
     NativeClientPermit permit;
     bool operator==(const JoinBootstrap&)const=default;
 };
-struct NativePublicWorld {std::uint64_t revision=0;std::string json;std::uint64_t gameSeconds=0;};
+struct NativePublicWorld {
+    std::uint64_t revision=0;
+    std::string json;
+    std::uint64_t gameSeconds=0;
+    int civilDay=0; // host display calendar, separate from elapsed clock and wire snapshot
+};
 struct SavedPlayerContext {SessionApplicationKey world{},player{};};
 enum class SavedPlayerJoin {Unavailable,Started,Rejected};
 // Private local supervisor data only. Never serialized in world DATA or GML.

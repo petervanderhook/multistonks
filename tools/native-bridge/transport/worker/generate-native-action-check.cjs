@@ -52,7 +52,7 @@ struct Fixture {
  FakeWorker worker;std::uint64_t localPendingAction=0,lastSubmittedAction=0,bootstrapPendingAction=0,nativePendingAction=0,localPendingGeneration=0;
  std::optional<JoinBootstrap> nativePendingSource;std::optional<NativeActionResult> nativeActionResult;net::SessionId localPendingSession{};
  bool bootstrapRefreshRequested=false,bootstrapWaitingForWorld=true,bootstrapClearPending=false;
- std::optional<net::Event> pendingNativeWorld;std::uint64_t deliveredNativeWorld=0,publishedNativeWorld=0,hostGameSeconds=0;bool firstNativeWorldReported=false;
+ std::optional<net::Event> pendingNativeWorld;std::uint64_t deliveredNativeWorld=0,publishedNativeWorld=0,hostGameSeconds=0;int hostCivilDay=0;bool firstNativeWorldReported=false;
  detail::NativeWorldQueue<net::Event> orderedNativeWorlds;
  dayhistory::Archive publicDays;
  std::map<net::Identity,dayhistory::Archive> historyViews;

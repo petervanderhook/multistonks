@@ -5009,7 +5009,8 @@ std::optional<stonks::game::NativePublicWorld> ProduceNativeWorld(){
     if(extension){encoded=extension;++nativeCompanyChartPage;if(chartsUnavailable)Log("company_charts host_capture_recovered=1");chartsUnavailable=false;}
     else if(!chartsUnavailable){Log(std::string("company_charts host_capture_unavailable=1 shared_world_continues=1 stage=")+captureStage);chartsUnavailable=true;}
     return stonks::game::NativePublicWorld{frame->sequence,std::move(*encoded),
-        static_cast<std::uint64_t>(std::floor(frame->clock.nativeDateTime*86400.0+frame->clock.timer*864.0+0.5))};
+        static_cast<std::uint64_t>(std::floor(frame->clock.nativeDateTime*86400.0+frame->clock.timer*864.0+0.5)),
+        stonks::clientworld::detail::CivilDay(frame->clock.year,frame->clock.month,frame->clock.day)};
 }
 bool RejoinedIssuerBindingsMatch(const stonks::clientwallet::ResumeEpoch& epoch,
     const stonks::clientworld::Snapshot& incoming)noexcept{
@@ -5230,7 +5231,7 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
     lastGuestCommodityPrices.reset();
     std::string headlines;
     if(charts){
-        const bool repaired=nativeCompanyChartMirror.BindEngineThread(engineThread)&&nativeCompanyChartMirror.Apply(*engine,local->controller,*charts);
+        const bool repaired=nativeCompanyChartMirror.BindEngineThread(engineThread)&&nativeCompanyChartMirror.Apply(*engine,local->controller,*charts,*projected);
         if(repaired&&!historical)lastGuestCommodityPrices=charts->prices;
         // Keep the Meow handoff numeric and day-scoped, including an empty
         // host day. Missing/legacy feeds leave native personal notices alone.

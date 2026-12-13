@@ -171,6 +171,7 @@ struct NativeSessionBridge::Impl {
     bool connectionRememberAttempted=false;
     std::optional<net::Event> pendingNativeWorld;
     std::uint64_t deliveredNativeWorld=0,publishedNativeWorld=0,hostGameSeconds=0;
+    int hostCivilDay=0;
     std::uint64_t replacementBaselineIncarnation=0;
     bool firstNativeWorldReported=false;
     // Declared before worker so its destructor joins before the lease releases.
@@ -265,7 +266,7 @@ struct NativeSessionBridge::Impl {
         localPendingAction=0;localPendingSession={};localPendingGeneration=0;
         friendRequest=friendGeneration=0;friendSession={};friendRoster.reset();
         Set("stonks_mp_friends_reply",RValue(""));Set("stonks_mp_friends_request",RValue(""));
-        joinBootstrap.reset();pendingNativeWorld.reset();orderedNativeWorlds.Clear();deliveredNativeWorld=0;publishedNativeWorld=0;hostGameSeconds=0;
+        joinBootstrap.reset();pendingNativeWorld.reset();orderedNativeWorlds.Clear();deliveredNativeWorld=0;publishedNativeWorld=0;hostGameSeconds=0;hostCivilDay=0;
         publicDays.Clear();historyViews.clear();pendingPageRequest=pendingStockRequest=0;
         pendingJoinCredential.reset();reconnectPin.reset();connectionRememberAttempted=false;
         replacementBaselineIncarnation=0;
@@ -367,7 +368,7 @@ struct NativeSessionBridge::Impl {
                         roster.Open(*receipts,receiptSession,actorRoster->approvedActors);
                         friendRoster=std::move(roster);
                     }
-                    friendRoster->SetGameSeconds(hostGameSeconds);
+                    friendRoster->SetGameSeconds(hostGameSeconds,hostCivilDay);
                     response=friendRoster->Reply(*receipts,context.session,context.player,
                         context.connectionGeneration,status.peers,*request,GetTickCount64());
                     worker.SetVoiceRoutes(context.session,friendRoster->VoiceRoutes());
@@ -892,7 +893,9 @@ struct NativeSessionBridge::Impl {
                 if(day&&*day<=dayhistory::MaxDay)
                     publicDays.Observe(static_cast<unsigned>(*day),native->json);
                 const auto result=worker.PublishWorld(native->revision,std::move(native->json),day);
-                if(result==net::PublishResult::Queued){publishedNativeWorld=native->revision;hostGameSeconds=native->gameSeconds;}
+                if(result==net::PublishResult::Queued){
+                    publishedNativeWorld=native->revision;hostGameSeconds=native->gameSeconds;hostCivilDay=native->civilDay;
+                }
                 else if(result!=net::PublishResult::StaleRevision)note="Could not publish host world.";
             }}catch(...){log("native_world publication unavailable");}
         }

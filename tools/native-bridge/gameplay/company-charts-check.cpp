@@ -42,6 +42,50 @@ void Page(c::Frame& f,unsigned slot,unsigned part){f.page={slot,part*c::PageSamp
 }
 int main(){try{
  {
+  // A closed Saturday and Sunday carry Friday's close, then Monday trades.
+  // Keep the genuine host observations even if midnight is on a different
+  // UTC date for the local GameMaker controller.
+  auto f=Fixture(13);
+  c::Assembler history;
+  auto& host=f.world.clock;
+  host.nativeDate=29224+7.0/24;
+  host.nativeDateTime=host.nativeDate;
+  host.day=4;host.weekday=5;host.hour=0;
+  for(auto& series:f.series)series.day=29224;
+  for(unsigned part=0;part<c::Pages;++part){
+   Page(f,0,part);
+   ++f.world.sequence;
+   Check(history.Merge(f),"Friday full history");
+  }
+  for(unsigned step=1;step<=3;++step){
+   ++host.nativeDate;++host.nativeDateTime;++host.day;
+   host.weekday=(host.weekday+1)%7;
+   host.marketClosed=step<3;
+   ++f.world.sequence;
+   for(auto& series:f.series){
+    ++series.day;
+    series.tail[0]=series.tail[1];
+    if(!host.marketClosed)series.tail[1]-=17;
+   }
+   Page(f,1,0);
+   Check(history.Merge(f),"closed and reopened days merge");
+   const auto& h=history.Get(0);
+   Check(h.Complete()&&h.day==29224+step,"host series stays on host days");
+   auto guest=host;
+   for(int hours:{7,8,-9}){
+    guest.nativeDate=guest.nativeDateTime=h.day+hours/24.0;
+    const auto day=std::floor(guest.nativeDate);
+    Check(c::LocalSeriesDay(h.day,host,guest)==day&&c::LocalSeriesDay(h.day-2,host,guest)==day-2,
+          "native local chart preserves sample ages across time zones");
+    Check(c::LocalSeriesDay(-1,host,guest)==-1,"uninitialized chart has no date");
+    Check(c::LocalSeriesDay(day,guest,host)==h.day,"both UTC date directions");
+   }
+  }
+  const auto& values=history.Get(0).values;
+  Check(values[361]==1364&&values[362]==1364&&values[363]==1364&&values[364]==1347,
+        "weekend and Monday retain actual prices without smoothing");
+ }
+ {
   namespace net=stonks::transport;
   for(const auto edition:{net::Adapter::Steam,net::Adapter::Gog}){
    const net::wire::Header hello{net::MessageType::Hello,net::Role::Guest,edition,0};
