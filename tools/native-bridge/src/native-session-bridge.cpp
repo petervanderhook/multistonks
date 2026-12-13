@@ -1,5 +1,13 @@
 #include <YYToolkit/YYTK_Shared.hpp>
 #include "native-session-bridge.hpp"
+#include "native-world-queue.hpp"
+#include "native-day-history.hpp"
+#include "host-session-store.hpp"
+#include "player-connection-store.hpp"
+#include "actor-bootstrap-protocol.hpp"
+#include "world-owner-control.hpp"
+#include "player-friends.hpp"
+#include "telephone.hpp"
 #include "../transport/worker/session-worker.hpp"
 #include "../ledger/receipt-store.hpp"
 #include "../actor-initialization/opening-codec.hpp"
@@ -7,6 +15,7 @@
 #include <charconv>
 #include <cmath>
 #include <deque>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 
@@ -17,12 +26,24 @@ namespace net = stonks::transport;
 namespace ledger = stonks::ledger;
 namespace {
 constexpr std::uint64_t MaxExactRevision = 9007199254740991ULL;
-std::string Hex(const unsigned char* data, std::size_t size) {
+// Best-effort cleanup of this component's owned native string buffer, including
+// exceptions. GameMaker/clipboard copies are outside this buffer's ownership.
+struct StringWipe {
+    std::string& value;
+    explicit StringWipe(std::string& text) noexcept : value(text) {}
+    ~StringWipe() { if (!value.empty()) SecureZeroMemory(value.data(),value.size()); }
+    StringWipe(const StringWipe&) = delete;
+    StringWipe& operator=(const StringWipe&) = delete;
+};
+void AppendHex(std::string& output,const unsigned char* data,std::size_t size) {
     constexpr char digits[] = "0123456789abcdef";
-    std::string output; output.reserve(size * 2);
-    for (std::size_t i = 0; i < size; ++i) {
+    for (std::size_t i=0;i<size;++i) {
         output += digits[data[i] >> 4]; output += digits[data[i] & 15];
     }
+}
+std::string Hex(const unsigned char* data, std::size_t size) {
+    std::string output; output.reserve(size * 2);
+    AppendHex(output,data,size);
     return output;
 }
 bool Unhex(std::string_view input, unsigned char* output, std::size_t size) {
@@ -126,22 +147,70 @@ struct NativeSessionBridge::Impl {
     net::Adapter adapter;
     std::function<void(const std::string&)> log;
     std::function<bool()> actorProbe;
+    ActorBootstrapProvider bootstrapProvider;
+    NativeActionHandler applicationAction;
+    NativeWorldProducer worldProducer;
+    NativeWorldConsumer worldConsumer;NativeWorldOrder worldOrder;
+    NativeWireWorldDay wireWorldDay=nullptr;
+    detail::NativeWorldQueue<net::Event> orderedNativeWorlds;
+    dayhistory::Archive publicDays;
+    struct HistoryView {std::uint64_t connection=0;dayhistory::Archive archive;};
+    std::map<net::Identity,HistoryView> historyViews;
+    std::uint64_t pendingPageRequest=0,pendingStockRequest=0;
+    net::Identity joinIdentity{};
+    std::optional<JoinBootstrap> joinBootstrap;
+    struct Interruption { JoinBootstrap owner; std::uint64_t lastAction; bool drained=false; };
+    std::optional<Interruption> interrupted;
+    std::optional<JoinBootstrap> continuing;
+    std::filesystem::path playerConnectionRoot;
+    std::function<std::optional<SavedPlayerContext>()> playerConnectionContext;
+    std::optional<net::JoinOptions> pendingJoinCredential;
+    std::optional<playerconnection::Record> reconnectPin;
+    bool connectionRememberAttempted=false;
+    std::optional<net::Event> pendingNativeWorld;
+    std::uint64_t deliveredNativeWorld=0,publishedNativeWorld=0,hostGameSeconds=0;
+    std::uint64_t replacementBaselineIncarnation=0;
+    bool firstNativeWorldReported=false;
+    // Declared before worker so its destructor joins before the lease releases.
+    std::optional<hostsession::Record> hostSession;
+    std::unique_ptr<hostsession::Lease> hostSessionLease;
     net::SessionWorker worker;
+    voice::Telephone phone;
+    int phoneStatus=0;
     std::filesystem::path directory;
     std::unique_ptr<ledger::ReceiptStore> receipts;
     net::SessionId receiptSession{};
     std::optional<HostBootstrap> actorRoster;
+    std::optional<friends::Roster> friendRoster;
+    std::uint64_t friendRequest=0,friendGeneration=0;
+    net::SessionId friendSession{};
+    bool resumingHost=false;
     std::uint64_t localPendingAction = 0;
+    std::uint64_t localPendingGeneration=0;
+    std::uint64_t lastSubmittedAction=0,bootstrapPendingAction=0;
+    std::uint64_t nativePendingAction=0;
+    std::optional<JoinBootstrap> nativePendingSource;
+    std::optional<NativeActionResult> nativeActionResult;
+    bool bootstrapRefreshRequested=false,bootstrapWaitingForWorld=true,bootstrapClearPending=false;
     net::SessionId localPendingSession{};
     struct PendingReply {
         net::SessionId session{}; net::Identity player{};
         std::uint64_t connection = 0, request = 0; std::string json;
+        std::uint64_t requiredChange = 0;
     };
+    std::uint64_t requiredChange = 0, savedChanges = 0;
     std::deque<PendingReply> replies;
     std::vector<net::Credential> invites;
     CInstance* global = nullptr;
     std::string role, state = "idle", note = "Direct IP market preview.", previousStatus;
-    bool ready = false, closing = false;
+    bool ready = false, closing = false,worldPublicationAllowed=false;
+    bool inviteExportClearPending = false;
+    DWORD pumpThread = 0;
+    unsigned maximumPlayers=8;
+    std::function<bool(unsigned)> localOwnerInvitation;
+    bool ownedWorldControl=false;
+    std::function<std::string(bool)> ownedWorldSave;
+    std::optional<AuthenticatedActionContext> lastOwnedSaveRequest;
     std::uint64_t acknowledgedRequest = 0;
     std::uint16_t port = 0;
 
@@ -155,50 +224,102 @@ struct NativeSessionBridge::Impl {
     void Set(const char* name, const RValue& value) {
         engine->CallBuiltin("variable_global_set", {RValue(name), value});
     }
+    void ClearInviteExport() {
+        // Called only by Pump/its synchronous command/event handlers. Leave the
+        // command mailbox alone: it may contain Stop or a newer Host/Join.
+        inviteExportClearPending = true;
+        Set("stonks_mp_native_invite",RValue(""));
+        inviteExportClearPending = false;
+    }
     std::string Take(const char* name, std::size_t maximum) {
         const auto value = Read(name);
         if (value.m_Kind != VALUE_STRING) return {};
         auto text = value.ToString();
+        StringWipe wipe(text);
         if (!text.empty()) Set(name, RValue(""));
         if (text.size() > maximum || text.find('\0') != std::string::npos) {
             note = "Local connection data was too large."; return {};
         }
-        return text;
+        // Explicit move avoids NRVO: wipe must target the moved-from local,
+        // not erase the caller's returned buffer before it is consumed.
+        return std::move(text);
     }
     void Failure(net::Reason reason) {
+        interrupted.reset();continuing.reset();
         state = "error"; ready = false; note = Note(reason);
+        invites.clear();
+        ClearInviteExport();
+        ResetBootstrap();
         log(std::string("native_session error=") + net::ReasonName(reason));
     }
+    void ResetBootstrap(){
+        if(nativePendingAction&&nativePendingSource&&!nativeActionResult)
+            nativeActionResult=NativeActionResult{*nativePendingSource,nativePendingAction,NativeActionDelivery::OutcomeUnknown,{}};
+        nativePendingAction=0;nativePendingSource.reset();
+        // Retire the entire delivery tuple as ownership is reset. A late
+        // native receipt must not become an unsolicited legacy UI response.
+        localPendingAction=0;localPendingSession={};localPendingGeneration=0;
+        friendRequest=friendGeneration=0;friendSession={};friendRoster.reset();
+        Set("stonks_mp_friends_reply",RValue(""));Set("stonks_mp_friends_request",RValue(""));
+        joinBootstrap.reset();pendingNativeWorld.reset();orderedNativeWorlds.Clear();deliveredNativeWorld=0;publishedNativeWorld=0;hostGameSeconds=0;
+        publicDays.Clear();historyViews.clear();pendingPageRequest=pendingStockRequest=0;
+        pendingJoinCredential.reset();reconnectPin.reset();connectionRememberAttempted=false;
+        replacementBaselineIncarnation=0;
+        firstNativeWorldReported=false;
+        lastSubmittedAction=0;bootstrapPendingAction=0;bootstrapRefreshRequested=false;bootstrapWaitingForWorld=true;
+        Set("stonks_mp_native_actor_bootstrap",RValue(""));Set("stonks_mp_native_actor_refresh",RValue(0.0));
+        Set("stonks_mp_native_action_next_id",RValue(1.0));bootstrapClearPending=false;
+    }
+    void RequestBootstrap(){
+        if(role!="guest"||!ready||closing||localPendingAction||!bootstrapRefreshRequested||lastSubmittedAction>=net::MaxExactRequestId)return;
+        const auto status=worker.GetStatus();if(status.peers.size()!=1||!status.peers[0].connectionGeneration)return;
+        const auto session=status.sessionId;const auto id=lastSubmittedAction+1;
+        const auto result=worker.SubmitGuestAction(session,id,std::string(actorprotocol::BootstrapRequest));
+        if(result==net::ActionResult::Queued){localPendingAction=id;localPendingSession=session;localPendingGeneration=status.peers[0].connectionGeneration;bootstrapPendingAction=id;
+            lastSubmittedAction=id;bootstrapRefreshRequested=false;}
+        else if(result!=net::ActionResult::QueueFull&&result!=net::ActionResult::RateLimited)bootstrapRefreshRequested=false;
+    }
     void InitializeReceipts() {
+        friendRoster.reset();
         const auto status = worker.GetStatus();
         receipts.reset(); receiptSession = {}; actorRoster.reset(); replies.clear();
         if (role != "host" || !status.ready) return;
         try {
+            if(!hostSession||hostSession->session!=status.sessionId||!hostsession::Valid(*hostSession))
+                throw std::runtime_error("Host identity unavailable");
             const auto folder = directory / "multiplayer-development";
             std::filesystem::create_directories(folder);
-            auto store = std::make_unique<ledger::ReceiptStore>(folder /
-                (Hex(status.sessionId.data(),status.sessionId.size()) + ".sqlite"));
-            if (store->BeginSession(status.sessionId) != ledger::ResultCode::Committed)
+            const auto database=folder/(Hex(status.sessionId.data(),status.sessionId.size())+".sqlite");
+            if(resumingHost&&!std::filesystem::is_regular_file(database))
+                throw std::runtime_error("Saved receipt database unavailable");
+            auto store = std::make_unique<ledger::ReceiptStore>(database);
+            if(resumingHost?store->CurrentSession()!=status.sessionId:
+                store->BeginSession(status.sessionId)!=ledger::ResultCode::Committed)
                 throw std::runtime_error("Action session initialization failed");
-            // Reserve the host actor as well as the seven independently
-            // approved invite identities. No opening financial state is guessed.
-            net::Credential hostIdentity;
-            if (!net::GenerateCredential(hostIdentity)
-                || store->AddActor(hostIdentity.identity,"{\"state\":\"uninitialized\"}") != ledger::ResultCode::Committed)
-                throw std::runtime_error("Host actor initialization failed");
             HostBootstrap roster;
-            roster.session=status.sessionId; roster.hostIdentity=hostIdentity.identity;
-            roster.approvedActors.push_back(hostIdentity.identity);
+            roster.session=status.sessionId; roster.hostIdentity=hostSession->host;
+            // The worker still owns the world and signs its checkpoints. Its
+            // creator plays through invite zero. Leave legacy worker rows
+            // untouched and never count them as additional playable actors.
+            if(!ownedWorldControl){
+                if(resumingHost?!store->ReadActor(hostSession->host):
+                    store->AddActor(hostSession->host,"{\"state\":\"uninitialized\"}")!=ledger::ResultCode::Committed)
+                    throw std::runtime_error("Host actor initialization failed");
+                roster.approvedActors.push_back(hostSession->host);
+            }
             for (const auto& invite : invites) {
-                if (store->AddActor(invite.identity,"{\"state\":\"uninitialized\"}") != ledger::ResultCode::Committed)
+                if(resumingHost?!store->ReadActor(invite.identity):
+                    store->AddActor(invite.identity,"{\"state\":\"uninitialized\"}")!=ledger::ResultCode::Committed)
                     throw std::runtime_error("Guest actor initialization failed");
                 roster.approvedActors.push_back(invite.identity);
             }
             receiptSession = status.sessionId; receipts = std::move(store);
             actorRoster=std::move(roster);
-            log("native_action durable development receipt store ready; financial actions disabled");
+            log(resumingHost?"native_action existing host receipt roster reopened; native world restore pending":
+                "native_action durable development receipt store ready; financial actions disabled");
         } catch (...) {
             receipts.reset(); actorRoster.reset(); note = "Action storage is unavailable.";
+            ready=false;worldPublicationAllowed=false;worker.Stop();
             log("native_action receipt storage initialization failed");
         }
     }
@@ -206,6 +327,11 @@ struct NativeSessionBridge::Impl {
         const auto attempts = std::min<std::size_t>(4,replies.size());
         for (std::size_t i = 0; i < attempts; ++i) {
             auto reply = std::move(replies.front()); replies.pop_front();
+            if(reply.requiredChange > savedChanges){
+                replies.push_back(std::move(reply));
+                continue;
+            }
+            StringWipe wipe(reply.json);
             const auto result = worker.SendActionReceipt(reply.session,reply.player,reply.connection,reply.request,reply.json);
             if (result == net::ActionResult::QueueFull || result == net::ActionResult::RateLimited) {
                 replies.push_back(std::move(reply));
@@ -220,6 +346,92 @@ struct NativeSessionBridge::Impl {
     void HandleAction(net::Event& event) {
         if (role != "host" || !ready || closing || replies.size() >= net::MaxPendingReceipts) return;
         if (event.sessionId != worker.GetStatus().sessionId) return;
+        const AuthenticatedActionContext context{event.sessionId,event.peer,event.requestId,event.connectionGeneration};
+        if(!actorprotocol::Nonzero(context.player)||!context.requestId||context.requestId>net::MaxExactRequestId||!context.connectionGeneration)return;
+        if(!actorprotocol::BoundedObject(event.actionJson)){
+            replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,
+                "{\"ok\":false,\"code\":\"invalid_action_object\"}"});return;
+        }
+        if(auto request=friends::Parse(event.actionJson)){
+            std::string response(friends::Unavailable);
+            const auto status=worker.GetStatus();
+            if(ownedWorldControl&&receipts&&actorRoster&&status.ready&&status.sessionId==receiptSession
+                &&context.session==receiptSession&&actorRoster->session==receiptSession){
+                try{
+                    if(!friendRoster){
+                        friends::Roster roster;
+                        roster.Open(*receipts,receiptSession,actorRoster->approvedActors);
+                        friendRoster=std::move(roster);
+                    }
+                    friendRoster->SetGameSeconds(hostGameSeconds);
+                    response=friendRoster->Reply(*receipts,context.session,context.player,
+                        context.connectionGeneration,status.peers,*request,GetTickCount64());
+                    worker.SetVoiceRoutes(context.session,friendRoster->VoiceRoutes());
+                }catch(...){log("player list storage unavailable");}
+            }
+            replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,std::move(response)});
+            return;
+        }
+        // Read-only public history is scoped to the authenticated session.
+        // It must never advance the transaction or save revision.
+        if(event.actionJson.starts_with(dayhistory::Prefix)){
+            // Transport authenticates the peer against the bounded invite
+            // roster. A new connection never inherits an old pinned range.
+            auto& view=historyViews[event.peer];
+            if(view.connection!=event.connectionGeneration){
+                view.archive.Clear();view.connection=event.connectionGeneration;
+            }
+            auto page=publicDays.Reply(event.actionJson,&view.archive);
+            replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,std::move(*page)});
+            return;
+        }
+        // Only a private world worker reserves invite zero for its creator.
+        // The authenticated peer/session come from transport, never JSON.
+        // These read-only secret replies bypass durable financial receipts
+        // and world broadcasts; reopening a player needs no new credentials.
+        if(const auto request=worldcontrol::Decode(event.actionJson)){
+            const auto creator=invites.empty()?net::Identity{}:invites.front().identity;
+            const bool owner=worldcontrol::Owns(ownedWorldControl,receiptSession,event.sessionId,
+                creator,event.peer,event.connectionGeneration,static_cast<unsigned>(invites.size()));
+            std::string response;
+            if(request->kind==worldcontrol::Kind::Status){
+                response="{\"kind\":\"world_owner_status\",\"schema\":1,\"owner\":"+std::to_string(owner?1:0)
+                    +",\"invitations\":"+std::to_string(owner?invites.size()-1:0)+"}";
+            }else if(worldcontrol::CanInvite(*request,owner,static_cast<unsigned>(invites.size()))){
+                const auto& invite=invites[request->index];std::string secret;StringWipe wipe(secret);
+                AppendHex(secret,invite.identity.data(),invite.identity.size());AppendHex(secret,invite.key.data(),invite.key.size());
+                response="{\"kind\":\"world_owner_invitation\",\"schema\":1,\"index\":"+std::to_string(request->index)+",\"invite\":\""+secret+"\"}";
+            }else if(owner&&ownedWorldSave&&(request->kind==worldcontrol::Kind::Save||request->kind==worldcontrol::Kind::SaveStatus)){
+                const bool duplicate=lastOwnedSaveRequest&&lastOwnedSaveRequest->session==context.session
+                    &&lastOwnedSaveRequest->player==context.player&&lastOwnedSaveRequest->connectionGeneration==context.connectionGeneration
+                    &&lastOwnedSaveRequest->requestId==context.requestId;
+                const bool start=request->kind==worldcontrol::Kind::Save&&!duplicate;
+                try{response=ownedWorldSave(start);if(start)lastOwnedSaveRequest=context;}
+                catch(...){response="{\"kind\":\"world_owner_error\",\"schema\":1,\"code\":\"save_unavailable\"}";}
+                if(!actorprotocol::BoundedObject(response))response="{\"kind\":\"world_owner_error\",\"schema\":1,\"code\":\"save_unavailable\"}";
+            }else response="{\"kind\":\"world_owner_error\",\"schema\":1,\"code\":\"not_authorized\"}";
+            replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,std::move(response)});return;
+        }
+        // A read-only bootstrap is resolved from the host's current durable
+        // player mapping, never from another actor's opening or a wire identity.
+        if(actorprotocol::IsBootstrapRequest(event.actionJson)){
+            ActorBootstrap snapshot;
+            try{if(bootstrapProvider)snapshot=bootstrapProvider(context);}catch(...){log("native_actor bootstrap provider unavailable");}
+            auto encoded=actorprotocol::Encode(context,snapshot);
+            if(!encoded)encoded=actorprotocol::Encode(context,ActorBootstrap{});
+            if(encoded)replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,std::move(*encoded)});
+            return;
+        }
+        // Domain mutation handlers own atomic state+receipt/dedup. Never put a
+        // second independent generic receipt commit around a financial action.
+        if(applicationAction){
+            requiredChange=0;
+            try{auto receipt=applicationAction(context,event.actionJson);if(receipt){
+                if(!actorprotocol::BoundedObject(*receipt))*receipt="{\"ok\":false,\"code\":\"application_outcome_unknown\"}";
+                replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,std::move(*receipt),requiredChange});return;}}
+            catch(...){replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,
+                "{\"ok\":false,\"code\":\"application_outcome_unknown\"}"});log("native_actor application outcome unavailable");return;}
+        }
         std::string response;
         ledger::Result outcome;
         try {
@@ -257,17 +469,99 @@ struct NativeSessionBridge::Impl {
         }
         replies.push_back({event.sessionId,event.peer,event.connectionGeneration,event.requestId,std::move(response)});
     }
+    void PumpTelephone(){
+        if(role!="guest"||!ready||closing||!joinBootstrap){phone.Mute();return;}
+        // Consume local intent once per input update. No network action
+        // accepts this field. The audio worker independently checks focus,
+        // the physical button, the authenticated grant and both timeouts.
+        const auto intent=Read("stonks_mp_local_phone");
+        if(intent.m_Kind!=VALUE_REAL&&intent.m_Kind!=VALUE_INT32&&intent.m_Kind!=VALUE_INT64)return;
+        const double value=intent.ToDouble();
+        Set("stonks_mp_local_phone",RValue(""));
+        int stateBits=0;
+        if(value!=0&&std::isfinite(value)&&std::abs(value)<=net::MaxExactRequestId&&value==std::trunc(value))
+            stateBits=phone.Update(worker.GuestVoice(),static_cast<voice::Id>(std::abs(value)),value<0);
+        else phone.Mute();
+        if(stateBits!=phoneStatus){phoneStatus=stateBits;Set("stonks_mp_phone_status",RValue(double(stateBits)));}
+    }
+    // A roster read must never occupy the single native trade/save mailbox.
+    // It shares the authenticated transport's monotonic request counter.
+    void SendFriendRequest(){
+        if(friendRequest||role!="guest"||!ready||closing||!joinBootstrap||bootstrapRefreshRequested
+            ||localPendingAction||lastSubmittedAction>=net::MaxExactRequestId)return;
+        auto payload=Take("stonks_mp_friends_request",friends::RequestBytes);
+        if(payload.empty())return;
+        const auto& source=*joinBootstrap;
+        const auto id=lastSubmittedAction+1;
+        if(friends::Parse(payload)&&worker.SubmitGuestAction(source.session,id,std::move(payload))==net::ActionResult::Queued){
+            friendSession=source.session;friendGeneration=source.connectionGeneration;
+            friendRequest=lastSubmittedAction=id;
+        }else Set("stonks_mp_friends_reply",RValue(std::string(friends::Unavailable)));
+    }
     void DeliverAction(const net::Event& event) {
+        if(friendRequest&&event.requestId==friendRequest&&friendSession==event.sessionId
+            &&friendGeneration==event.connectionGeneration){
+            friendRequest=friendGeneration=0;friendSession={};
+            const bool valid=event.type==net::EventType::ActionReceipt
+                &&actorprotocol::BoundedObject(event.actionJson,net::MaxActionBytes);
+            Set("stonks_mp_friends_reply",RValue(valid?event.actionJson:std::string(friends::Unavailable)));
+            return;
+        }
+        if(!localPendingAction||event.requestId!=localPendingAction||event.sessionId!=localPendingSession
+            ||!localPendingGeneration||event.connectionGeneration!=localPendingGeneration){
+            log("native_action stale response discarded");return;
+        }
+        const bool bootstrapReply=event.requestId==bootstrapPendingAction&&event.sessionId==localPendingSession;
+        const bool nativeReply=nativePendingSource&&event.requestId==nativePendingAction
+            &&event.sessionId==nativePendingSource->session&&event.connectionGeneration==nativePendingSource->connectionGeneration;
+        const bool pageReply=nativeReply&&pendingPageRequest==event.requestId;
         if (event.type == net::EventType::ActionReceipt) {
-            if (!BoundedWorldJson(event.actionJson) || event.actionJson.size() > net::MaxActionBytes) {
-                log("native_action invalid receipt rejected"); return;
+            if (!BoundedWorldJson(event.actionJson)||!actorprotocol::BoundedObject(event.actionJson)) {
+                log("native_action invalid receipt rejected");worker.Stop();Failure(net::Reason::MalformedFrame);
+                localPendingAction=0;localPendingSession={};return;
             }
-            Set("stonks_mp_native_action_result",RValue("{\"request\":" + std::to_string(event.requestId)
+            if(!bootstrapReply&&!nativeReply)Set("stonks_mp_native_action_result",RValue("{\"request\":" + std::to_string(event.requestId)
                 + ",\"session\":\"" + Hex(event.sessionId.data(),event.sessionId.size())
                 + "\",\"result\":" + event.actionJson + "}"));
-            log("native_action receipt received id=" + std::to_string(event.requestId)
+            if(bootstrapReply){
+                if(auto permit=DecodeNativeClientPermit(event.actionJson)){
+                    const auto status=worker.GetStatus();
+                    // A synchronous native save can hold the game thread until
+                    // the worker has queued both a permit refresh and EOF.
+                    // Consume an exact repeat without publishing it. Disconnected
+                    // still needs the original owner to drain that save, and
+                    // only its reason can authorize a new pinned connection.
+                    if(role=="guest"&&ready&&!closing&&status.peers.empty()
+                        &&joinBootstrap&&*joinBootstrap==JoinBootstrap{event.sessionId,joinIdentity,event.connectionGeneration,*permit}){
+                        bootstrapPendingAction=localPendingAction=localPendingGeneration=0;
+                        localPendingSession={};
+                        log("native_character offline_duplicate_permit_discarded=1");
+                        return;
+                    }
+                    if(role!="guest"||!ready||closing||permit->player!=joinIdentity||event.sessionId!=status.sessionId
+                        ||status.peers.size()!=1||!event.connectionGeneration
+                        ||status.peers[0].connectionGeneration!=event.connectionGeneration){
+                        worker.Stop();Failure(net::Reason::InvalidSession);return;
+                    }
+                    if(reconnectPin&&!playerconnection::SameAuthority(*reconnectPin,permit->world,status.sessionId,permit->host,permit->player)){
+                        worker.Stop();Failure(net::Reason::InvalidSession);return;
+                    }
+                    const JoinBootstrap candidate{status.sessionId,joinIdentity,event.connectionGeneration,*permit};
+                    if(continuing&&candidate!=*continuing){
+                        worker.Stop();Failure(net::Reason::InvalidSession);return;
+                    }
+                    joinBootstrap=candidate;
+                    continuing.reset();
+                    log("native_character authenticated local creation permit received");
+                }else joinBootstrap.reset();
+                Set("stonks_mp_native_actor_bootstrap",RValue(event.actionJson));
+                bootstrapWaitingForWorld=event.actionJson.starts_with("{\"kind\":\"actor_bootstrap\",\"schema\":1,\"phase\":\"waiting_world\"");
+                if(!bootstrapWaitingForWorld)bootstrapRefreshRequested=false;
+                bootstrapPendingAction=0;
+            }
+            if(!pageReply)log("native_action receipt received id=" + std::to_string(event.requestId)
                 + " bytes=" + std::to_string(event.actionJson.size()));
-        } else if (event.messageType == net::MessageType::ActionRequest) {
+        } else if (!nativeReply&&event.messageType == net::MessageType::ActionRequest) {
             Set("stonks_mp_native_action_result",RValue("{\"request\":" + std::to_string(event.requestId)
                 + ",\"session\":\"" + Hex(event.sessionId.data(),event.sessionId.size())
                 + "\",\"failure\":\"outcome_unknown\"}"));
@@ -275,65 +569,114 @@ struct NativeSessionBridge::Impl {
         } else {
             log("native_action response delivery failed id=" + std::to_string(event.requestId));
         }
+        if(nativeReply){
+            nativeActionResult=NativeActionResult{*nativePendingSource,event.requestId,
+                event.type==net::EventType::ActionReceipt?NativeActionDelivery::Receipt:NativeActionDelivery::OutcomeUnknown,
+                event.type==net::EventType::ActionReceipt?event.actionJson:std::string{}};
+            nativePendingAction=0;nativePendingSource.reset();
+        }
         if (event.requestId == localPendingAction && event.sessionId == localPendingSession) {
-            localPendingAction = 0; localPendingSession = {};
+            // Stock registration confirms the current incarnation. A successful
+            // order changes holdings, never the character or the world rules.
+            const bool stockReply=nativeReply&&pendingStockRequest==event.requestId;
+            const bool stockSuccess=stockReply&&(
+                event.actionJson.starts_with(R"({"ok":true,"kind":"client_local_character",)")
+                ||event.actionJson.starts_with(R"({"ok":true,"kind":"custody_status",)")
+                ||event.actionJson.starts_with(R"({"ok":true,"kind":"custody_quote",)")
+                ||(event.actionJson.starts_with(R"({"kind":"stock_custody_receipt",)")
+                    &&event.actionJson.find(R"("custodyCommitted":true,)")!=std::string::npos));
+            if(stockReply)pendingStockRequest=0;
+            // Keep any independent refresh pending, including across a page error.
+            if(event.type==net::EventType::ActionReceipt&&!bootstrapReply&&!pageReply&&!stockSuccess&&role=="guest")bootstrapRefreshRequested=true;
+            if(pageReply)pendingPageRequest=0;
+            localPendingAction = 0; localPendingSession = {};localPendingGeneration=0;
+            if(event.requestId==bootstrapPendingAction)bootstrapPendingAction=0;
         }
     }
-    void Command(std::string& command) {
+    void Command(std::string& command,bool savedPlayer=false) {
         const auto fields = Fields(command);
         if (fields.empty()) { note = "Invalid local connection command."; return; }
         if (fields[0] == "stop" && fields.size() == 1) {
+            interrupted.reset();continuing.reset();
             worker.Stop(); invites.clear(); ready = false; closing = true;
             state = "closing"; note = "Closing session...";
-            Set("stonks_mp_native_invite", RValue(""));
+            ClearInviteExport();
             Set("stonks_mp_native_world", RValue(""));
             Set("stonks_mp_native_public_world", RValue(""));
             Set("stonks_mp_native_action_payload", RValue(""));
             localPendingAction = 0; localPendingSession = {};
             actorRoster.reset();
+            ResetBootstrap();
             return;
         }
         if (fields[0] == "invite" && fields.size() == 2) {
             unsigned index = 7;
             const auto result = std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), index);
+            if(role=="guest"&&ready&&result.ec==std::errc{}&&result.ptr==fields[1].data()+fields[1].size()
+                &&localOwnerInvitation&&localOwnerInvitation(index))return;
             if (role == "host" && ready && result.ec == std::errc{}
                 && result.ptr == fields[1].data() + fields[1].size() && index < invites.size()) {
                 const auto& credential = invites[index];
-                auto encoded = Hex(credential.identity.data(), credential.identity.size())
-                    + Hex(credential.key.data(), credential.key.size());
+                std::string encoded;
+                StringWipe wipe(encoded);
+                encoded.reserve(2*(credential.identity.size()+credential.key.size()));
+                AppendHex(encoded,credential.identity.data(),credential.identity.size());
+                AppendHex(encoded,credential.key.data(),credential.key.size());
                 Set("stonks_mp_native_invite", RValue(encoded));
-                SecureZeroMemory(encoded.data(), encoded.size());
             }
             return;
         }
         if (!worker.IsStopped()) { note = "Leave the current session first."; return; }
+        interrupted.reset();continuing.reset();
         closing = false;
+        ClearInviteExport();
+        ResetBootstrap();
         std::uint16_t requestedPort = 0;
         net::Reason reason = net::Reason::InvalidConfiguration;
-        if (fields[0] == "host" && fields.size() == 2 && Port(fields[1], requestedPort)) {
+        if (fields[0] == "host" && (fields.size() >= 2 && fields.size() <= 4) && Port(fields[1], requestedPort)) {
+            unsigned limit=8;
+            if(fields.size()>=3) {
+                const auto parsed=std::from_chars(fields[2].data(),fields[2].data()+fields[2].size(),limit);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=fields[2].data()+fields[2].size()||limit<2||limit>8){Failure(reason);return;}
+            }
             net::HostOptions options;
             options.adapter = adapter; options.port = requestedPort;
-            // This explicit development bridge is loopback-only. A public
-            // listener is a later, separately verified Host UI capability.
-            options.bindAddress = "127.0.0.1";
-            invites.clear();
-            for (unsigned i = 0; i < 7; ++i) {
-                net::Credential credential;
-                if (!net::GenerateCredential(credential)) { Failure(net::Reason::CryptoFailure); return; }
-                invites.push_back(credential);
-            }
+            // Explicit local fixed-enum setting; legacy local commands remain loopback.
+            if(fields.size()==4){const auto scope=net::ParseListenScope(fields[3]);if(!scope){Failure(reason);return;}options.listenScope=*scope;}
+            invites.clear();hostSession.reset();hostSessionLease.reset();resumingHost=false;
+            bool launched = false;
+            struct InviteRollback {
+                std::vector<net::Credential>& values; bool& launched;
+                ~InviteRollback() { if (!launched) values.clear(); }
+            } rollback{invites,launched};
+            auto generated=hostsession::Generate(limit,ownedWorldControl);
+            if(!generated){Failure(net::Reason::CryptoFailure);return;}
+            try{const auto root=directory/"multiplayer-development"/"host-sessions";
+                std::filesystem::create_directories(root);
+                if(hostsession::Store(root,*generated).code!=hostsession::Code::Stored){note="Private host identity could not be saved.";return;}
+                hostSessionLease=hostsession::Lease::Acquire(root,generated->session);
+                if(!hostSessionLease){note="Private host identity could not be locked.";return;}
+            }catch(...){note="Private host identity could not be saved.";return;}
+            hostSession=std::move(generated);invites=hostSession->guests;
+            options.savedSession=hostSession->session;
             options.guests = invites;
             if (worker.StartHost(std::move(options), &reason)) {
+                launched = true;
                 role = "host"; state = "starting"; ready = false; port = requestedPort;
-                note = "Starting local native host...";
+                maximumPlayers=limit;
+                note = "Starting native host...";
                 receipts.reset(); receiptSession = {}; actorRoster.reset(); replies.clear();
-            } else { invites.clear(); Failure(reason); }
+            } else { invites.clear();hostSession.reset();hostSessionLease.reset(); Failure(reason); }
         } else if (fields[0] == "join" && fields.size() == 4
             && Port(fields[2], requestedPort) && fields[3].size() == 96) {
             net::JoinOptions options;
             options.adapter = adapter; options.hostAddress = std::string(fields[1]); options.port = requestedPort;
+            options.worldDay=wireWorldDay;
+            options.waitForSavedHost=savedPlayer;
             if (!Unhex(fields[3].substr(0, 32), options.credential.identity.data(), 16)
                 || !Unhex(fields[3].substr(32), options.credential.key.data(), 32)) { Failure(reason); return; }
+            joinIdentity=options.credential.identity;
+            if(playerConnectionContext)pendingJoinCredential=options;
             if (worker.Join(std::move(options), &reason)) {
                 role = "guest"; state = "joining"; ready = false; port = requestedPort;
                 note = "Joining native host...";
@@ -349,9 +692,10 @@ struct NativeSessionBridge::Impl {
         switch (event.type) {
         case net::EventType::Listening:
             ready = true; state = "hosting"; port = event.port;
-            note = "Hosting. Start or load a save."; InitializeReceipts(); break;
+            note = "Hosting. Waiting for multiplayer world creation."; InitializeReceipts(); break;
         case net::EventType::Connected:
-            ready = true; state = "connected"; note = "Connected; waiting for host market."; break;
+            if(reconnectPin&&event.sessionId!=reconnectPin->session){worker.Stop();Failure(net::Reason::InvalidSession);break;}
+            ready = true; state = "connected"; note = "Connected; waiting for host market.";bootstrapRefreshRequested=true;break;
         case net::EventType::WorldSnapshot:
             // A terminal event can precede the coalesced last snapshot. Do
             // not revive a closed session or relabel its clean disconnect.
@@ -360,21 +704,46 @@ struct NativeSessionBridge::Impl {
                 || event.worldJson.find('\0') != std::string::npos) {
                 worker.Stop(); Failure(net::Reason::MalformedFrame); break;
             }
-            Set("stonks_mp_native_world", RValue(event.worldJson));
+            if(worldConsumer){
+                const auto status=worker.GetStatus();
+                if(event.sessionId!=status.sessionId||!event.connectionGeneration||status.peers.size()!=1
+                    ||status.peers[0].connectionGeneration!=event.connectionGeneration){
+                    worker.Stop();Failure(net::Reason::InvalidSession);break;
+                }
+                if(event.revision<=deliveredNativeWorld)return;
+                if(worldOrder){
+                    const auto day=worldOrder(event.worldJson);
+                    if(!day||!orderedNativeWorlds.Push(event,*day)){worker.Stop();Failure(net::Reason::QueuePressure);break;}
+                }else pendingNativeWorld=event;
+            }
+            // The native schema belongs only to the typed native consumer.
+            // Never feed its initial pre-permit packet to the legacy Meow
+            // market parser; that UI path would reject it and disconnect.
+            if(!worldConsumer)Set("stonks_mp_native_world", RValue(event.worldJson));
             Set("stonks_mp_native_world_revision", RValue(static_cast<double>(event.revision)));
+            if(bootstrapWaitingForWorld)bootstrapRefreshRequested=true;
             note = "Connected to the host market.";
-            log("native_session world_received revision=" + std::to_string(event.revision)
-                + " bytes=" + std::to_string(event.worldJson.size()));
+            // High-frequency clock snapshots must not perform synchronous file
+            // logging every packet. First delivery is enough for diagnostics.
+            if(!firstNativeWorldReported){firstNativeWorldReported=true;log("native_session first world received bytes="+std::to_string(event.worldJson.size()));}
             return;
         case net::EventType::PeerJoined: note = "Player connected."; break;
         case net::EventType::Disconnected:
             note = Note(event.reason);
+            if(auto it=historyViews.find(event.peer);it!=historyViews.end()&&it->second.connection==event.connectionGeneration)
+                historyViews.erase(it);
             if (role == "guest") {
+                if(joinBootstrap&&playerConnectionContext&&worldConsumer
+                    &&event.connectionGeneration==joinBootstrap->connectionGeneration
+                    &&(event.reason==net::Reason::PeerClosed||event.reason==net::Reason::Timeout||event.reason==net::Reason::SocketFailure))
+                    interrupted=Interruption{*joinBootstrap,lastSubmittedAction};
                 ready = false; state = "disconnected";
                 Set("stonks_mp_native_world", RValue(""));
+                ResetBootstrap();
             } break;
         case net::EventType::Rejected: note = Note(event.reason); break;
         case net::EventType::QueueOverflow:
+            if(worldOrder&&role=="guest"){worker.Stop();Failure(net::Reason::QueuePressure);break;}
             // Only coalesced/control history overflowed; reliable action and
             // failure events are retained by the worker. Rebuild current state.
             {
@@ -388,21 +757,61 @@ struct NativeSessionBridge::Impl {
         case net::EventType::ActionRequest: HandleAction(event); return;
         case net::EventType::ActionReceipt:
         case net::EventType::ActionFailed: DeliverAction(event); return;
-        case net::EventType::Error: Failure(event.reason); break;
+        case net::EventType::Error: {
+            // A connect attempt can time out before the original reconnect
+            // deadline. Keep only the existing owner and request sequence.
+            // Authentication and protocol errors must remain terminal.
+            std::optional<Interruption> retry;
+            if(continuing&&reconnectPin&&!closing&&role=="guest"&&state=="joining"&&!ready&&!joinBootstrap
+                &&(event.reason==net::Reason::SocketFailure||event.reason==net::Reason::Timeout))
+                retry=Interruption{*continuing,lastSubmittedAction};
+            Failure(event.reason);
+            interrupted=retry;
+            break;
+        }
         case net::EventType::Stopped:
+            if(interrupted)interrupted->drained=true;
             ready = false; role.clear(); invites.clear(); closing = false;
+            hostSession.reset();hostSessionLease.reset();resumingHost=false;
             receipts.reset(); receiptSession = {}; actorRoster.reset(); replies.clear(); localPendingAction = 0; localPendingSession = {};
             if (state != "error" && state != "disconnected") { state = "idle"; note = "Session closed."; }
+            ClearInviteExport();
+            ResetBootstrap();
             break;
         }
         log(std::string("native_session event=") + net::EventName(event.type)
             + " reason=" + net::ReasonName(event.reason));
     }
+    void RememberPlayer() noexcept {try{
+        if(connectionRememberAttempted||!playerConnectionContext||!pendingJoinCredential||!joinBootstrap||!ready||closing)return;
+        const auto bound=playerConnectionContext();const auto& source=*joinBootstrap;
+        if(!bound||bound->world!=source.permit.world||bound->player!=source.player)return;
+        connectionRememberAttempted=true;
+        playerconnection::Record record;record.world=bound->world;record.player=pendingJoinCredential->credential;
+        record.session=source.session;record.host=source.permit.host;record.address=pendingJoinCredential->hostAddress;record.port=pendingJoinCredential->port;
+        std::error_code error;std::filesystem::create_directory(playerConnectionRoot,error);
+        const auto stored=error?playerconnection::Result{}:playerconnection::Store(playerConnectionRoot,record);
+        pendingJoinCredential.reset();
+        const bool ok=stored.code==playerconnection::Code::Stored||stored.code==playerconnection::Code::Duplicate;
+        log(std::string("native_player_connection remembered=")+(ok?"1":"0")+" authenticated_profile_binding=1");
+        if(!ok)note="Connected; private reconnect identity could not be saved.";
+    }catch(...){connectionRememberAttempted=true;pendingJoinCredential.reset();try{log("native_player_connection remembered=0 local_storage_unavailable=1");}catch(...) {}}}
     void Pump() {
+        // The bridge establishes this at its first trusted engine callback;
+        // transport workers and trusted Stop never call GameMaker routines.
+        const auto currentThread=GetCurrentThreadId();
+        if (!pumpThread) pumpThread=currentThread;
+        if (currentThread!=pumpThread) return;
         if (!AurieSuccess(engine->GetGlobalInstance(&global)) || !global) return;
+        if(bootstrapClearPending)ResetBootstrap();
+        if (inviteExportClearPending) {
+            if (closing) invites.clear();
+            ClearInviteExport();
+        }
         Set("stonks_mp_native_available", RValue(1.0));
         Set("stonks_mp_native_api_version", RValue(3.0));
         auto command = Take("stonks_mp_native_command", 512);
+        StringWipe wipeCommand(command);
         if (!command.empty()) {
             const auto request = Read("stonks_mp_native_request_id");
             if (request.IsNumberConvertible()) {
@@ -412,13 +821,29 @@ struct NativeSessionBridge::Impl {
             }
             previousStatus.clear();
             Command(command);
-            SecureZeroMemory(command.data(), command.size());
         }
         FlushReplies();
         // Bound disk-backed action work and preserve reply queue capacity.
         const auto pollBudget = std::min<std::size_t>(4,net::MaxPendingReceipts-replies.size());
         if (pollBudget) for (auto& event : worker.Poll(pollBudget)) Event(event);
         FlushReplies();
+        const auto refresh=Read("stonks_mp_native_actor_refresh");
+        if((refresh.m_Kind==VALUE_REAL&&refresh.m_Real==1)||(refresh.m_Kind==VALUE_INT32&&refresh.m_i32==1)){
+            Set("stonks_mp_native_actor_refresh",RValue(0.0));bootstrapRefreshRequested=true;
+        }
+        RequestBootstrap();
+        RememberPlayer();
+        PumpTelephone();
+        const auto* pendingWorld=worldOrder?orderedNativeWorlds.Front():(pendingNativeWorld?&*pendingNativeWorld:nullptr);
+        if(worldConsumer&&joinBootstrap&&pendingWorld&&pendingWorld->revision>deliveredNativeWorld){
+            const auto status=worker.GetStatus();const auto& source=*joinBootstrap;const auto& event=*pendingWorld;
+            if(ready&&!closing&&source.session==status.sessionId&&event.sessionId==source.session
+                &&event.connectionGeneration==source.connectionGeneration&&status.peers.size()==1
+                &&status.peers[0].connectionGeneration==source.connectionGeneration){
+                bool accepted=false;try{accepted=worldConsumer(source,event.worldJson);}catch(...){log("native_world application unavailable");}
+                if(accepted){deliveredNativeWorld=event.revision;if(worldOrder)orderedNativeWorlds.AcceptFront();else pendingNativeWorld.reset();}
+            }
+        }
         auto action = Take("stonks_mp_native_action_payload",net::MaxActionBytes);
         if (!action.empty()) {
             const auto id = Read("stonks_mp_native_action_id");
@@ -434,25 +859,44 @@ struct NativeSessionBridge::Impl {
             const bool sessionValid = session.m_Kind == VALUE_STRING
                 && Unhex(session.ToString(),requestedSession.data(),requestedSession.size());
             if (!sessionValid) result = net::ActionResult::InvalidSession;
-            else if (!localPendingAction) result = worker.SubmitGuestAction(requestedSession,requestId,std::move(action));
+            const auto submissionStatus=worker.GetStatus();
+            if(sessionValid&&!localPendingAction)result = worker.SubmitGuestAction(requestedSession,requestId,std::move(action));
             if (result == net::ActionResult::Queued) {
                 localPendingAction = requestId; localPendingSession = requestedSession;
+                localPendingGeneration=submissionStatus.peers.size()==1?submissionStatus.peers[0].connectionGeneration:0;
+                lastSubmittedAction=requestId;
             }
             else Set("stonks_mp_native_action_result",RValue("{\"request\":" + std::to_string(requestId)
                 + ",\"session\":\"" + (sessionValid ? Hex(requestedSession.data(),requestedSession.size()) : "")
                 + "\",\"failure\":\"not_submitted\"}"));
         }
+        SendFriendRequest();
+        Set("stonks_mp_native_action_next_id",RValue(lastSubmittedAction<net::MaxExactRequestId?static_cast<double>(lastSubmittedAction+1):0.0));
+        Set("stonks_mp_native_action_pending",RValue(localPendingAction?1.0:0.0));
         auto world = Take("stonks_mp_native_public_world", net::MaxWorldBytes);
-        if (!world.empty()) {
+        if(worldProducer&&worldPublicationAllowed&&ready&&role=="host"&&!closing){
+            try{if(auto native=worldProducer();native&&native->revision>publishedNativeWorld&&native->revision<=MaxExactRevision
+                    &&BoundedWorldJson(native->json)){
+                if(worldOrder)if(auto day=worldOrder(native->json);day&&*day<=dayhistory::MaxDay)
+                    publicDays.Observe(static_cast<unsigned>(*day),native->json);
+                const auto result=worker.PublishWorld(native->revision,std::move(native->json));
+                if(result==net::PublishResult::Queued){publishedNativeWorld=native->revision;hostGameSeconds=native->gameSeconds;}
+                else if(result!=net::PublishResult::StaleRevision)note="Could not publish host world.";
+            }}catch(...){log("native_world publication unavailable");}
+        }
+        if (!worldProducer&&!world.empty()) {
             const auto revision = Read("stonks_mp_native_public_revision");
-            if (ready && role == "host" && revision.IsNumberConvertible()) {
+            if (worldPublicationAllowed && ready && role == "host" && revision.IsNumberConvertible()) {
                 const double number = revision.ToDouble();
                 if (number >= 1 && number <= static_cast<double>(MaxExactRevision) && std::floor(number) == number
                     && BoundedWorldJson(world)) {
                     const auto result = worker.PublishWorld(static_cast<std::uint64_t>(number), std::move(world));
                     if (result != net::PublishResult::Queued && result != net::PublishResult::StaleRevision)
                         note = "Could not publish host market.";
-                    if (receipts && result == net::PublishResult::Queued) {
+                    // With application handlers the domain owns economic world
+                    // revisions. This public frame counter is marketRevision;
+                    // it must never overwrite a trade/selection ledger revision.
+                    if (receipts && result == net::PublishResult::Queued&&!bootstrapProvider&&!applicationAction) {
                         try {
                             const auto previous = receipts->WorldRevision();
                             if (static_cast<std::uint64_t>(number) > previous
@@ -464,7 +908,7 @@ struct NativeSessionBridge::Impl {
             }
         }
         const auto status = worker.GetStatus();
-        const auto count = status.running ? 1 + status.peers.size() : 0;
+        const auto count = status.running ? status.peers.size() + (ownedWorldControl?0:1) : 0;
         // Every string here is a fixed internal label, never packet data or a credential.
         const std::string serialized = "{\"request\":" + std::to_string(acknowledgedRequest)
             + ",\"api\":3,\"protocol\":" + std::to_string(net::ProtocolVersion)
@@ -472,7 +916,8 @@ struct NativeSessionBridge::Impl {
             + ",\"state\":\"" + state + "\",\"role\":\"" + role
             + "\",\"ready\":" + (ready ? "true" : "false") + ",\"running\":"
             + (status.running ? "true" : "false") + ",\"size\":" + std::to_string(count)
-            + ",\"port\":" + std::to_string(port) + ",\"note\":\"" + note + "\"}";
+            + ",\"port\":" + std::to_string(port) + ",\"maxPlayers\":"+std::to_string(maximumPlayers)
+            + ",\"note\":\"" + note + "\"}";
         if (serialized != previousStatus) {
             previousStatus = serialized;
             Set("stonks_mp_native_status", RValue(serialized));
@@ -488,10 +933,186 @@ NativeSessionBridge::NativeSessionBridge(YYTKInterface* engine, std::uint8_t ada
 NativeSessionBridge::~NativeSessionBridge() = default;
 void NativeSessionBridge::Pump() { impl_->Pump(); }
 bool NativeSessionBridge::Hosting() const { return impl_->role == "host" && impl_->ready; }
+bool NativeSessionBridge::StartFreshHost(std::uint16_t port,unsigned limit,bool allInterfaces){
+    auto& s=*impl_;
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!port||limit<2||limit>8
+        ||!s.worker.IsStopped()||s.ready||s.closing||s.localPendingAction||s.nativePendingAction||s.nativeActionResult)return false;
+    auto command=std::string("host|")+std::to_string(port)+"|"+std::to_string(limit)+(allInterfaces?"|all":"|loopback");
+    s.previousStatus.clear();s.Command(command);
+    return s.role=="host"&&s.state=="starting"&&!s.worker.IsStopped();
+}
+std::optional<LocalHostInvitation> NativeSessionBridge::ReadLocalHostInvitation(unsigned index)const{auto& s=*impl_;
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!GetHostBootstrap()||s.closing||!s.hostSession
+        ||index>=s.invites.size()||s.hostSession->session!=s.receiptSession)return {};
+    const auto& c=s.invites[index];return LocalHostInvitation{s.receiptSession,c.identity,c.key,s.port,static_cast<unsigned>(s.invites.size())};
+}
+bool NativeSessionBridge::JoinOwnedLoopback(const LocalHostInvitation& invitation){auto& s=*impl_;
+    const auto nonzero=[](const auto& k){return std::any_of(k.begin(),k.end(),[](auto b){return b!=0;});};
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!s.worker.IsStopped()||s.ready||s.closing
+        ||!invitation.port||!nonzero(invitation.session)||!nonzero(invitation.identity)||!nonzero(invitation.secret)
+        ||!invitation.count||invitation.count>net::MaxPlayerConnections)return false;
+    auto command=std::string("join|127.0.0.1|")+std::to_string(invitation.port)+"|";StringWipe wipe(command);
+    AppendHex(command,invitation.identity.data(),invitation.identity.size());AppendHex(command,invitation.secret.data(),invitation.secret.size());
+    s.previousStatus.clear();s.Command(command);s.maximumPlayers=invitation.count;
+    return s.role=="guest"&&s.state=="joining"&&!s.worker.IsStopped();
+}
+bool NativeSessionBridge::SetLocalOwnerInvitationHandler(std::function<bool(unsigned)> handler){auto& s=*impl_;
+    if(s.pumpThread&&GetCurrentThreadId()!=s.pumpThread)return false;s.localOwnerInvitation=std::move(handler);return true;
+}
+bool NativeSessionBridge::IsWorldWorker() const noexcept{return impl_->ownedWorldControl;}
+void NativeSessionBridge::RequireStockCheckpoint(std::uint64_t change) noexcept{
+    if(impl_->ownedWorldControl)impl_->requiredChange=change;
+}
+void NativeSessionBridge::WorldCheckpointCommitted(std::uint64_t through) noexcept{
+    if(impl_->ownedWorldControl)impl_->savedChanges=through;
+}
+bool NativeSessionBridge::EnableOwnedWorldControl(){auto& s=*impl_;
+    if(s.pumpThread||s.ownedWorldControl)return false;
+    s.ownedWorldControl=true;return true;
+}
+bool NativeSessionBridge::SnapshotHostIdentity(const std::filesystem::path& root)const{
+    auto& s=*impl_;if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!s.ownedWorldControl||!GetHostBootstrap()||!s.hostSession||s.closing)return false;
+    return hostsession::Store(root,*s.hostSession).code==hostsession::Code::Stored;
+}
+bool NativeSessionBridge::SetOwnedWorldSaveHandler(std::function<std::string(bool)> handler){auto& s=*impl_;
+    if(!s.ownedWorldControl||s.pumpThread||!handler||s.ownedWorldSave)return false;
+    s.ownedWorldSave=std::move(handler);return true;
+}
+bool NativeSessionBridge::ConfigurePlayerReconnect(const std::filesystem::path& root,std::function<std::optional<SavedPlayerContext>()> context){
+    auto& s=*impl_;if(s.pumpThread||s.playerConnectionContext||!context||!root.is_absolute()||root.lexically_normal()!=root)return false;
+    s.playerConnectionRoot=root;s.playerConnectionContext=std::move(context);return true;
+}
+bool NativeSessionBridge::IsSavedWorldOwner(const SavedPlayerContext& expected)const noexcept{
+    try{
+        const auto& s=*impl_;
+        if(!s.playerConnectionContext||s.playerConnectionRoot.empty())return false;
+        const auto saved=playerconnection::Load(s.playerConnectionRoot,expected.world,expected.player);
+        if(saved.code!=playerconnection::Code::Loaded||!saved.record)return false;
+        // The worker reserves its first player credential for the owner. Even
+        // a guest joining on loopback must not receive a crown.
+        const auto& connection=*saved.record;
+        const auto identity=hostsession::Load(s.directory/"multiplayer-development"/"host-sessions",connection.session);
+        if(identity.code!=hostsession::Code::Loaded||!identity.record||identity.record->guests.empty())return false;
+        const auto& owner=identity.record->guests.front();
+        return identity.record->host==connection.host&&identity.record->session==connection.session
+            &&owner.identity==expected.player&&owner.key==connection.player.key;
+    }catch(...){return false;}
+}
+SavedPlayerJoin NativeSessionBridge::ResumeSavedPlayer(const SavedPlayerContext& expected)noexcept{try{auto& s=*impl_;
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!s.playerConnectionContext||!s.worker.IsStopped()||s.ready||s.closing)return SavedPlayerJoin::Unavailable;
+    const auto bound=s.playerConnectionContext();if(!bound||bound->world!=expected.world||bound->player!=expected.player)return SavedPlayerJoin::Rejected;
+    if(!std::filesystem::exists(s.playerConnectionRoot))return SavedPlayerJoin::Unavailable;
+    auto saved=playerconnection::Load(s.playerConnectionRoot,expected.world,expected.player);
+    if(saved.code==playerconnection::Code::Missing)return SavedPlayerJoin::Unavailable;
+    if(saved.code!=playerconnection::Code::Loaded||!saved.record)return SavedPlayerJoin::Rejected;
+    auto command=std::string("join|")+saved.record->address+"|"+std::to_string(saved.record->port)+"|";StringWipe wipe(command);
+    AppendHex(command,saved.record->player.identity.data(),saved.record->player.identity.size());
+    AppendHex(command,saved.record->player.key.data(),saved.record->player.key.size());
+    s.previousStatus.clear();s.Command(command,true);
+    if(s.role!="guest"||s.state!="joining"||s.worker.IsStopped())return SavedPlayerJoin::Rejected;
+    s.reconnectPin=std::move(saved.record);
+    s.log("native_player_connection saved_join_started=1 authority_pin_required=1");
+    return SavedPlayerJoin::Started;
+}catch(...){return SavedPlayerJoin::Rejected;}}
+bool NativeSessionBridge::GuestLinkInterrupted()const{
+    const auto& s=*impl_;
+    return s.interrupted.has_value()||(s.joinBootstrap&&!s.closing&&!GetJoinBootstrap());
+}
+SavedPlayerJoin NativeSessionBridge::ResumeInterruptedPlayer(const JoinBootstrap& expected)noexcept{try{
+    auto& s=*impl_;
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||s.closing)return SavedPlayerJoin::Rejected;
+    if(!s.interrupted)return s.joinBootstrap?SavedPlayerJoin::Unavailable:SavedPlayerJoin::Rejected;
+    if(!s.interrupted->drained)return SavedPlayerJoin::Unavailable;
+    if(s.interrupted->owner!=expected||s.nativeActionResult||s.nativePendingAction||s.localPendingAction)
+        return SavedPlayerJoin::Rejected;
+    // A new worker owns a fresh TLS channel and fresh queues. Keep the
+    // application request counter monotonic across that boundary.
+    const auto last=s.interrupted->lastAction;
+    if(ResumeSavedPlayer({expected.permit.world,expected.player})!=SavedPlayerJoin::Started)
+        return SavedPlayerJoin::Rejected;
+    s.lastSubmittedAction=last;
+    s.continuing=expected;
+    return SavedPlayerJoin::Started;
+}catch(...){return SavedPlayerJoin::Rejected;}}
+bool NativeSessionBridge::StartSavedHost(const SessionApplicationKey& session,std::uint16_t port,bool allInterfaces){
+    auto& s=*impl_;
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!port||!s.worker.IsStopped()
+        ||s.ready||s.closing||s.localPendingAction||s.nativePendingAction||s.nativeActionResult)return false;
+    const auto saved=hostsession::Load(s.directory/"multiplayer-development"/"host-sessions",session);
+    if(saved.code!=hostsession::Code::Loaded||!saved.record
+        ||(!s.ownedWorldControl&&saved.record->guests.size()>=net::MaxPlayerConnections))return false;
+    auto lease=hostsession::Lease::Acquire(s.directory/"multiplayer-development"/"host-sessions",session);
+    if(!lease)return false;
+    // No bootstrap or snapshot from the previous connection survives restart.
+    s.ResetBootstrap();s.ClearInviteExport();s.worldPublicationAllowed=false;
+    net::HostOptions options;options.adapter=s.adapter;options.port=port;
+    options.listenScope=allInterfaces?net::ListenScope::AllInterfaces:net::ListenScope::Loopback;
+    options.savedSession=saved.record->session;options.guests=saved.record->guests;
+    s.hostSession=saved.record;s.hostSessionLease=std::move(lease);s.invites=saved.record->guests;s.resumingHost=true;
+    net::Reason reason;
+    if(!s.worker.StartHost(std::move(options),&reason)){
+        s.invites.clear();s.hostSession.reset();s.hostSessionLease.reset();s.resumingHost=false;return false;
+    }
+    s.role="host";s.state="starting";s.ready=false;s.port=port;
+    s.maximumPlayers=static_cast<unsigned>(s.invites.size())+(s.ownedWorldControl?0:1);
+    s.note="Restoring saved host session; native world pending.";
+    s.receipts.reset();s.receiptSession={};s.actorRoster.reset();s.replies.clear();return true;
+}
+void NativeSessionBridge::AllowWorldPublication(bool allowed) { impl_->worldPublicationAllowed=allowed; }
 std::optional<HostBootstrap> NativeSessionBridge::GetHostBootstrap() const {
     if (!Hosting() || impl_->closing || !impl_->receipts || !impl_->actorRoster
         || impl_->actorRoster->session != impl_->worker.GetStatus().sessionId) return std::nullopt;
     return impl_->actorRoster;
+}
+std::optional<JoinBootstrap> NativeSessionBridge::GetJoinBootstrap()const{
+    if(!impl_->pumpThread||GetCurrentThreadId()!=impl_->pumpThread||impl_->role!="guest"||!impl_->ready||impl_->closing||!impl_->joinBootstrap)return std::nullopt;
+    const auto status=impl_->worker.GetStatus();const auto& value=*impl_->joinBootstrap;
+    if(!status.running||!status.ready||status.sessionId!=value.session||status.peers.size()!=1
+        ||status.peers[0].connectionGeneration!=value.connectionGeneration||value.player!=impl_->joinIdentity)return std::nullopt;
+    return value;
+}
+bool NativeSessionBridge::BeginReplacementWorldBaseline(const JoinBootstrap& source,std::uint64_t retired)noexcept{try{
+    const auto current=GetJoinBootstrap();auto& s=*impl_;
+    if(!current||!retired||retired>=net::MaxExactRequestId||!s.worldOrder||!s.worldConsumer||s.orderedNativeWorlds.Faulted()
+        ||current->session!=source.session||current->player!=source.player||current->connectionGeneration!=source.connectionGeneration
+        ||current->permit!=source.permit||source.permit.incarnation!=retired+1)return false;
+    if(s.replacementBaselineIncarnation==source.permit.incarnation)return true;
+    if(s.replacementBaselineIncarnation>source.permit.incarnation||!s.orderedNativeWorlds.BeginFreshCharacterBaseline())return false;
+    s.replacementBaselineIncarnation=source.permit.incarnation;return true;
+}catch(...){return false;}}
+bool NativeSessionBridge::SetNativeWorldHandlers(NativeWorldProducer producer,NativeWorldConsumer consumer,NativeWorldOrder order,NativeWireWorldDay wireDay){
+    if(impl_->pumpThread&&GetCurrentThreadId()!=impl_->pumpThread)return false;
+    impl_->worldProducer=std::move(producer);impl_->worldConsumer=std::move(consumer);impl_->worldOrder=std::move(order);impl_->wireWorldDay=wireDay;return true;
+}
+dayhistory::Archive& NativeSessionBridge::HostDays(){return impl_->publicDays;}
+std::optional<std::uint64_t> NativeSessionBridge::SubmitNativeAction(std::string_view action){
+    const auto source=GetJoinBootstrap();
+    if(!source||impl_->localPendingAction||impl_->nativePendingAction||impl_->nativeActionResult
+        ||impl_->lastSubmittedAction>=net::MaxExactRequestId||!actorprotocol::BoundedObject(action))return std::nullopt;
+    const auto id=impl_->lastSubmittedAction+1;
+    if(impl_->worker.SubmitGuestAction(source->session,id,std::string(action))!=net::ActionResult::Queued)return std::nullopt;
+    impl_->localPendingAction=id;impl_->localPendingSession=source->session;impl_->lastSubmittedAction=id;
+    impl_->localPendingGeneration=source->connectionGeneration;
+    const bool page=action.starts_with(dayhistory::Prefix)
+        ||action.starts_with(R"({"kind":"property_catalog",)")
+        ||action.starts_with(R"({"kind":"facility_catalog",)");
+    impl_->pendingPageRequest=page?id:0;
+    const bool stock=action.starts_with(R"({"kind":"client_local_character",)")
+        ||action.starts_with(R"({"kind":"custody_status",)")
+        ||action.starts_with(R"({"kind":"custody_quote",)")
+        ||action.starts_with(R"({"kind":"custody_execute",)")
+        ||action.starts_with(R"({"kind":"custody_recover",)");
+    impl_->pendingStockRequest=stock?id:0;
+    impl_->nativePendingAction=id;impl_->nativePendingSource=*source;return id;
+}
+std::optional<NativeActionResult> NativeSessionBridge::TakeNativeActionResult(){
+    if(!impl_->pumpThread||GetCurrentThreadId()!=impl_->pumpThread||!impl_->nativeActionResult)return std::nullopt;
+    auto result=std::move(impl_->nativeActionResult);impl_->nativeActionResult.reset();return result;
+}
+std::optional<NativeActionResult> NativeSessionBridge::TakeNativeActionResultFor(std::uint64_t expectedRequestId){
+    if(!impl_->pumpThread||GetCurrentThreadId()!=impl_->pumpThread||!expectedRequestId
+        ||!impl_->nativeActionResult||impl_->nativeActionResult->requestId!=expectedRequestId)return std::nullopt;
+    return TakeNativeActionResult();
 }
 bool NativeSessionBridge::InitializeFreshActors(std::span<const initialization::ActorRecord> records) {
     const auto approved=GetHostBootstrap();
@@ -514,7 +1135,21 @@ bool NativeSessionBridge::InitializeFreshActors(std::span<const initialization::
         +" actors="+std::to_string(opening.size())+" spendable=0");
     return result==ledger::ResultCode::Committed || result==ledger::ResultCode::Duplicate;
 }
+bool NativeSessionBridge::SetApplicationHandlers(ActorBootstrapProvider provider,NativeActionHandler handler){
+    if(impl_->pumpThread&&GetCurrentThreadId()!=impl_->pumpThread)return false;
+    impl_->bootstrapProvider=std::move(provider);impl_->applicationAction=std::move(handler);return true;
+}
+ledger::ReceiptStore* NativeSessionBridge::HostReceiptStore() const {
+    if(!impl_->pumpThread||GetCurrentThreadId()!=impl_->pumpThread||impl_->closing||!Hosting()||!impl_->receipts)return nullptr;
+    const auto current=impl_->worker.GetStatus();
+    if(!current.running||!current.ready||current.role!=net::Role::Host||current.sessionId!=impl_->receiptSession)return nullptr;
+    return impl_->receipts.get();
+}
 void NativeSessionBridge::Stop() {
+    // No engine/GML calls here. The next trusted Pump clears only the exported
+    // invite, never a queued Stop or replacement Host/Join command.
+    impl_->inviteExportClearPending = true;
+    impl_->bootstrapClearPending=true;
     impl_->closing = true; impl_->ready = false; impl_->actorRoster.reset(); impl_->worker.Stop();
 }
 }

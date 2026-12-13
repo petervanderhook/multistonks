@@ -1,0 +1,86 @@
+# Windows installer and build instructions
+
+## Friend test 205
+
+Download `MultiStonks-friend-test-205-win-x64.zip` from the
+[GitHub prerelease](https://github.com/petervanderhook/multistonks/releases/tag/friend-test-205).
+Extract the whole archive before running `Multistonks.exe`. Read
+`FRIEND_TEST.txt` for setup and LAN play. Both players need the same build.
+
+## Build from source
+
+Use the tagged source on Windows x64 with PowerShell 7, Visual Studio 2022
+C++ Build Tools, the Windows SDK, CMake and the .NET Framework 4 compiler.
+Use a short checkout path. Run these commands in the repository root.
+Extract the matching dependency sources ZIP into `tools/native-bridge/build/deps`.
+It includes the Mbed TLS source distribution and the YYToolkit SDK plus
+the sources for the two loader projects.
+
+```powershell
+$d = 'tools/native-bridge/build/deps'
+Expand-Archive "$d/yytk-d5cc007.zip" "$d/sdk"
+cmake -E chdir $d cmake -E tar xjf mbedtls-4.1.2.tar.bz2
+cmake -S "$d/mbedtls-4.1.2" -B "$d/mbedtls-build" -G "Visual Studio 17 2022" -A x64 -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DGEN_FILES=OFF -DMBEDTLS_FATAL_WARNINGS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+cmake --build "$d/mbedtls-build" --config Release --parallel 4
+./tools/native-bridge/build.ps1
+```
+
+The installer uses unmodified x64 binaries from
+[Aurie v2.0.2](https://github.com/AurieFramework/Aurie/releases/tag/v2.0.2)
+and [YYToolkit v5.0.0c](https://github.com/AurieFramework/YYToolkit/releases/tag/v5.0.0c).
+Place `AurieCore.dll`, `AuriePatcher.exe` and `YYToolkit.dll` in
+`tools/native-bridge/build/deps/loaders`. You can also copy these three files
+from the installer archive's `payload` folder. The build checks their SHA-256
+digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
+revision is d5cc007. The dependency archives include their upstream build files.
+
+```powershell
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-205 -Release
+```
+
+The release option removes the local checkout prefix from source filenames
+in read-only diagnostic data in the packaged mod DLL. The package excludes
+game assets, profiles, credentials and logs.
+
+`Multistonks.exe` provides setup and a local multiplayer world/profile chooser.
+Setup verifies the supported executable/data pair through the native guard before
+copying explicitly listed assets from the player's own installation. Only the copy
+gets the Aurie loader, mod and essential runtime flags. Multiplayer uses process-local
+save directories; system-wide environment variables are not changed.
+
+Native profiles bind to the prepared executable hash. Repatching an executable is
+not byte-deterministic, so setup retains the exact verified prepared image locally.
+Reinstalling the same package restores that image and preserves the world catalogue
+and profile bytes. For an installed copy with the same game and loader versions,
+run the new package from a separate folder and choose **Update multiplayer**.
+For custom paths, run `Multistonks.exe --update --root "<installed folder>"`
+from the new package. An interrupted update can resume from that same package.
+Updates preserve the prepared image, existing worlds, settings and local identities.
+Changing the underlying game build requires a separate installation.
+
+Removal refuses while a game or world worker from that installation is running.
+It deletes only recorded, unchanged game assets. Changed files, unknown files,
+private profiles, connection identities, recovery data and the retained image stay.
+An ownership manifest cannot designate profile files for removal. Failed setup
+records a partial-install manifest when possible, removable through `--uninstall`.
+A hard process/power interruption during setup still needs recovery qualification.
+
+Run the preservation/rejection checks against a fresh ignored directory:
+
+```powershell
+./tools/distribution/test-installer.ps1 `
+  -PackageDirectory tools/native-bridge/build/package-test `
+  -TestDirectory tools/native-bridge/build/install-check `
+  -GameDirectory 'C:\path\to\your\original\STONKS-9800' `
+  -Edition Steam
+```
+
+The checks exercise real file copies, loader patching, removal and reinstallation.
+They deliberately change disposable package/ownership metadata to check rejection.
+They preserve the original executable/data hashes and check profile/settings bytes.
+They do not qualify native transactions, existing-character recovery, WAN play or
+the entire multiplayer product. Those require native connected gameplay evidence.
+
+The chooser is an interim launcher for the native Host/Join/Load screens. Completing
+the requested combined save-menu flow, bounded runtime diagnostics, source-complete
+release packaging, clean-PC prerequisites and installed two-PC gameplay remains work.

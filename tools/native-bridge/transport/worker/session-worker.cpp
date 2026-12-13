@@ -88,14 +88,52 @@ struct SessionWorker::Impl {
         Adapter adapter=Adapter::Steam;
         bool identitySelected=false,connecting=false,authenticated=false,ready=false;
         Clock::time_point started=Clock::now(),lastWrite=Clock::now(),frameStarted=Clock::now();
+        Clock::time_point retryAt{},retryUntil=started+std::chrono::seconds(12);
         std::deque<Outbound> output;
         std::array<unsigned char,4> prefix{};
         std::size_t prefixUsed=0,bodyUsed=0;
         std::vector<unsigned char> body;
         std::uint64_t receivedRevision=0;
+        std::optional<std::uint64_t> receivedWorldDay;
         std::uint64_t receivedRequest=0;
         Clock::time_point actionWindow=Clock::now();
         unsigned actionCount=0;
+        voice::Id call=0,partner=0;
+        Clock::time_point voiceWindow{};
+        unsigned voiceCount=0;
+        void SendAudio(voice::Id id,std::string_view bytes){
+            // Never let audio backlog occupy the reliable gameplay queue.
+            if(ready&&id&&id==call&&output.size()<3&&
+               std::none_of(output.begin(),output.end(),[](const auto& frame){return frame.type==MessageType::Voice;}))
+                Queue(MessageType::Voice,id,bytes);
+        }
+        Reason HandleVoice(const wire::Header& h,std::string_view payload){
+            if(!ready||!authenticated||h.role==owner->role||
+               (h.role!=Role::Host&&h.role!=Role::Guest)||h.adapter!=adapter)return Reason::RoleViolation;
+            if(h.type==MessageType::VoiceGrant){
+                if(owner->role!=Role::Guest)return Reason::RoleViolation;
+                if(!payload.empty()||h.revision>MaxExactRequestId)return Reason::MalformedFrame;
+                call=h.revision;
+                owner->channel->Grant(call);
+                return Reason::None;
+            }
+            if(payload.size()!=voice::Frame{}.size()||!h.revision)return Reason::MalformedFrame;
+            const auto now=Clock::now();
+            if(now-voiceWindow>=std::chrono::seconds(1)){voiceWindow=now;voiceCount=0;}
+            if(++voiceCount>80)return Reason::RateLimited;
+            if(h.revision!=call)return Reason::None; // stale/in-flight after hang-up
+            if(owner->role==Role::Host){
+                for(auto& p:owner->peers)if(p->generation==partner&&p->partner==generation){
+                    p->SendAudio(call,payload);
+                    break;
+                }
+            }else{
+                voice::Frame data;
+                std::memcpy(data.data(),payload.data(),data.size());
+                owner->channel->Receive(call,data);
+            }
+            return Reason::None;
+        }
         explicit Peer(Impl* o):owner(o),generation(++o->nextGeneration){if(!generation)throw Failure{Reason::Capacity};mbedtls_ssl_config_init(&config);mbedtls_ssl_init(&ssl);}
         ~Peer(){mbedtls_ssl_free(&ssl);mbedtls_ssl_config_free(&config);}
         static int SelectPsk(void* context,mbedtls_ssl_context* ssl,const unsigned char* id,std::size_t size){
@@ -179,6 +217,7 @@ struct SessionWorker::Impl {
         Reason HandleFrame(){
             wire::Header h{};auto error=wire::Decode(body,h);if(error!=Reason::None)return error;
             auto payload=std::string_view(reinterpret_cast<const char*>(body.data()+wire::HeaderBytes),body.size()-wire::HeaderBytes);
+            if(h.type==MessageType::VoiceGrant||h.type==MessageType::Voice)return HandleVoice(h,payload);
             if(owner->role==Role::Host){
                 if(h.role!=Role::Guest || (h.type!=MessageType::Hello&&h.type!=MessageType::ActionRequest))return Reason::RoleViolation;
                 if(h.type==MessageType::ActionRequest)return HandleAction(h,payload);
@@ -196,21 +235,52 @@ struct SessionWorker::Impl {
                     std::copy(payload.begin(),payload.end(),owner->session.begin());
                     if(!Nonzero(owner->session))return Reason::InvalidSession;
                     adapter=h.adapter;ready=true;
-                    owner->UpdateStatus();owner->Emit({EventType::Connected,Reason::None,{},adapter});
+                    owner->UpdateStatus();Event connected{EventType::Connected,Reason::None,{},adapter};
+                    connected.sessionId=owner->session;connected.connectionGeneration=generation;owner->Emit(std::move(connected));
                 }else{
                     if(h.type==MessageType::ActionReceipt)return HandleAction(h,payload);
                     if(h.type==MessageType::ActionRequest||h.type==MessageType::Hello||h.type==MessageType::Welcome)return Reason::RoleViolation;
                     if(h.type!=MessageType::World||h.adapter!=adapter||!h.revision||h.revision<=receivedRevision||payload.empty())return Reason::MalformedFrame;
                     if(!wire::ValidUtf8(payload))return Reason::MalformedFrame;
-                    receivedRevision=h.revision;
                     Event event{EventType::WorldSnapshot,Reason::None,{},adapter};
-                    event.revision=h.revision;event.worldJson=payload;owner->Emit(std::move(event));
+                    if(owner->join.worldDay){
+                        try{event.worldDay=owner->join.worldDay(payload);}catch(...){return Reason::MalformedFrame;}
+                        if(!event.worldDay||(receivedWorldDay&&*event.worldDay<*receivedWorldDay))return Reason::MalformedFrame;
+                    }
+                    receivedRevision=h.revision;receivedWorldDay=event.worldDay;
+                    event.revision=h.revision;event.worldJson=payload;event.sessionId=owner->session;
+                    event.connectionGeneration=generation;owner->Emit(std::move(event));
                 }
+            }
+            return Reason::None;
+        }
+        // A refused TCP connection has exchanged no TLS or game data. Retry
+        // only this case and only for the same saved endpoint. The regular
+        // worker loop stays responsive to Stop throughout the delay.
+        Reason ConnectError(int error){
+            const auto next=Clock::now()+std::chrono::milliseconds(750);
+            if(error!=WSAECONNREFUSED||!owner->join.waitForSavedHost||next>retryUntil)
+                return Reason::SocketFailure;
+            closesocket(socket.value);socket.value=INVALID_SOCKET;
+            connecting=false;retryAt=next;
+            return Reason::None;
+        }
+        Reason ConnectGuest(){
+            retryAt={};started=Clock::now();
+            socket.value=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+            if(socket.value==INVALID_SOCKET)return Reason::SocketFailure;
+            Nonblock(socket.value);
+            auto address=Address(owner->join.hostAddress,owner->join.port);
+            if(connect(socket.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))){
+                const int error=WSAGetLastError();
+                if(error!=WSAEWOULDBLOCK&&error!=WSAEINPROGRESS)return ConnectError(error);
+                connecting=true;
             }
             return Reason::None;
         }
         Reason Advance(){
             auto now=Clock::now();
+            if(retryAt!=Clock::time_point{})return now<retryAt?Reason::None:ConnectGuest();
             if(!ready && now-started>owner->HandshakeTimeout())return Reason::Timeout;
             if(prefixUsed && now-frameStarted>owner->HandshakeTimeout())return Reason::Timeout;
             if(connecting){
@@ -219,7 +289,8 @@ struct SessionWorker::Impl {
                 if(result<0)return Reason::SocketFailure;
                 if(!result)return Reason::None;
                 int error=0,size=sizeof(error);
-                if(getsockopt(socket.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&size)||error)return Reason::SocketFailure;
+                if(getsockopt(socket.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&size))return Reason::SocketFailure;
+                if(error)return ConnectError(error);
                 connecting=false;
             }
             if(!authenticated){
@@ -280,7 +351,7 @@ struct SessionWorker::Impl {
     mutable std::condition_variable wake;
     std::deque<QueuedEvent> events,actionEvents,failureEvents;
     std::uint64_t eventSequence=0,nextGeneration=0;
-    std::optional<Event> worldEvent;
+    std::deque<QueuedEvent> worldEvents;std::size_t worldEventBytes=0;
     std::shared_ptr<const World> pending,latest;
     std::uint64_t submittedRevision=0;
     SessionId session{};
@@ -297,6 +368,37 @@ struct SessionWorker::Impl {
     HostOptions host;
     JoinOptions join;
     std::vector<std::unique_ptr<Peer>> peers;
+    std::shared_ptr<voice::Channel> channel=std::make_shared<voice::Channel>();
+    voice::Routes voiceRoutes{};
+
+    void PumpVoice(){
+        if(role==Role::Guest){
+            if(peers.empty()||!peers.front()->call)return;
+            auto& p=*peers.front();
+            if(auto frame=channel->Send(p.call))
+                p.SendAudio(p.call,{reinterpret_cast<const char*>(frame->data()),frame->size()});
+            return;
+        }
+        voice::Routes routes;
+        {std::lock_guard lock(mutex);routes=voiceRoutes;}
+        for(auto& p:peers){
+            if(!p->ready)continue;
+            voice::Id partner=0,id=0;
+            for(const auto& r:routes){
+                if(!r.call)continue;
+                const auto other=p->generation==r.first?r.second:p->generation==r.second?r.first:0;
+                if(other&&std::any_of(peers.begin(),peers.end(),[&](auto& q){return q->ready&&q->generation==other;})){
+                    partner=other;id=r.call;break;
+                }
+            }
+            if(p->call==id&&p->partner==partner)continue;
+            // Immediately cut routing on revocation. Retry the grant frame
+            // after queued gameplay messages drain, even on a slow link.
+            if(p->output.size()>=18){p->partner=0;continue;}
+            p->call=id;p->partner=partner;
+            p->Queue(MessageType::VoiceGrant,id);
+        }
+    }
 
     Adapter LocalAdapter()const{return role==Role::Host?host.adapter:join.adapter;}
     auto HandshakeTimeout()const{return role==Role::Host?host.handshakeTimeout:join.handshakeTimeout;}
@@ -305,8 +407,19 @@ struct SessionWorker::Impl {
         std::lock_guard lock(mutex);
         event.sessionId=session;
         if(role==Role::Guest && (event.type==EventType::Disconnected ||
-            event.type==EventType::Error || event.type==EventType::Stopped))worldEvent.reset();
-        if(event.type==EventType::WorldSnapshot){worldEvent=std::move(event);return;}
+            event.type==EventType::Error || event.type==EventType::Stopped)){worldEvents.clear();worldEventBytes=0;}
+        if(event.type==EventType::WorldSnapshot){
+            // Loading can block the engine for longer than512 intraday ticks.
+            // Only a validated SAME-day tail may be superseded. Retain every
+            // distinct day and keep the original count/byte limits. Assign a
+            // new arrival sequence so queued action receipts keep their order.
+            const bool replace=event.worldDay&&!worldEvents.empty()&&worldEvents.back().event.worldDay==event.worldDay
+                &&worldEvents.back().event.sessionId==event.sessionId&&worldEvents.back().event.connectionGeneration==event.connectionGeneration;
+            const auto previous=replace?worldEvents.back().event.worldJson.size():0;
+            if((!replace&&worldEvents.size()>=512)||event.worldJson.size()>8*1024*1024-(worldEventBytes-previous)){overflow=true;return;}
+            if(replace){worldEventBytes-=previous;worldEvents.pop_back();}
+            worldEventBytes+=event.worldJson.size();worldEvents.push_back({++eventSequence,std::move(event)});return;
+        }
         if(event.type==EventType::Rejected){
             if(std::any_of(events.begin(),events.end(),[&](const QueuedEvent& e){return e.event.type==event.type&&e.event.reason==event.reason;}))return;
         }
@@ -379,25 +492,20 @@ struct SessionWorker::Impl {
             if(psa_crypto_init()!=PSA_SUCCESS)throw Failure{Reason::CryptoFailure};
             Socket listener;
             if(role==Role::Host){
-                if(BCryptGenRandom(nullptr,session.data(),static_cast<ULONG>(session.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||!Nonzero(session))throw Failure{Reason::CryptoFailure};
+                if(host.savedSession)session=*host.savedSession;
+                else if(BCryptGenRandom(nullptr,session.data(),static_cast<ULONG>(session.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||!Nonzero(session))throw Failure{Reason::CryptoFailure};
                 listener.value=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
                 if(listener.value==INVALID_SOCKET)throw Failure{Reason::SocketFailure};
                 int exclusive=1;setsockopt(listener.value,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<char*>(&exclusive),sizeof(exclusive));
-                auto address=Address(host.bindAddress,host.port);
+                auto address=Address(ListenAddress(host.listenScope),host.port);
                 if(bind(listener.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(listener.value,8))throw Failure{Reason::SocketFailure};
                 Nonblock(listener.value);int size=sizeof(address);
                 if(getsockname(listener.value,reinterpret_cast<sockaddr*>(&address),&size))throw Failure{Reason::SocketFailure};
                 {std::lock_guard lock(mutex);status.port=ntohs(address.sin_port);}
                 hostListening=true;UpdateStatus();Event event{EventType::Listening};event.port=ntohs(address.sin_port);Emit(std::move(event));
             }else{
-                auto peer=std::make_unique<Peer>(this);peer->socket.value=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
-                if(peer->socket.value==INVALID_SOCKET)throw Failure{Reason::SocketFailure};Nonblock(peer->socket.value);
-                auto address=Address(join.hostAddress,join.port);
-                if(connect(peer->socket.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))){
-                    int error=WSAGetLastError();
-                    if(error!=WSAEWOULDBLOCK&&error!=WSAEINPROGRESS)throw Failure{Reason::SocketFailure};
-                    peer->connecting=true;
-                }
+                auto peer=std::make_unique<Peer>(this);
+                if(auto reason=peer->ConnectGuest();reason!=Reason::None)throw Failure{reason};
                 peer->Configure();peers.push_back(std::move(peer));
             }
             while(!stop.load()){
@@ -418,11 +526,12 @@ struct SessionWorker::Impl {
                 if(!testHoldCommands.load())
 #endif
                 DrainCommands();
+                PumpVoice();
                 if(role==Role::Host){
                     for(int i=0;i<2&&!stop.load();++i){
                         SOCKET accepted=accept(listener.value,nullptr,nullptr);
                         if(accepted==INVALID_SOCKET){if(WSAGetLastError()!=WSAEWOULDBLOCK)throw Failure{Reason::SocketFailure};break;}
-                        if(peers.size()>=7){closesocket(accepted);Emit({EventType::Rejected,Reason::Capacity});continue;}
+                        if(peers.size()>=MaxPlayerConnections){closesocket(accepted);Emit({EventType::Rejected,Reason::Capacity});continue;}
                         auto peer=std::make_unique<Peer>(this);peer->socket.value=accepted;Nonblock(accepted);peer->Configure();peers.push_back(std::move(peer));
                     }
                 }
@@ -447,6 +556,7 @@ struct SessionWorker::Impl {
             peers.clear();UpdateStatus();
         }catch(const Failure& failure){for(auto& p:peers)FailPeer(*p,failure.reason);Emit({EventType::Error,failure.reason});peers.clear();hostListening=false;UpdateStatus();}
         catch(...){for(auto& p:peers)FailPeer(*p,Reason::QueuePressure);Emit({EventType::Error,Reason::QueuePressure});peers.clear();hostListening=false;UpdateStatus();}
+        channel->Grant(0);
         // Peer TLS contexts are gone before wiping their configured PSKs.
         // Do not retain credentials in a stopped worker until its next Start/destruction.
         for(auto& credential:host.guests)SecureZeroMemory(credential.key.data(),credential.key.size());
@@ -463,7 +573,8 @@ SessionWorker::SessionWorker():impl_(std::make_shared<Impl>()){}
 SessionWorker::~SessionWorker(){Stop();if(impl_->thread.joinable())impl_->thread.join();}
 namespace {
 bool HostValid(const HostOptions& o){
-    if(!ValidAddress(o.bindAddress)||!wire::ValidAdapter(o.adapter)||o.guests.empty()||o.guests.size()>7||!ValidTimeout(o.handshakeTimeout)||!ValidTimeout(o.sendTimeout))return false;
+    if(o.savedSession&&!Nonzero(*o.savedSession))return false;
+    if(!ListenAddress(o.listenScope)||!wire::ValidAdapter(o.adapter)||o.guests.empty()||o.guests.size()>MaxPlayerConnections||!ValidTimeout(o.handshakeTimeout)||!ValidTimeout(o.sendTimeout))return false;
     for(std::size_t i=0;i<o.guests.size();++i){
         if(!ValidCredential(o.guests[i]))return false;
         for(std::size_t j=0;j<i;++j)if(o.guests[i].identity==o.guests[j].identity||EqualKey(o.guests[i],o.guests[j]))return false;
@@ -496,6 +607,14 @@ bool SessionWorker::Join(JoinOptions options,Reason* failure){
         impl_=std::make_shared<Impl>();impl_->role=Role::Guest;impl_->join=std::move(options);impl_->status.role=Role::Guest;impl_->status.running=true;impl_->running.store(true);
         impl_->thread=std::thread([state=impl_]{state->Run();});
     }catch(...){impl_->host.guests.clear();SecureZeroMemory(impl_->join.credential.key.data(),impl_->join.credential.key.size());impl_->running=false;processWorker=false;if(failure)*failure=Reason::QueuePressure;return false;}return true;
+}
+void SessionWorker::SetVoiceRoutes(const SessionId& session,const voice::Routes& routes){
+    std::lock_guard lock(impl_->mutex);
+    if(impl_->role==Role::Host&&impl_->status.ready&&impl_->status.sessionId==session)
+        impl_->voiceRoutes=routes;
+}
+std::shared_ptr<voice::Channel> SessionWorker::GuestVoice()const{
+    return impl_->role==Role::Guest?impl_->channel:nullptr;
 }
 PublishResult SessionWorker::PublishWorld(std::uint64_t revision,std::string json){
     if(!impl_->running.load()||impl_->stop.load())return PublishResult::Stopped;
@@ -545,12 +664,13 @@ std::vector<Event> SessionWorker::Poll(std::size_t maximum){
     if(impl_->overflow){result.push_back({EventType::QueueOverflow,Reason::QueuePressure});impl_->overflow=false;}
     while(result.size()<maximum){
         std::deque<Impl::QueuedEvent>* selected=nullptr;
-        for(auto* queue:{&impl_->events,&impl_->actionEvents,&impl_->failureEvents})
+        for(auto* queue:{&impl_->events,&impl_->actionEvents,&impl_->failureEvents,&impl_->worldEvents})
             if(!queue->empty()&&(!selected||queue->front().sequence<selected->front().sequence))selected=queue;
         if(!selected)break;
+        if(selected==&impl_->worldEvents)impl_->worldEventBytes-=selected->front().event.worldJson.size();
         result.push_back(std::move(selected->front().event));selected->pop_front();
     }
-    if(result.size()<maximum&&impl_->worldEvent){result.push_back(std::move(*impl_->worldEvent));impl_->worldEvent.reset();}
+
     return result;
 }
 Status SessionWorker::GetStatus()const{std::lock_guard lock(impl_->mutex);return impl_->status;}

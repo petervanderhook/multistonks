@@ -17,3 +17,5 @@
 *.out
 *.key
 *.pem
+**/*-results.json
+**/.local/

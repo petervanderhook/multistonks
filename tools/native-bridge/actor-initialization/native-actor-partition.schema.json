@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pinned native save-field ownership inventory, not an actor codec",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "revision", "authority", "sourceBuilds", "registries", "knownNativeDuplicate", "evidence", "fields", "special"],
+  "properties": {
+    "schema": {"const": "stonks-native-actor-partition"},
+    "revision": {"const": 1},
+    "authority": {
+      "type": "object", "additionalProperties": false,
+      "required": ["nativeRegistrationCoverage", "classificationComplete", "runtimeActorCodec", "fullActorReady", "scopeOnly"],
+      "properties": {
+        "nativeRegistrationCoverage": {"const": true}, "classificationComplete": {"const": false},
+        "runtimeActorCodec": {"const": false}, "fullActorReady": {"const": false}, "scopeOnly": {"const": true}
+      }
+    },
+    "sourceBuilds": {
+      "type": "object", "additionalProperties": false, "required": ["GOG", "Steam"],
+      "properties": {"GOG": {"$ref": "#/$defs/build"}, "Steam": {"$ref": "#/$defs/build"}}
+    },
+    "registries": {"type": "array", "minItems": 3, "maxItems": 3, "items": {
+      "type": "object", "additionalProperties": false, "required": ["name", "storage", "occurrences"],
+      "properties": {"name": {"$ref": "#/$defs/registry"}, "storage": {"enum": ["Global", "Controller"]}, "occurrences": {"type": "integer", "minimum": 1}}
+    }},
+    "knownNativeDuplicate": {"type": "object", "additionalProperties": false,
+      "required": ["registry", "name", "ordinals"], "properties": {
+        "registry": {"const": "savelocalvars"}, "name": {"const": "oldemioldlevel"}, "ordinals": {"const": [26, 27]}
+      }
+    },
+    "evidence": {"type": "object", "minProperties": 1, "additionalProperties": {
+      "type": "object", "additionalProperties": false, "required": ["meaning", "sources"],
+      "properties": {"meaning": {"type": "string", "minLength": 1}, "sources": {"$ref": "#/$defs/strings"}}
+    }},
+    "fields": {"type": "array", "minItems": 519, "maxItems": 519, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "registry", "name", "ordinals", "scope", "rowPolicy", "row0Scope", "otherRowsScope", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "registry": {"$ref": "#/$defs/registry"}, "name": {"$ref": "#/$defs/name"},
+        "ordinals": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "integer", "minimum": 0, "maximum": 65535}},
+        "scope": {"$ref": "#/$defs/scope"}, "rowPolicy": {"$ref": "#/$defs/rows"},
+        "row0Scope": {"$ref": "#/$defs/scope"}, "otherRowsScope": {"$ref": "#/$defs/scope"}, "evidence": {"$ref": "#/$defs/strings"}
+      }
+    }},
+    "special": {"type": "array", "minItems": 1, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "storage", "scope", "evidence", "components"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"}, "storage": {"type": "string", "minLength": 1}, "scope": {"$ref": "#/$defs/scope"},
+        "evidence": {"$ref": "#/$defs/strings"}, "components": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["name", "scope", "evidence", "representation"],
+          "properties": {
+            "name": {"$ref": "#/$defs/name"}, "scope": {"$ref": "#/$defs/scope"}, "evidence": {"$ref": "#/$defs/strings"},
+            "representation": {"type": "string", "minLength": 1}, "nativeField": {"type": "string", "minLength": 1},
+            "rowPolicy": {"$ref": "#/$defs/rows"}, "row0Scope": {"$ref": "#/$defs/scope"}, "otherRowsScope": {"$ref": "#/$defs/scope"}
+          }
+        }}
+      }
+    }}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z_0-9]*$"},
+    "registry": {"enum": ["saveglobalvars", "savelocalvars", "savearrayvars"]},
+    "scope": {"enum": ["Private", "Shared", "Transient", "Unknown"]},
+    "rows": {"enum": ["WholeValue", "PlayerPortraitThenNpc", "PlayerSlotUnknownThenNpc"]},
+    "strings": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "build": {"type": "object", "additionalProperties": false, "required": ["textSha256"], "properties": {"textSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}}
+  }
+}

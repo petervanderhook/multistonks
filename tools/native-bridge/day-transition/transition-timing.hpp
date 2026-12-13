@@ -25,6 +25,10 @@ struct Aggregate {
 struct Report {
     std::array<Aggregate, static_cast<std::size_t>(Category::Count)> categories{};
     std::uint64_t intervalUs = 0, rejectedSamples = 0;
+    // Exact bounded settlement durations, drained outside native simulation.
+    std::array<std::uint64_t,64> settlementUs{};
+    std::size_t settlementCount=0;
+    std::uint64_t settlementDropped=0;
 };
 struct Stamp { LONGLONG ticks = 0; bool valid = false; };
 
@@ -67,6 +71,10 @@ public:
         Add(aggregate.totalUs, elapsed);
         if (elapsed > aggregate.maxUs) aggregate.maxUs = elapsed;
         if (elapsed >= 10000) Add(aggregate.over10ms, 1);
+        if(category==Category::Settlement){
+            if(stats_.settlementCount<stats_.settlementUs.size())stats_.settlementUs[stats_.settlementCount++]=elapsed;
+            else Add(stats_.settlementDropped,1);
+        }
     }
     // Call outside measured/native sections, e.g. cursor Begin Step. At most
     // one numeric report per ten real seconds. TakeReport itself never logs.

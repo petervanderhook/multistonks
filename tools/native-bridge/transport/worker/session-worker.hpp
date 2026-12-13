@@ -1,14 +1,20 @@
 #pragma once
 #include <array>
+#include "voice-channel.hpp"
 #include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <optional>
 #include <vector>
 
 namespace stonks::transport {
-constexpr std::uint16_t ProtocolVersion = 2;
-constexpr std::uint16_t WorldSchemaVersion = 1;
+// A dedicated world worker has no player. Its creator connects like any friend.
+constexpr unsigned MaxPlayerConnections = 8;
+constexpr std::uint16_t ProtocolVersion = 4;
+// Wire compatibility only. Stored world snapshots retain their v5 format.
+constexpr std::uint16_t WorldSchemaVersion = 16; // shared settlement for fixed-price News offers
 constexpr std::size_t MaxFrameBytes = 64 * 1024;
 constexpr std::size_t MaxWorldBytes = MaxFrameBytes - 20;
 using Identity = std::array<unsigned char, 16>;
@@ -20,7 +26,7 @@ constexpr std::uint64_t MaxExactRequestId = (std::uint64_t{1} << 53) - 1;
 enum class Adapter : std::uint8_t { Steam = 1, Gog = 2 };
 enum class Role : std::uint8_t { Host = 1, Guest = 2 };
 enum class MessageType : std::uint8_t { Hello = 1, Welcome = 2, World = 3,
-    ActionRequest = 4, ActionReceipt = 5 };
+    ActionRequest = 4, ActionReceipt = 5, VoiceGrant = 6, Voice = 7 };
 enum class EventType { Listening, Connected, PeerJoined, WorldSnapshot, Disconnected,
     Rejected, QueueOverflow, Error, Stopped, ActionRequest, ActionReceipt, ActionFailed };
 enum class Reason { None, InvalidConfiguration, ProcessWorkerBusy, SocketFailure,
@@ -39,11 +45,25 @@ struct Credential {
 };
 // OS CSPRNG; independent of PSA. Never prints or persists credentials.
 bool GenerateCredential(Credential& credential) noexcept;
+// Local Host setting only. Never taken from a peer frame or arbitrary address.
+enum class ListenScope : std::uint8_t { Loopback=0, AllInterfaces=1 };
+constexpr const char* ListenAddress(ListenScope scope) noexcept {
+    switch(scope){case ListenScope::Loopback:return "127.0.0.1";case ListenScope::AllInterfaces:return "0.0.0.0";}
+    return nullptr;
+}
+inline std::optional<ListenScope> ParseListenScope(std::string_view value) noexcept {
+    if(value=="loopback")return ListenScope::Loopback;
+    if(value=="all")return ListenScope::AllInterfaces;
+    return {};
+}
 struct HostOptions {
-    std::string bindAddress = "127.0.0.1";
+    ListenScope listenScope=ListenScope::Loopback;
     std::uint16_t port = 0;
     Adapter adapter = Adapter::Steam;
-    std::vector<Credential> guests; // 1..7 distinct identities AND distinct keys
+    std::vector<Credential> guests; // 1..8 distinct identities AND distinct keys
+    // Trusted local persisted-world identity only; never accepted from a peer.
+    // Empty keeps the transport-only caller's fresh CSPRNG session behavior.
+    std::optional<SessionId> savedSession;
     std::chrono::milliseconds handshakeTimeout{5000};
     std::chrono::milliseconds sendTimeout{5000};
 };
@@ -52,8 +72,13 @@ struct JoinOptions {
     std::uint16_t port = 0;
     Adapter adapter = Adapter::Gog;
     Credential credential;
+    // Trusted native adapter only: pure bounded DATA decoder, no captured
+    // state/engine access. Null preserves transport-only ordered delivery.
+    std::optional<std::uint64_t> (*worldDay)(std::string_view)=nullptr;
     std::chrono::milliseconds handshakeTimeout{5000};
     std::chrono::milliseconds sendTimeout{5000};
+    // Local Load Game only. A saved host can still be starting its worker.
+    bool waitForSavedHost=false;
 };
 struct Event {
     EventType type = EventType::Error;
@@ -68,6 +93,7 @@ struct Event {
     MessageType messageType = MessageType::World;
     std::string actionJson;
     std::uint64_t connectionGeneration = 0; // opaque local TCP lifetime, never a ledger key
+    std::optional<std::uint64_t> worldDay; // locally decoded; never a wire field
 };
 struct PeerStatus { Identity identity{}; Adapter adapter = Adapter::Steam;
     std::uint64_t connectionGeneration = 0; };
@@ -106,6 +132,8 @@ public:
         std::uint64_t connectionGeneration, std::uint64_t requestId, std::string receiptJson);
     std::vector<Event> Poll(std::size_t maximum = 32);
     Status GetStatus() const;
+    void SetVoiceRoutes(const SessionId&,const voice::Routes&);
+    std::shared_ptr<voice::Channel> GuestVoice()const;
     // Nonblocking request. No socket shutdown/crypto operation on the caller's thread.
     void Stop() noexcept;
     bool IsStopped() const noexcept;

@@ -35,11 +35,19 @@ public:
     bool Shutdown();
     bool Allowed() const { return allowed_; }
     bool HooksReady() const { return installed_; }
+    using PressedKeyOverride = std::function<bool(YYTK::CInstance*,int,YYTK::RValue*)>;
+    // One local toolbar subscriber shares our keyboard_check_pressed detour.
+    // The Options mask always takes precedence; no second hook is installed.
+    bool SetPressedKeyOverride(void* expectedSource, PressedKeyOverride);
+    bool ClearPressedKeyOverride(const void* expectedSource) noexcept;
+    bool PressedKeyOverrideReady(const void* expectedSource) const noexcept;
+    bool DispatchPressedKey(YYTK::CInstance*,int,YYTK::RValue*) noexcept;
 
 private:
     YYTK::YYTKInterface* engine_;
     Aurie::AurieModule* module_;
     Log log_;
+    PressedKeyOverride pressedKeyOverride_;
     bool allowed_ = false, installed_ = false, installFailed_ = false;
     bool pending_ = false, ownedActivation_ = false, creating_ = false;
     int optionsId_ = -1, controllerId_ = -1;

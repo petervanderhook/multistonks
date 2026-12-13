@@ -1,5 +1,7 @@
 #include "native-quote-probe.hpp"
 #include "chart-resource-graph.hpp"
+#include "history-digest.hpp"
+#include <bcrypt.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,6 +31,29 @@ bool Executable(void* address) {
     return access == PAGE_EXECUTE || access == PAGE_EXECUTE_READ
         || access == PAGE_EXECUTE_READWRITE || access == PAGE_EXECUTE_WRITECOPY;
 }
+bool Readable(const void* address,std::size_t bytes){
+    const auto start=reinterpret_cast<std::uintptr_t>(address);if(!start||bytes>std::numeric_limits<std::uintptr_t>::max()-start)return false;
+    auto cursor=start;const auto end=start+bytes;
+    while(cursor<end){MEMORY_BASIC_INFORMATION page{};if(!VirtualQuery(reinterpret_cast<const void*>(cursor),&page,sizeof(page))||page.State!=MEM_COMMIT||(page.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+        const auto next=reinterpret_cast<std::uintptr_t>(page.BaseAddress)+page.RegionSize;if(next<=cursor)return false;cursor=std::min(next,end);}
+    return true;
+}
+bool NativeName(const char* value,const char* full,const char* shortName){
+    for(const auto* name:{full,shortName}){const auto size=std::strlen(name);if(Readable(value,size+1)&&value[size]==0&&std::memcmp(value,name,size)==0)return true;}return false;
+}
+std::uint32_t ResolveRegularFill(YYTKInterface* engine){
+    void* raw=nullptr;if(!AurieSuccess(engine->GetNamedRoutinePointer("gml_Script_player_fill_price",&raw))||!Readable(raw,sizeof(CScript)))throw ProbeFailure{"quote_script_missing"};
+    const auto* script=static_cast<CScript*>(raw);
+    if(!NativeName(script->m_Name,"gml_Script_player_fill_price","player_fill_price")||!Readable(script->m_Functions,sizeof(YYGMLFuncs))
+        ||!NativeName(script->m_Functions->m_Name,"gml_Script_player_fill_price","player_fill_price"))throw ProbeFailure{"quote_script_identity"};
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));const auto address=reinterpret_cast<std::uintptr_t>(script->m_Functions->m_ScriptFunction);
+    if(address!=base+0x192d5b0&&address!=base+0x195f340)throw ProbeFailure{"quote_script_pin"};
+    MEMORY_BASIC_INFORMATION page{};const auto* function=reinterpret_cast<const unsigned char*>(address);
+    constexpr std::array<unsigned char,16> prologue{0x48,0x89,0x54,0x24,0x10,0x48,0x89,0x4c,0x24,0x08,0x55,0x53,0x56,0x57,0x41,0x54};
+    if(!Executable(reinterpret_cast<void*>(address))||!VirtualQuery(function,&page,sizeof(page))||reinterpret_cast<std::uintptr_t>(page.AllocationBase)!=base
+        ||!Readable(function,prologue.size())||std::memcmp(function,prologue.data(),prologue.size()))throw ProbeFailure{"quote_native_entry_changed"};
+    return static_cast<std::uint32_t>(address-base);
+}
 constexpr std::size_t Capacity = 30, MaxArray = 4096, MaxList = 2048;
 constexpr std::size_t MaxNodes = 65536, MaxBytes = 8 * 1024 * 1024;
 constexpr double MaxExact = 9007199254740991.0;
@@ -45,6 +70,10 @@ bool Number(const RValue& v) {
 double Finite(const RValue& v) {
     if (!Number(v) || !std::isfinite(v.ToDouble())) throw ProbeFailure{"number"};
     return v.ToDouble();
+}
+double StrictFinite(const RValue& value){
+    if(value.m_Kind!=VALUE_REAL&&value.m_Kind!=VALUE_INT32&&value.m_Kind!=VALUE_INT64)throw ProbeFailure{"strict_numeric_kind"};
+    const auto number=value.ToDouble();if(!std::isfinite(number))throw ProbeFailure{"strict_numeric_nonfinite"};return number;
 }
 bool Exists(YYTKInterface* engine, const char* name) {
     return engine->CallBuiltin("variable_global_exists", {RValue(name)}).ToBoolean();
@@ -339,11 +368,23 @@ struct Snapshot {
         Pod(exists);
         if (!exists) { if (required || typed || number != -1) throw ProbeFailure{"invalid_list"}; return; }
         const auto count = Finite(engine->CallBuiltin("ds_list_size", {handle}));
-        if (count < 0 || count > MaxList || std::floor(count) != count)
+        const bool history=std::strcmp(name,"logs")==0;
+        const auto limit=history?detail::HistoryDigest::MaxEntries:MaxList;
+        if (count < 0 || count > limit || std::floor(count) != count)
             throw ProbeFailure{"list_size"};
         const auto size = static_cast<std::size_t>(count); Pod(size);
-        for (std::size_t i = 0; i < size; ++i)
+        if(history){
+            detail::HistoryDigest digest(size);
+            for(std::size_t i=0;i<size;++i){
+                Snapshot row;row.unsupportedKind=unsupportedKind;row.graphStats=graphStats;
+                row.Value(engine,engine->CallBuiltin("ds_list_find_value",{handle,RValue(static_cast<double>(i))}));
+                if(!digest.Add(row.bytes))throw ProbeFailure{"history_snapshot_bound"};
+            }
+            const auto hashed=digest.Finish();if(!hashed)throw ProbeFailure{"history_snapshot_hash"};
+            Raw(hashed->data(),hashed->size());
+        }else for (std::size_t i = 0; i < size; ++i)
             Value(engine, engine->CallBuiltin("ds_list_find_value", {handle, RValue(static_cast<double>(i))}));
+        if(Finite(engine->CallBuiltin("ds_list_size",{handle}))!=count)throw ProbeFailure{"list_size_changed"};
     }
 };
 
@@ -451,6 +492,30 @@ Company SelectCompany(YYTKInterface* engine, const char*& field) {
     }
     return chosen;
 }
+double RequestedCompany(YYTKInterface* engine,int slot,std::uint64_t quantity){
+    if(slot<0||slot>=static_cast<int>(Capacity)||!quantity||quantity>static_cast<std::uint64_t>(MaxExact))throw ProbeFailure{"regular_quote_bounds"};
+    const auto count=StrictFinite(Global(engine,"numberofcompany"));
+    if(count<1||count>Capacity||std::floor(count)!=count||slot>=count)throw ProbeFailure{"regular_quote_slot"};
+    auto capital=Global(engine,"company_stockprice"),issued=Global(engine,"company_number_a"),impact=Global(engine,"player_day_price_koef");
+    auto names=Global(engine,"company_name"),liquid=Global(engine,"company_liq");
+    for(auto* array:{&capital,&issued,&impact,&names,&liquid})if(ArraySize(engine,*array)<Capacity)throw ProbeFailure{"regular_quote_array_shape"};
+    const auto index=static_cast<std::size_t>(slot);const auto cap=StrictFinite(Entry(engine,capital,index));const auto shares=StrictFinite(Entry(engine,issued,index));
+    const auto coefficient=StrictFinite(Entry(engine,impact,index));const auto name=Entry(engine,names,index);const auto inactive=StrictFinite(Entry(engine,liquid,index));
+    if(cap<=0||cap>MaxExact||shares<1||shares>MaxExact||std::floor(shares)!=shares||static_cast<double>(quantity)>shares||coefficient<=0
+        ||name.m_Kind!=VALUE_STRING||name.ToString().empty()||inactive==1)throw ProbeFailure{"regular_quote_issuer_unavailable"};
+    return shares;
+}
+std::array<unsigned char,32> RegularFingerprint(const Snapshot& snapshot,std::uint32_t pin,int slot,std::uint64_t quantity,RegularSide side,double participation,double commission,double price,RValueType resultKind){
+    std::array<unsigned char,32> digest{};BCRYPT_ALG_HANDLE algorithm=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
+    auto good=[](NTSTATUS status){if(status<0)throw ProbeFailure{"quote_fingerprint_unavailable"};};
+    try{good(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0));good(BCryptCreateHash(algorithm,&hash,nullptr,0,nullptr,0,0));
+        auto add=[&](const void* bytes,std::size_t count){if(count>MaxBytes)throw ProbeFailure{"quote_fingerprint_bound"};good(BCryptHashData(hash,reinterpret_cast<PUCHAR>(const_cast<void*>(bytes)),static_cast<ULONG>(count),0));};
+        constexpr char domain[]="STONKS-NATIVE-REGULAR-QUOTE-v1";add(domain,sizeof(domain)-1);add(&pin,sizeof(pin));add(&slot,sizeof(slot));add(&quantity,sizeof(quantity));
+        const auto direction=static_cast<unsigned>(side);add(&direction,sizeof(direction));add(&participation,sizeof(participation));add(&commission,sizeof(commission));add(&price,sizeof(price));add(&resultKind,sizeof(resultKind));
+        add(snapshot.bytes.data(),snapshot.bytes.size());good(BCryptFinishHash(hash,digest.data(),static_cast<ULONG>(digest.size()),0));
+    }catch(...){if(hash)BCryptDestroyHash(hash);if(algorithm)BCryptCloseAlgorithmProvider(algorithm,0);throw;}
+    BCryptDestroyHash(hash);BCryptCloseAlgorithmProvider(algorithm,0);return digest;
+}
 }
 
 NativeQuoteProbe::NativeQuoteProbe(YYTKInterface* engine, const std::filesystem::path& directory, Log log)
@@ -458,6 +523,53 @@ NativeQuoteProbe::NativeQuoteProbe(YYTKInterface* engine, const std::filesystem:
     std::error_code error;
     allowed_ = engine_ && std::filesystem::is_regular_file(directory / "native-stock-quote-probe.enabled", error)
         && !error;
+}
+bool NativeQuoteProbe::BindEngineThread(DWORD thread){
+    if(!engine_||!thread||GetCurrentThreadId()!=thread||running_||(thread_&&thread_!=thread))return false;thread_=thread;return true;
+}
+std::optional<std::array<unsigned char,32>> NativeQuoteProbe::ObserveStateFingerprint(){
+    if(!engine_||!thread_||GetCurrentThreadId()!=thread_||running_)return {};
+    running_=true;struct Leave{bool& value;~Leave(){value=false;}}leave{running_};
+    try{
+        stage_="state_witness_capture";field_="controller";
+        if(StrictFinite(Global(engine_,"stonks_mp_native_world_ready"))!=1)throw ProbeFailure{"world_not_ready"};
+        const auto control=Controller(engine_);if(StrictFinite(Member(engine_,control,"onlyload"))>=0)throw ProbeFailure{"controller_not_ready"};
+        const auto snapshot=Capture(engine_,InstanceNumber(Member(engine_,control,"id")),field_,unsupportedKind_,graphStats_);
+        std::array<unsigned char,32> digest{};
+        if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,const_cast<unsigned char*>(snapshot.bytes.data()),
+            static_cast<ULONG>(snapshot.bytes.size()),digest.data(),static_cast<ULONG>(digest.size()))<0)throw ProbeFailure{"state_witness_hash_unavailable"};
+        stage_="state_witness_observed";reason_="observed_boundary_passed";return digest;
+    }catch(const ProbeFailure& error){reason_=error.reason;}catch(...){reason_="engine_access_failed";}return {};
+}
+std::optional<RegularQuote> NativeQuoteProbe::ObserveRegularQuote(int slot,std::uint64_t quantity,RegularSide side){
+    stage_="regular_quote_guard";field_="none";reason_="regular_quote_guard_rejected";unsupportedKind_=-1;
+    if(!engine_||!thread_||GetCurrentThreadId()!=thread_||running_||(side!=RegularSide::Buy&&side!=RegularSide::Sell)
+        ||slot<0||slot>=static_cast<int>(Capacity)||!quantity||quantity>static_cast<std::uint64_t>(MaxExact)||calls_==UINT64_MAX)return {};
+    running_=true;struct Leave{bool& value;~Leave(){value=false;}}leave{running_};
+    try{
+        stage_="regular_quote_preflight";field_="builtins";
+        for(const auto* name:requiredBuiltins){void* address=nullptr;if(!AurieSuccess(engine_->GetNamedRoutinePointer(name,&address))||!Executable(address))throw ProbeFailure{"builtin_unavailable"};}
+        if(StrictFinite(Global(engine_,"stonks_mp_native_world_ready"))!=1)throw ProbeFailure{"world_not_ready"};
+        const auto control=Controller(engine_);if(StrictFinite(Member(engine_,control,"onlyload"))>=0)throw ProbeFailure{"controller_not_ready"};
+        const auto controller=InstanceNumber(Member(engine_,control,"id"));const auto issued=RequestedCompany(engine_,slot,quantity);
+        const auto commission=StrictFinite(Global(engine_,"kommisia"));if(commission<0||commission>1)throw ProbeFailure{"regular_commission_bound"};
+        const double participation=(side==RegularSide::Buy?1.0:-1.0)*static_cast<double>(quantity)/issued;
+        if(!std::isfinite(participation)||participation==0||std::abs(participation)>1)throw ProbeFailure{"regular_participation_bound"};
+        CInstance* global=nullptr;if(!AurieSuccess(engine_->GetGlobalInstance(&global))||!global)throw ProbeFailure{"global_context"};
+        stage_="regular_capture_before";const auto before=Capture(engine_,controller,field_,unsupportedKind_,graphStats_);
+        const auto pin=ResolveRegularFill(engine_);const std::vector<RValue> arguments{RValue(slot),RValue(participation),RValue(1.0)};
+        RValue result;AurieStatus status=AURIE_MODULE_INITIALIZATION_FAILED;bool returned=false;
+        stage_="regular_native_call";field_="player_fill_price";++calls_;
+        try{status=engine_->CallGameScriptEx(result,"gml_Script_player_fill_price",global,global,arguments);returned=true;}catch(...){/* Still attempt the same after-capture; never retry or restore. */}
+        stage_="regular_capture_after";const auto after=Capture(engine_,controller,field_,unsupportedKind_,graphStats_);
+        if(const auto* changed=before.Difference(after)){field_=changed;throw ProbeFailure{"quote_changed_observed_state"};}
+        if(!returned||!AurieSuccess(status))throw ProbeFailure{"quote_unavailable"};
+        if(ResolveRegularFill(engine_)!=pin)throw ProbeFailure{"quote_script_changed"};
+        const auto afterCommission=StrictFinite(Global(engine_,"kommisia"));if(std::bit_cast<std::uint64_t>(afterCommission)!=std::bit_cast<std::uint64_t>(commission))throw ProbeFailure{"regular_commission_changed"};
+        const auto price=StrictFinite(result);if(price<=0||price>MaxExact)throw ProbeFailure{"quote_range"};
+        RegularQuote observation{price,commission,RegularFingerprint(before,pin,slot,quantity,side,participation,commission,price,result.m_Kind)};
+        stage_="regular_quote_observed";field_="none";reason_="observed_boundary_passed";return observation;
+    }catch(const ProbeFailure& error){reason_=error.reason;}catch(...){reason_="engine_access_failed";}return {};
 }
 void NativeQuoteProbe::Report() noexcept {
     try {

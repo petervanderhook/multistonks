@@ -3,6 +3,7 @@
 #include "transition-timing.hpp"
 #include "native-phase-tags.generated.hpp"
 #include "quiet-trace-sites.generated.hpp"
+#include "trace-argument-policy.hpp"
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -14,6 +15,15 @@ enum class Edition { Steam, Gog };
 constexpr std::size_t DailyMarkerCount = 10;
 constexpr std::size_t CompanyTraceSiteCount = 8;
 struct StageReport {
+    // A report contains exactly one runtime suppression policy. Disabled-mode
+    // known whitelist calls execute native trace and count here, rather than
+    // being reported as argument/type preservation failures.
+    bool traceSuppressionEnabled = true;
+    std::uint64_t policyPassthrough = 0;
+    // Optional console-only policy. Preserved includes policy-off calls and
+    // calls rejected by strict type/native-sink/callback guards.
+    bool consoleSuppressionEnabled = false;
+    std::uint64_t consoleSuppressed = 0, consolePreserved = 0;
     // Index0..9: elapsed gap ending at that exact native perf_lap call site.
     // Index10: remainder from the last observed marker until Other10 returns.
     // Branches can skip markers, so these are boundaries, not fixed workloads.
@@ -29,6 +39,9 @@ struct StageReport {
     std::uint64_t companyTraceSuppressed = 0, companyTracePreserved = 0;
     std::array<std::uint64_t,CompanyTraceSiteCount> companyTraceBySite{};
     std::uint64_t quietTraceSuppressed = 0, quietTracePreserved = 0;
+    // Exact quiet site11 only; reasons: argument vector,payload kind,arg1,result.
+    std::uint64_t investmentArrayTraceSuppressed = 0, investmentArrayTracePreserved = 0;
+    std::array<std::uint64_t,TracePreserveReasonCount> investmentArrayPreserveReasons{};
 };
 // Diagnostic observation of the game's EXISTING perf_lap calls only. Never
 // enables native perf/autotest settings or adds calls to native simulation.
@@ -45,6 +58,17 @@ public:
     bool Install(DWORD engineThread);
     bool Allowed() const noexcept;
     bool Installed() const noexcept;
+    // Engine-thread local A/B switch only; no network or GML command binding.
+    // Requires installed trace hook, no active hook/settlement, and an empty
+    // interval (normally immediately after TakeReport). Does not reinstall or
+    // alter whitelist/type guards. The initial policy remains enabled.
+    bool SetTraceSuppression(bool enabled);
+    bool TraceSuppressionEnabled() const noexcept;
+    // Independently switch the opt-in native-day-quiet-console.enabled hook.
+    // Same drained-interval/thread/lease rules; unavailable hook rejects.
+    // Defaults false even when installed. Preserves trace/logger execution.
+    bool SetConsoleSuppression(bool enabled);
+    bool ConsoleSuppressionEnabled() const noexcept;
     // Pair around every actual original Other10 execution on that engine thread.
     void BeginSettlement() noexcept;
     void EndSettlement() noexcept;
@@ -57,6 +81,7 @@ public:
     void Observe(void* nativeReturnAddress, int argc, YYTK::RValue** args) noexcept;
     bool SuppressDiagnosticTrace(void* nativeReturnAddress, const YYTK::RValue& result,
         int argc, YYTK::RValue** args) noexcept;
+    bool SuppressConsole(const YYTK::RValue& result,int argc,YYTK::RValue* args) noexcept;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

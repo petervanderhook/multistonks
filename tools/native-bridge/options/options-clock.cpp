@@ -35,6 +35,9 @@ struct InputMask {
 template<std::size_t I>
 void Query(RValue& result, CInstance* self, CInstance* other, int argc, RValue args[]) {
     if (maskDepth) { result = RValue(0.0); return; }
+    if constexpr (I == 1) {
+        if (owner && owner->DispatchPressedKey(self, argc, args)) { result = RValue(1.0); return; }
+    }
     // A successful installation always publishes a validated trampoline before
     // reactivation. Retain it if hook removal fails so passthrough remains safe.
     if (const auto original = hooks[I].original) original(result, self, other, argc, args);
@@ -84,10 +87,11 @@ bool Step(const std::string& name) {
 OptionsClock::OptionsClock(YYTKInterface* engine, AurieModule* module,
     const std::filesystem::path& directory, Log log)
     : engine_(engine), module_(module), log_(std::move(log)) {
-    std::error_code error;
-    allowed_ = engine_ && module_ && std::filesystem::is_regular_file(
-        directory / "native-options-clock-probe.enabled", error) && !error;
-    if (allowed_) Say("opt-in available; waiting for ready-world Options Create");
+    // The root creates this adapter only for a supported native clock build.
+    // Every activation still requires the live multiplayer ready/clock lease;
+    // ordinary singleplayer/title/settings controllers remain native.
+    allowed_ = engine_ && module_;
+    if (allowed_) Say("available; waiting for ready multiplayer Options Create");
 }
 void OptionsClock::Say(const std::string& message) {
     if (log_) log_("options_clock " + message);
@@ -202,6 +206,29 @@ bool OptionsClock::RemoveHooks() {
     if (removed) owner = nullptr;
     return removed;
 }
+bool OptionsClock::SetPressedKeyOverride(void* expectedSource, PressedKeyOverride callback) {
+    if (!allowed_ || !OnThread() || !expectedSource || !callback || pressedKeyOverride_) return false;
+    void* resolved=nullptr;
+    if (!AurieSuccess(engine_->GetNamedRoutinePointer("keyboard_check_pressed", &resolved))
+        || resolved!=expectedSource || !Install() || hooks[1].source!=expectedSource
+        || !hooks[1].owned || !Executable(hooks[1].original)
+        || !AurieSuccess(MmHookExists(module_, hooks[1].identifier))) return false;
+    pressedKeyOverride_=std::move(callback);
+    return true;
+}
+bool OptionsClock::PressedKeyOverrideReady(const void* expectedSource) const noexcept {
+    return installed_ && pressedKeyOverride_ && hooks[1].source==expectedSource
+        && hooks[1].owned && hooks[1].original
+        && AurieSuccess(MmHookExists(module_, hooks[1].identifier));
+}
+bool OptionsClock::ClearPressedKeyOverride(const void* expectedSource) noexcept {
+    if (!thread_ || GetCurrentThreadId()!=thread_ || hooks[1].source!=expectedSource) return false;
+    pressedKeyOverride_={};return true;
+}
+bool OptionsClock::DispatchPressedKey(CInstance* self,int argc,RValue* args) noexcept {
+    if (maskDepth || !thread_ || GetCurrentThreadId()!=thread_ || !PressedKeyOverrideReady(hooks[1].source)) return false;
+    try { return pressedKeyOverride_(self,argc,args); } catch (...) { return false; }
+}
 bool OptionsClock::Lifecycle(CodeEvent& event, const std::string& name, bool clockActive) {
     if (!allowed_ || !OnThread()) return false;
     if (name == "gml_Object_o_control_Destroy_0" || name == "gml_Object_o_control_CleanUp_0") {
@@ -281,7 +308,13 @@ bool OptionsClock::HandleControl(CodeEvent& event, const std::string& name,
     if (name.starts_with("gml_Object_o_control_Draw_")) { event.Override(true); return true; }
     if (event.CalledOriginal()) return true;
     InputMask mask; // engine input arrays/held states are NEVER modified
-    if (name == "gml_Object_o_control_Step_0" && runClockProbe) runClockProbe(event, name);
+    if (name == "gml_Object_o_control_Step_0" && runClockProbe
+        && !runClockProbe(event, name)) {
+        // A ready lease lost during dispatch must not fall through to an
+        // independently advancing original Step (including ordered guest days).
+        event.Override(true);
+        return true;
+    }
     // Force execution while the mask is alive. SDK must not auto-call afterward.
     if (!event.CalledOriginal()) event.Call();
     return true;

@@ -1,0 +1,77 @@
+MULTISTONKS - PRIVATE DEVELOPMENT BUILD
+
+Supports Windows x64, Steam 0.11.0.4 and GOG 0.11.0.3.
+This is an installation test package, not a completed multiplayer release.
+
+Open Multistonks.exe and choose your own installed STONKS-9800 folder.
+Setup checks the supported executable/data pair, copies the required game
+assets to a separate multiplayer folder, and patches only that copy.
+Your original game installation and singleplayer saves stay untouched.
+No administrator installation or system-wide environment changes are needed.
+
+To update an existing installation, close the game and installed launcher.
+Extract the new package in a separate folder, run its Multistonks.exe and
+choose Update multiplayer. Reopen the installed launcher to play. If the
+update stops partway through, rerun it from the same extracted package.
+
+After setup, open Multistonks.exe in the installation folder.
+Create a multiplayer world entry, select it and click Play. Use the game's
+Multiplayer -> Host/Join menus, or Load Game for that world's character.
+Choose a separate world entry when joining a different hosted world.
+Characters and their native saves stay bound to that world entry.
+
+For two PCs on the same home network, install the same build on each PC.
+On the first PC, choose Multiplayer -> Host. Select All interfaces for
+Listen, leave room for your guest, and note the TCP port (default 49312).
+After entering the world, open News and click Invite 1/3 (the total
+depends on player count). This copies one private player code. Each click
+advances to the next guest slot. Give each person a different code privately.
+
+On the second PC, choose Multiplayer -> Join. Enter your name, the host's
+LAN IPv4 address and port. Copy only your private code and click Paste invite.
+The code identifies your slot. Keep it out of IRC, screenshots and logs.
+Keep both world entries so each PC can resume its own character.
+
+Use the yen button in Charts to see actual starting prices for each period.
+The percent button compares changes from a shared zero baseline.
+
+Open News and select Contacts to see the connected slots. Player 1 hosts.
+Choose Suggest friendship beside another player. The recipient has seven
+in-game days to open News, select Contacts and accept or decline. A pending
+request adds an exclamation mark to News. Either friend can remove the
+connection, even while the other player is offline. Connected players
+see character names. Friends can also see each other's Fortune, reported
+by each game every few seconds. Hover over a name for the full value.
+Only the total is shared. Friends cannot see an itemized portfolio.
+
+Open News -> IRC for the shared #market room. Type a short message
+(up to 72 characters) and press Enter or click Send. Everyone in this
+game can read the last 32 messages, including players who join later.
+The host keeps them in memory for the current session only. No public
+IRC service or extra port is used.
+
+Events and offers have a seven-day in-game response window. Some are
+only valid during the relevant activity or while the terms still apply.
+For a voice call, open News -> Contacts and select Call. The other player
+has 48 in-game hours to answer under the date. The call stays connected
+until either player hangs up or disconnects.
+Hold the "Hold mic" button to speak and release it to mute. Use a headset
+and set your Windows default microphone and playback device before playing.
+If "Mic fail" appears, check microphone access for Windows desktop apps.
+The host relays the audio between the participants over the game's
+encrypted connections. The host can access audio in transit. The mod does
+not save recordings. Update everyone together for the new voice protocol.
+
+Keep private invitations and connection identity data private. Use the
+existing encrypted Host/Join connection flow. No public matchmaking exists.
+Everyone needs the same mod version. Steam and GOG players can use the
+same mod package with their respective supported game versions.
+An internet host still needs a reachable listen port/port forwarding.
+
+Remove mod deletes only unchanged files recorded during setup. Multiplayer
+saves, connection data, recovery archives and unknown/changed files remain.
+Reinstall the same package into the same folder to retain its world list.
+Close the game and its hosted world before removal or reinstalling.
+
+The package contains mod code and loader dependencies only. Required game
+assets are copied locally from each player's own supported installation.
