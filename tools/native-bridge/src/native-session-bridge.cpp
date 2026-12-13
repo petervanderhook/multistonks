@@ -249,6 +249,8 @@ struct NativeSessionBridge::Impl {
     void Failure(net::Reason reason) {
         interrupted.reset();continuing.reset();
         state = "error"; ready = false; note = Note(reason);
+        if(reconnectPin&&!continuing&&(reason==net::Reason::AuthenticationFailed||reason==net::Reason::InvalidSession))
+            note="Saved identity rejected. For a new world, use New profile in the launcher.";
         invites.clear();
         ClearInviteExport();
         ResetBootstrap();
@@ -657,7 +659,23 @@ struct NativeSessionBridge::Impl {
             options.waitForSavedHost=savedPlayer;
             if(fields[3]=="new"){
                 if(savedPlayer){Failure(reason);return;}
-                options.newPlayer=true;
+                // A profile is bound before the native picker opens. A player
+                // who quit at that picker has no Load Game row yet. Reuse the
+                // pinned identity on Join rather than claiming another seat.
+                const auto bound=playerConnectionContext?playerConnectionContext():std::nullopt;
+                if(bound){
+                    auto saved=playerconnection::Load(playerConnectionRoot,bound->world,bound->player);
+                    if(saved.code!=playerconnection::Code::Loaded||!saved.record||
+                       !playerconnection::MatchesJoin(*saved.record,bound->world,bound->player,options.hostAddress,requestedPort)){
+                        state="error";role.clear();ready=false;
+                        note="Profile already in use. Choose New profile in the launcher for this world.";
+                        log("native_player_connection profile_mismatch=1 enrollment_skipped=1");
+                        return;
+                    }
+                    options.credential=saved.record->player;
+                    reconnectPin=std::move(saved.record);
+                    log("native_player_connection join_retry=1 authority_pin_required=1");
+                }else options.newPlayer=true;
             }else if (!Unhex(fields[3].substr(0, 32), options.credential.identity.data(), 16)
                 || !Unhex(fields[3].substr(32), options.credential.key.data(), 32)) { Failure(reason); return; }
             joinIdentity=options.credential.identity;

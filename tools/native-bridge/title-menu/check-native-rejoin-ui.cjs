@@ -12,6 +12,7 @@ for(const name of ['mp_guest_native_rejoin_selected','mp_guest_native_character_
 function reset(value){globals=new Map([['stonks_mp_client_character_available',1]]);if(value!==undefined)globals.set('stonks_mp_native_rejoin_selected',value);writes=[];labels=[];notes=[];buttons=[];c.multiplayer={guest_native_requested:false};}
 function check(v){checks++;assert(v,'check '+checks);}
 for(const value of [undefined,0,2,-1,true,'1',NaN,Infinity,1.5]){reset(value);check(!c.mp_guest_native_rejoin_selected());c.mp_guest_draw('character');check(labels.includes('Your multiplayer character')&&buttons.some(b=>b.t==='Create character')&&notes[0].includes('perks'));}
+check(!buttons.some(b=>b.t==='Refresh account'||b.t==='Exchange'));
 reset(1);check(c.mp_guest_native_rejoin_selected());c.mp_guest_draw('character');check(labels.includes('Your saved multiplayer character')&&buttons.some(b=>b.t==='Restore character'));check(notes[0].includes('existing multiplayer world')&&notes[0].includes('does not create another character or starting grant'));
 check(c.mp_guest_native_begin());check(writes.length===1&&writes[0][0]==='stonks_mp_client_character_request'&&writes[0][1]===1&&c.multiplayer.session_note.includes('Restoring'));check(!c.mp_guest_native_begin()&&writes.length===1);
 reset(0);check(c.mp_guest_native_begin()&&c.multiplayer.session_note==='Opening native character creation...');check(writes.length===1&&writes[0][1]===1);

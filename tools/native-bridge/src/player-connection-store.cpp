@@ -57,6 +57,9 @@ Result Read(const std::filesystem::path& file,const Key& world,const Key& player
 }
 bool Valid(const Record& r)noexcept{return Nonzero(r.world)&&Nonzero(r.session)&&Nonzero(r.host)&&Nonzero(r.player.identity)&&Nonzero(r.player.key)
     &&r.host!=r.player.identity&&r.port&&Address(r.address);}
+bool MatchesJoin(const Record& r,const Key& world,const Key& player,std::string_view address,std::uint16_t port)noexcept{
+    return Valid(r)&&r.world==world&&r.player.identity==player&&r.address==address&&r.port==port;
+}
 bool SameAuthority(const Record& r,const Key& world,const Key& session,const Key& host,const Key& player)noexcept{
     return Valid(r)&&r.world==world&&r.session==session&&r.host==host&&r.player.identity==player;
 }

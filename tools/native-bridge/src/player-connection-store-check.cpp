@@ -27,6 +27,11 @@ int main(int argc,char** argv){try{
     check(loaded.code==p::Code::Loaded&&loaded.record.has_value(),"actual Windows DPAPI roundtrip");
     check(p::SameAuthority(*loaded.record,r.world,r.session,r.host,r.player.identity)&&loaded.record->player.key==r.player.key,"identity and secret restored exactly");
     check(loaded.record->address==r.address&&loaded.record->port==r.port,"endpoint restored");
+    check(p::MatchesJoin(*loaded.record,r.world,r.player.identity,r.address,r.port),"same profile and destination can retry Join");
+    check(!p::MatchesJoin(r,r.world,r.player.identity,"127.0.0.2",r.port),"no saved identity to another address");
+    check(!p::MatchesJoin(r,r.world,r.player.identity,r.address,49326),"no saved identity to another port");
+    check(!p::MatchesJoin(r,r.session,r.player.identity,r.address,r.port),"no other world");
+    check(!p::MatchesJoin(r,r.world,r.host,r.address,r.port),"no other player");
     auto changed=r.world;changed[0]^=1;
     check(!p::SameAuthority(r,changed,r.session,r.host,r.player.identity),"wrong world pin");
     changed=r.session;changed[0]^=1;check(!p::SameAuthority(r,r.world,changed,r.host,r.player.identity),"wrong session pin");

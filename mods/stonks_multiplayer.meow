@@ -1177,8 +1177,10 @@ mp_guest_draw = fun (page) {
   let state = multiplayer.guest_bootstrap
   let busy = mp_guest_busy()
   mp_title_button(27, 45, 100, "Character", true, page == "character")
-  mp_title_button(135, 45, 100, "Exchange", mp_guest_financial(), page == "exchange")
-  mp_title_button(345, 45, 106, "Refresh account", !busy, false)
+  if (page != "character" or !mp_guest_native_owned()) {
+    mp_title_button(135, 45, 100, "Exchange", mp_guest_financial(), page == "exchange")
+    mp_title_button(345, 45, 106, "Refresh account", !busy, false)
+  }
   if (page == "character") {
     if (variable_global_exists("stonks_mp_client_character_available") and mp_guest_native_owned()) {
       let copy = mp_guest_native_character_copy()
@@ -1246,6 +1248,7 @@ mp_guest_draw = fun (page) {
 }
 
 mp_guest_input = fun (page, x, y) {
+  if (page == "character" and mp_guest_native_owned() and y >= 45 and y <= 62) { return }
   let busy = mp_guest_busy()
   if (y >= 45 and y <= 62) {
     if (x >= 27 and x <= 127) {
@@ -1426,7 +1429,7 @@ draw_title_probe = fun () {
       mp_title_field(251, 51, 200, "Server address (IPv4)", "address")
       mp_title_field(27, 89, 92, "Port", "port")
       mp_title_panel(27, 151, 451, 193)
-      let description = "Enter the host's IP and port to create a character. Returning players should use Load Game."
+      let description = "Use New profile in the launcher for a different world. To finish character setup, join the same host again."
       if (!is_undefined(multiplayer.guest_world)) {
         let world = multiplayer.guest_world
         description = "Shared market: " + string(world.date.year) + "-" + string(world.date.month)

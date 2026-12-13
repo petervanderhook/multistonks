@@ -122,7 +122,7 @@ struct NativeClientCharacter::Impl {
  }
  bool Begin(DWORD t){if(!Bind(t)||!OnThread())return false;const auto joined=Joined();if(!joined){State(Phase::Failed,"Join a multiplayer world first.");return false;}
   if(active&&(phase!=Phase::Cancelled&&phase!=Phase::Failed&&phase!=Phase::WaitingProfile&&phase!=Phase::Idle))return false;
-  if(!callbacks.bindProfile(joined->authority)){State(Phase::WaitingProfile,"Open this world with its multiplayer save profile, then try again.");return false;}
+  if(!callbacks.bindProfile(joined->authority)){State(Phase::WaitingProfile,"Profile mismatch. Open New profile in the launcher for a new world.");return false;}
   active=joined;invalidated=false;character.reset();cashGrant.reset();grantAppliedController.reset();grantAppliedTicket.reset();saveChecks=0;nextSaveCheck=0;
   State(Phase::WaitingGrant,"Waiting for the host's character opening grant...");
   if(callbacks.requestCashGrant)callbacks.requestCashGrant(*active);
