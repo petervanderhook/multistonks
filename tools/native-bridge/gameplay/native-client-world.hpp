@@ -11,7 +11,7 @@ namespace stonks::actorcontext::calendar {class NativeCalendarObserver;}
 namespace stonks::clientworld {
 using Key=std::array<unsigned char,16>;
 using Digest=std::array<unsigned char,32>;
-constexpr unsigned Schema=5,MaxCompanies=30;
+constexpr unsigned LegacySchema=5,Schema=6,MaxCompanies=30;
 constexpr std::size_t MaxNameBytes=384,MaxEncodedBytes=57344,MaxCharacterCells=24,MaxCharacterTextBytes=128;
 constexpr std::uint64_t MaxExact=9007199254740991ULL;
 struct Context {Key world{},session{};std::uint64_t connectionGeneration=0;bool operator==(const Context&)const=default;};
@@ -42,6 +42,7 @@ struct Snapshot {
     Clock clock;
     double market=0,trend=0,cpiRate=0;
     std::vector<Company> companies;
+    double incomeTax=0; // Native global.nalog before personal deductions.
     bool operator==(const Snapshot&)const=default;
 };
 enum class Code {Captured,Applied,Duplicate,InvalidInput,WrongThread,WrongBinding,Stale,
@@ -50,7 +51,7 @@ struct Result {Code code=Code::Unavailable;const char* stage="input";unsigned fi
 // Fixed canonical JSON envelope of bounded hex chunks. Decoding accepts only
 // this schema/shape and finite typed DATA; no global names or callbacks on wire.
 // Authenticate the source session/connection BEFORE calling any native adapter.
-// Canonical v5 payload shared by the durable hex wrapper and the compact
+// Canonical v6 payload (v5 remains readable for existing saves) shared by the durable hex wrapper and the compact
 // live market envelope. Both enforce the same durable size and shape.
 std::optional<std::string> EncodePayload(const Snapshot&)noexcept;
 std::optional<Snapshot> DecodePayload(std::string_view)noexcept;

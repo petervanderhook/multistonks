@@ -114,6 +114,7 @@ std::optional<ResumeCandidate> NativeHostLoad::Candidate(){auto& s=*impl_;try{
  for(const auto& company:expected->companies){RValue* entry=nullptr;Need(Aurie::AurieSuccess(s.engine->GetArrayEntry(generations,company.slot,entry))&&entry);*entry=RValue(static_cast<double>(company.generation));}
  // Replace only mod metadata, holding the old managed array for rollback.
  const auto timerBefore=s.Member(*sole,"timer");bool timerChanged=false;
+ const auto taxBefore=s.Global("nalog");bool taxChanged=false;
  bool applied=false;try{
   // The native retired runner reconstructs with timer=-1. Restore ONLY its
   // canonical world timer from the already verified anchor; no loss/date/
@@ -124,6 +125,12 @@ std::optional<ResumeCandidate> NativeHostLoad::Candidate(){auto& s=*impl_;try{
    Need(Number(s.Member(*sole,"timer"))==expected->clock.timer);
   }
   s.engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_company_generations"),generations});applied=true;
+  // Native loading can reconstruct a different base rate. Use the verified
+  // world anchor when it has one, leaving character deductions untouched.
+  if(expected->schema==clientworld::Schema&&Number(taxBefore)!=expected->incomeTax){
+   s.At("restored_world_income_tax");taxChanged=true;
+   s.engine->CallBuiltin("variable_global_set",{RValue("nalog"),RValue(expected->incomeTax)});
+  }
   if(!s.reader){s.reader=std::make_unique<clientworld::NativeClientWorld>(s.engine,s.steam,s.callbacks.calendar);
    Need(s.reader->BindEngineThread(s.thread)&&s.reader->BindHost({s.ticket->worldId,s.ticket->context.session,1},*s.controller));}
   clientworld::Result result;const auto observed=s.reader->ReadHost(1,s.anchor->source.custodyRevision,&result);
@@ -133,6 +140,7 @@ std::optional<ResumeCandidate> NativeHostLoad::Candidate(){auto& s=*impl_;try{
    +" market="+std::to_string(observed->market)+" expected_market="+std::to_string(expected->market)
    +" trend="+std::to_string(observed->trend)+" expected_trend="+std::to_string(expected->trend)
    +" cpi="+std::to_string(observed->cpiRate)+" expected_cpi="+std::to_string(expected->cpiRate)
+   +" tax_restored="+std::to_string(taxChanged)+" tax="+std::to_string(observed->incomeTax)+" expected_tax="+std::to_string(expected->incomeTax)
    +" calendar="+std::to_string(observed->clock.year==expected->clock.year&&observed->clock.month==expected->clock.month&&observed->clock.day==expected->clock.day)
    +" date_exact="+std::to_string(observed->clock.nativeDate==expected->clock.nativeDate)
    +" market_exact="+std::to_string(observed->market==expected->market)+" trend_exact="+std::to_string(observed->trend==expected->trend)+" cpi_exact="+std::to_string(observed->cpiRate==expected->cpiRate));
@@ -147,10 +155,13 @@ std::optional<ResumeCandidate> NativeHostLoad::Candidate(){auto& s=*impl_;try{
    &&observed->clock.marketClosed==clientworld::detail::MarketWeekendClosed(expected->clock.year,expected->clock.month,expected->clock.day)
    &&observed->clock.month==expected->clock.month&&observed->clock.day==expected->clock.day
    &&observed->market==expected->market&&observed->trend==expected->trend&&observed->cpiRate==expected->cpiRate
+   &&(expected->schema==clientworld::LegacySchema||observed->incomeTax==expected->incomeTax)
    &&observed->companies==expected->companies);
   if(timerChanged)s.Say("retired_world_clock_restored=1 saved_timer="+std::to_string(expected->clock.timer)+" native_loss_preserved=1 player_financial_writes=0");
   return ResumeCandidate{*s.ticket,*s.savedOpening,*s.anchor,*s.controller,*observed};
- }catch(...){if(timerChanged)s.engine->CallBuiltin("variable_instance_set",{*sole,RValue("timer"),timerBefore});if(applied)s.engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_company_generations"),before});throw;}
+ }catch(...){
+  if(taxChanged)s.engine->CallBuiltin("variable_global_set",{RValue("nalog"),taxBefore});
+  if(timerChanged)s.engine->CallBuiltin("variable_instance_set",{*sole,RValue("timer"),timerBefore});if(applied)s.engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_company_generations"),before});throw;}
  }catch(...){s.Fail();return {};}}
 bool NativeHostLoad::AllowStart(CInstance* self,std::string_view path,std::string_view slot){auto& s=*impl_;try{
  if(!s.Thread()||s.phase!=Phase::Loading||!s.launched||s.startAllowed||s.consumed||!s.ticket||self!=s.picker||path!=s.selection.path||slot!=s.ticket->context.slotKey)return false;
