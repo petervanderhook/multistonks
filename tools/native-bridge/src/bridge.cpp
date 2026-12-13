@@ -288,6 +288,7 @@ CInstance* nativeRejoinSaveControl=nullptr; // synchronous End Step only; never 
 std::optional<stonks::clientworld::Snapshot> lastGuestWorldSnapshot;
 // Valid only alongside lastGuestWorldSnapshot, which keeps host journal keys.
 stonks::clientworld::Clock lastGuestLocalClock{};
+std::uint64_t lastGuestSettlementEvents=0;
 static_assert(stonks::gameplay::CommoditySlots==stonks::companycharts::CommodityCount);
 std::optional<stonks::gameplay::CommodityPrices> lastGuestCommodityPrices;
 // A returning character starts at the saved day's closing market. While
@@ -3335,6 +3336,14 @@ bool RunClockProbe(EngineCodeEvent& event, const std::string& eventName) {
         return false;
     }
     struct RateScope {~RateScope(){worldClockRate->Leave();}} rateScope;
+    // Begin Step can advance the personal work/skip timer independently
+    // of the regular increment hook. Only an ordered host day may cross
+    // midnight. Never replace the explicit 100.1 used for that one Step.
+    if(guestMirror&&!nativeClientDay.active&&!nativeClientDay.attempted
+        &&nativeClientDay.enabled&&lastGuestWorldSnapshot&&nativeClientDay.observedControl==control
+        &&nativeClientDay.controller==nativeWorldController&&date->ToDouble()==lastGuestLocalClock.nativeDateTime
+        &&timer->ToDouble()>lastGuestLocalClock.timer)
+        *timer=RValue(lastGuestLocalClock.timer);
     auto* tab = NumberRef(global, "vybrano");
     RValue* gatedTab = nullptr;
     if (tab && (tab->ToDouble() == 4 || tab->ToDouble() == 5 || tab->ToDouble() == 31)) gatedTab = tab;
@@ -3452,11 +3461,33 @@ bool RunNativeClientDay(const stonks::game::JoinBootstrap& joined,
         ||LocalControllerId(day.observedControl)!=local.controller)return report("controller_changed");
     const auto field=[&](const char* name){return engine->CallBuiltin("variable_instance_get",{control,RValue(name)}).ToDouble();};
     const auto date=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
-    if(date!=lastGuestLocalClock.nativeDate)return report("previous_global_date");
-    if(field("mydatetime")!=lastGuestLocalClock.nativeDateTime)return report("previous_controller_date");
     if(field("onlyload")>=0)return report("previous_loading");
     if(field("startgame2")!=0)return report("previous_starting");
     if(field("newday")!=0)return report("previous_day_not_finished");
+    const auto& prior=lastGuestLocalClock;
+    const auto controllerDate=field("mydatetime");
+    if(date!=prior.nativeDate||controllerDate!=prior.nativeDateTime){
+        // A local rollover moves both clocks before the independent daily
+        // event is suppressed. Recover only whole, unprocessed calendar
+        // jumps on the same actor. Never replay an executed settlement.
+        const auto jump=stonks::clientworld::detail::NativeDayDistance(prior.nativeDate,date);
+        if(!jump||*jump<1||*jump>2||date!=prior.nativeDate+*jump
+            ||controllerDate!=prior.nativeDateTime+*jump||settlementEvents!=lastGuestSettlementEvents
+            ||nativeWorldController!=day.controller)return report("previous_global_date");
+        CInstance* global=nullptr;
+        if(!AurieSuccess(engine->GetGlobalInstance(&global)))return report("calendar_unavailable");
+        auto* world=NumberRef(global,"mydata");
+        auto* clock=NumberRef(day.observedControl,"mydatetime");
+        auto* month=NumberRef(day.observedControl,"mymonth");
+        auto* weekday=NumberRef(day.observedControl,"myweekday");
+        auto* dom=NumberRef(day.observedControl,"myday");
+        auto* timer=NumberRef(day.observedControl,"timer");
+        if(!world||!clock||!month||!weekday||!dom||!timer)return report("calendar_unavailable");
+        *world=RValue(prior.nativeDate);*clock=RValue(prior.nativeDateTime);
+        *month=RValue(double(prior.month));*weekday=RValue(double(prior.weekday));*dom=RValue(double(prior.day));
+        *timer=RValue(prior.timer);
+        Log("native_client_day calendar_resync unsettled_days="+std::to_string(*jump));
+    }
     const auto timer=field("timer");if(!std::isfinite(timer)||timer<0||timer>100)return report("native_timer_unavailable");
     if(!nativeClientWorld)return report("world_adapter_unavailable");
     const auto capacity=nativeClientWorld->CheckLocalDayCapacity();
@@ -3744,6 +3775,19 @@ bool HandleRejoinAsyncEvent(EngineCodeEvent& event,const char* name){
         nativeRejoinAsyncOwner=nullptr;nativeRejoinAsyncCursor=nullptr;nativeRejoinAsyncImmediate=0;
         if(owner&&nativeClientRejoin.get()==owner&&(!returned||count))owner->ObserveNativeLoadScriptOutcome(returned&&count==1);
     }} finish;
+    // The normal first live Step installs this too late for save loading.
+    // Limit output suppression to the original, verified rejoin callback.
+    if(dailyStages&&dailyStages->Allowed()&&!dailyStages->Installed())dailyStages->Install(engineThread);
+    struct LoadConsole {
+        bool active=dailyStages&&dailyStages->BeginLoadConsoleScope();
+        std::uint64_t start=GetTickCount64();
+        ~LoadConsole(){
+            if(!active)return;
+            const auto count=dailyStages->EndLoadConsoleScope();
+            if(count)Log("native_client_rejoin load_console_skipped="+std::to_string(count)
+                +" elapsed_ms="+std::to_string(GetTickCount64()-start));
+        }
+    } loadConsole;
     // Compose with the existing save evidence wrapper; neither layer may
     // execute or schedule a second original async event.
     if(!HandleSaveEvidenceEvent(event,name))event.Call();
@@ -5118,6 +5162,7 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
     if(shift!=(lastGuestWorldSnapshot?std::lround((lastGuestLocalClock.nativeDate-lastGuestWorldSnapshot->clock.nativeDate)*1440):0))
         Log("native_guest_world calendar_offset_minutes="+std::to_string(shift));
     lastGuestLocalClock=*projected;
+    lastGuestSettlementEvents=settlementEvents;
     lastGuestWorldSnapshot=*frame;
     if(nativeClientDay.enabled&&nativeClientDay.returned&&nativeClientDay.targetDate==frame->clock.nativeDate){
         nativeClientDay.attempted=false;nativeClientDay.returned=false;

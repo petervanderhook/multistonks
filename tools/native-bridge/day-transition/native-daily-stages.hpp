@@ -81,6 +81,8 @@ public:
     void Observe(void* nativeReturnAddress, int argc, YYTK::RValue** args) noexcept;
     bool SuppressDiagnosticTrace(void* nativeReturnAddress, const YYTK::RValue& result,
         int argc, YYTK::RValue** args) noexcept;
+    bool BeginLoadConsoleScope() noexcept;
+    std::uint64_t EndLoadConsoleScope() noexcept;
     bool SuppressConsole(const YYTK::RValue& result,int argc,YYTK::RValue* args) noexcept;
 private:
     struct Impl;

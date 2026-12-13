@@ -112,6 +112,8 @@ struct NativeDailyStages::Impl {
     bool allowed=false, installed=false, attempted=false, owned=false;
     bool fastTraceRequested=false, fastCompanyTraceRequested=false, quietSettlementRequested=false, traceOwned=false;
     bool traceSuppressionEnabled=true,reportDirty=false;
+    bool loading=false;
+    std::uint64_t loadMessages=0;
     bool consoleRequested=false,consoleOwned=false,consoleSuppressionEnabled=false;
     DWORD thread=0;
     unsigned depth=0;
@@ -146,7 +148,7 @@ struct NativeDailyStages::Impl {
             ||std::memcmp(expected,ConsoleBuiltinPrologue.data(),ConsoleBuiltinPrologue.size()))return nullptr;
         return reinterpret_cast<TRoutine>(pointer);
     }
-    bool StockConsoleSink() const noexcept {
+    bool StockConsoleSink(bool restoring=false) const noexcept {
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
         void* actualObject=nullptr;void* actualVtable=nullptr;void* actualMethod=nullptr;void* callback=nullptr;
         if(!Readable(base+ConsoleObjectGlobal(),sizeof(void*))||!Readable(base+ConsoleObject(),sizeof(void*))
@@ -155,10 +157,19 @@ struct NativeDailyStages::Impl {
         std::memcpy(&actualVtable,base+ConsoleObject(),sizeof(void*));
         std::memcpy(&actualMethod,base+ConsoleVtable()+0x10,sizeof(void*));
         std::memcpy(&callback,base+ConsoleCallback(),sizeof(void*));
-        // The stock output method can invoke an extension callback. Its absence
-        // is mandatory on EACH call, so unknown/replaced sinks pass through.
         if(actualObject!=base+ConsoleObject()||actualVtable!=base+ConsoleVtable()
-            ||actualMethod!=base+ConsoleMethod()||callback)return false;
+            ||actualMethod!=base+ConsoleMethod())return false;
+        // Both supported runners install a built-in rolling debug text buffer.
+        // Only a restore may omit it. Preserve every other callback and the
+        // stricter no-callback rule during ordinary daily settlement.
+        if(callback){
+            auto* buffer=base+(edition==Edition::Steam?0x2527150u:0x25297a0u);
+            static constexpr unsigned char prologue[]{
+                0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
+                0x57,0x48,0x83,0xec,0x30,0x48,0x8b,0xd9,0x48,0x8d,0x2d};
+            if(!restoring||callback!=buffer||!NativeText(buffer)||!Readable(buffer,sizeof(prologue))
+                ||std::memcmp(buffer,prologue,sizeof(prologue)))return false;
+        }
         auto* method=base+ConsoleMethod();return NativeText(method)&&Readable(method,ConsoleMethodPrologue.size())
             &&std::memcmp(method,ConsoleMethodPrologue.data(),ConsoleMethodPrologue.size())==0;
     }
@@ -466,11 +477,30 @@ bool NativeDailyStages::SuppressDiagnosticTrace(void* caller,const RValue& resul
     }
     return typed;
 }
+bool NativeDailyStages::BeginLoadConsoleScope() noexcept {
+    auto& s=*impl_;
+    if(!s.installed||!s.consoleOwned||!consoleOriginal||owner!=this||GetCurrentThreadId()!=s.thread
+        ||s.depth||s.loading)return false;
+    s.loading=true;s.loadMessages=0;
+    return true;
+}
+std::uint64_t NativeDailyStages::EndLoadConsoleScope() noexcept {
+    auto& s=*impl_;
+    s.loading=false;
+    return s.loadMessages;
+}
 bool NativeDailyStages::SuppressConsole(const RValue& result,int argc,RValue* args) noexcept {
     auto& s=*impl_;
-    if(!s.installed||!s.consoleRequested||!s.consoleOwned||s.depth!=1||GetCurrentThreadId()!=s.thread)return false;
+    if(!s.installed||!s.consoleRequested||!s.consoleOwned||GetCurrentThreadId()!=s.thread||(!s.loading&&s.depth!=1))return false;
     const bool typed=argc==1&&args&&Readable(args,sizeof(RValue))&&args[0].m_Kind==VALUE_STRING&&args[0].m_Pointer
         &&result.m_Kind==VALUE_UNDEFINED&&!result.m_Pointer&&!result.m_Flags;
+    // Large debug strings can block the game thread during restore.
+    // Leave the logger, file outputs and settlement policy alone.
+    if(s.loading&&!s.depth){
+        if(!typed||!s.StockConsoleSink(true))return false;
+        Add(s.loadMessages,1);
+        return true;
+    }
     if(!s.consoleSuppressionEnabled||!typed||!s.StockConsoleSink()) {Add(s.report.consolePreserved,1);return false;}
     // Only console output is omitted. Original trace, optional logger callbacks,
     // profiling counters, file logging and all native simulation still run.
