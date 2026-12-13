@@ -26,7 +26,7 @@ template<class S>std::optional<FinancialDayReceipt> FinancialDayRead(S& s,const 
     if(!q.Next())return {};FinancialDayReceipt out;out.date=date;out.fingerprint=TradeId<32>(q,0);out.nativeExecutionFingerprint=TradeId<32>(q,1);out.worldRevision=TradeNumber(q,2);out.marketRevision=TradeNumber(q,3);
     if(!NonzeroDigest(out.fingerprint)||!NonzeroDigest(out.nativeExecutionFingerprint)||!out.worldRevision||!out.marketRevision)throw DbError{20};
     Statement actors(s.api,s.db,"SELECT player,incarnation,actor_revision FROM financial_day_actors WHERE world=?1 AND day=?2 ORDER BY player");actors.Blob(1,world);actors.Integer(2,day);
-    while(actors.Next()){if(out.actors.size()>=8)throw DbError{20};FinancialDayReceipt::Actor a{TradeId<16>(actors,0),TradeNumber(actors,1),TradeNumber(actors,2)};if(!ValidKey(a.player)||!a.incarnation||!a.revision)throw DbError{20};out.actors.push_back(a);}if(out.actors.size()!=TradeNumber(q,4))throw DbError{20};return out;
+    while(actors.Next()){if(out.actors.size()>=stonks::PlayerCapacity)throw DbError{20};FinancialDayReceipt::Actor a{TradeId<16>(actors,0),TradeNumber(actors,1),TradeNumber(actors,2)};if(!ValidKey(a.player)||!a.incarnation||!a.revision)throw DbError{20};out.actors.push_back(a);}if(out.actors.size()!=TradeNumber(q,4))throw DbError{20};return out;
 }
 }
 std::optional<FinancialDayReceipt> ReceiptStore::ReadFinancialDay(const Key& world,onboarding::Date date){
@@ -36,7 +36,7 @@ FinancialDayResult ReceiptStore::CommitFinancialDay(const FinancialDay& input){
     if(!ValidKey(input.session)||!ValidKey(input.world)||input.expectedWorldRevision>=MaxExactId
         ||!NonzeroDigest(input.nativeExecutionFingerprint)||!onboarding::ValidDate(input.market.date)
         ||!input.market.revision||input.market.revision>MaxExactId||input.market.companies.empty()
-        ||input.market.companies.size()>trade::MaxIssuers||input.issuers.size()>trade::MaxIssuers||input.actors.size()>8)return {ResultCode::InvalidInput,{}};
+        ||input.market.companies.size()>trade::MaxIssuers||input.issuers.size()>trade::MaxIssuers||input.actors.size()>stonks::PlayerCapacity)return {ResultCode::InvalidInput,{}};
     FinancialDay day=input;
     std::sort(day.market.companies.begin(),day.market.companies.end(),[](const auto& a,const auto& b){return a.company<b.company;});
     std::sort(day.issuers.begin(),day.issuers.end(),[](const auto& a,const auto& b){return a.id<b.id;});

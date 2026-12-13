@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "native-world-supervisor.hpp"
 #include "../gameplay/action-json.hpp"
 #include "../actor-initialization/world-checkpoint-bundle.hpp"
@@ -40,7 +41,7 @@ Configuration Parse(std::string_view text){
     Need(num("schema",2)==2);Configuration c;c.request=num("requestId",9007199254740000ULL);
     const auto player=j::String(*object,"playerName"),game=j::String(*object,"gameName");Need(player&&game);c.playerName=*player;c.gameName=*game;
     c.difficulty=static_cast<unsigned>(num("difficulty",3));c.cashPreset=static_cast<unsigned>(num("cashPreset",3));c.companies=static_cast<unsigned>(num("companyCount",14));
-    c.dividends=static_cast<unsigned>(num("dividendsOption",1));c.luck=static_cast<unsigned>(num("luckOption",2));c.players=static_cast<unsigned>(num("playerLimit",8));
+    c.dividends=static_cast<unsigned>(num("dividendsOption",1));c.luck=static_cast<unsigned>(num("luckOption",2));c.players=static_cast<unsigned>(num("playerLimit",stonks::PlayerCapacity));
     c.port=static_cast<std::uint16_t>(num("port",65535));c.allInterfaces=num("listenScope",1)!=0;Need(Valid(c));return c;
 }
 std::string EncodeSecret(const Invitation& i){constexpr char h[]="0123456789abcdef";std::string out;out.reserve(96);
@@ -68,6 +69,7 @@ struct NativeWorldSupervisor::Impl {
     Key expectedWorld{},expectedSession{},expectedPlayer{};unsigned inviteCount=0;
     std::optional<game::JoinBootstrap> controlSource,controlRequestSource;
     std::uint64_t controlRequest=0;unsigned controlIndex=0;
+    static constexpr unsigned StartIndex=stonks::PlayerCapacity,SaveIndex=StartIndex+1;
     bool controlChecked=false,controlOwner=false;std::optional<unsigned> queuedInvite;
     bool queuedSave=false,savePolling=false;std::uint64_t saveRequest=0,nextSavePoll=0;
     bool resumedOwner=false;std::optional<game::SavedPlayerContext> resumedPlayer;
@@ -192,20 +194,20 @@ struct NativeWorldSupervisor::Impl {
                 if(object&&j::ExactKeys(*object,{"kind","schema","owner","invitations"})
                     &&j::Integer(*object,"schema")==1){
                     const auto kind=j::String(*object,"kind");const auto isOwner=j::Integer(*object,"owner"),count=j::Integer(*object,"invitations");
-                    if(kind&&*kind=="world_owner_status"&&isOwner&&*isOwner<=1&&count&&*count<=7
+                    if(kind&&*kind=="world_owner_status"&&isOwner&&*isOwner<=1&&count&&*count<stonks::PlayerCapacity
                         &&(*isOwner||*count==0)){
                         controlOwner=*isOwner==1;inviteCount=static_cast<unsigned>(*count);
                         if(controlOwner){phase="player";note="Host controls restored for the running world.";
                             if(log)log("local_world_owner restored_via_authenticated_session=1");}
                     }
                 }
-            }else if(controlIndex==8||controlIndex==9){
+            }else if(controlIndex==StartIndex||controlIndex==SaveIndex){
                 bool valid=false;
                 if(object&&j::ExactKeys(*object,{"kind","schema","state","request","generation"})&&j::Integer(*object,"schema")==1){
                     const auto kind=j::String(*object,"kind"),generation=j::String(*object,"generation");
                     const auto state=j::Integer(*object,"state"),request=j::Integer(*object,"request");
                     if(kind&&*kind=="world_owner_save"&&state&&*state<=4&&request&&generation
-                        &&(controlIndex==8||*request==saveRequest)){
+                        &&(controlIndex==StartIndex||*request==saveRequest)){
                         valid=true;saveRequest=*request;
                         if(*state==3&&generation->size()==32&&std::all_of(generation->begin(),generation->end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}))SaveNotice(true);
                         else if(*state==1||*state==2){savePolling=true;nextSavePoll=GetTickCount64()+250;}
@@ -247,7 +249,7 @@ struct NativeWorldSupervisor::Impl {
         }else if(controlOwner&&(queuedSave||(savePolling&&GetTickCount64()>=nextSavePoll))){
             const bool start=queuedSave;const auto json=start?"{\"kind\":\"world_owner_save\",\"schema\":1}":"{\"kind\":\"world_owner_save_status\",\"schema\":1}";
             if(const auto request=session.SubmitNativeAction(json)){
-                controlRequest=*request;controlIndex=start?8:9;controlRequestSource=*current;queuedSave=false;
+                controlRequest=*request;controlIndex=start?StartIndex:SaveIndex;controlRequestSource=*current;queuedSave=false;
             }
         }else if(queuedInvite&&controlOwner){
             const auto json="{\"kind\":\"world_owner_invitation\",\"schema\":1,\"index\":"+std::to_string(*queuedInvite)+"}";

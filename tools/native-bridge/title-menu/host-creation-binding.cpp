@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "host-creation-binding.hpp"
 #include "host-creation-hooks.hpp"
 #include "creation-store.hpp"
@@ -175,7 +176,7 @@ struct HostCreationBinding::Impl {
         r.companyCount=static_cast<unsigned>(Integer(object,"companyCount",30));
         r.dividendsOption=static_cast<unsigned>(Integer(object,"dividendsOption",1));
         r.luckOption=static_cast<unsigned>(Integer(object,"luckOption",2));
-        r.playerLimit=static_cast<unsigned>(Integer(object,"playerLimit",8));
+        r.playerLimit=static_cast<unsigned>(Integer(object,"playerLimit",stonks::PlayerCapacity));
         auto clock=Field(object,"clockRate");if(!Numeric(clock)||clock.ToDouble()!=0.6)throw 1;r.clockRate=0.6;
         NativeHostRules rules;std::string message;if(!BuildNativeHostRules(r,1,rules,message))throw 1;
         return r;

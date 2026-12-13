@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "world-owner-process.hpp"
 #include "../actor-initialization/world-checkpoint-bundle.hpp"
 #include "host-session-store.hpp"
@@ -118,10 +119,10 @@ Bytes Encode(const Configuration& c){Need(Valid(c));Bytes b;Number(b.v,c.request
 Configuration DecodeConfiguration(std::span<const unsigned char> b){Reader r{b};Configuration c;c.request=r.Number(8);c.port=static_cast<std::uint16_t>(r.Number(2));
     c.difficulty=static_cast<unsigned>(r.Number(1));c.cashPreset=static_cast<unsigned>(r.Number(1));c.companies=static_cast<unsigned>(r.Number(1));
     c.dividends=static_cast<unsigned>(r.Number(1));c.luck=static_cast<unsigned>(r.Number(1));
-    const auto seats=r.Number(1);Need(seats>=3&&seats<=9);c.players=static_cast<unsigned>(seats-1);const auto scope=r.Number(1);Need(scope<=1);c.allInterfaces=scope!=0;
+    const auto seats=r.Number(1);Need(seats>=3&&seats<=stonks::PlayerCapacity+1);c.players=static_cast<unsigned>(seats-1);const auto scope=r.Number(1);Need(scope<=1);c.allInterfaces=scope!=0;
     c.playerName=r.Text();c.gameName=r.Text();r.End();Need(Valid(c));return c;
 }
-Bytes Encode(const Invitation& i){Need(Nonzero(i.session)&&Nonzero(i.world)&&Nonzero(i.identity)&&Nonzero(i.secret)&&i.port&&i.count>=1&&i.count<=8&&i.index<i.count);
+Bytes Encode(const Invitation& i){Need(Nonzero(i.session)&&Nonzero(i.world)&&Nonzero(i.identity)&&Nonzero(i.secret)&&i.port&&i.count>=1&&i.count<=stonks::PlayerCapacity&&i.index<i.count);
     Bytes b;for(const auto* k:{&i.session,&i.world,&i.identity})b.v.insert(b.v.end(),k->begin(),k->end());b.v.insert(b.v.end(),i.secret.begin(),i.secret.end());
     Number(b.v,i.port,2);Number(b.v,i.index,1);Number(b.v,i.count,1);return b;
 }
@@ -141,7 +142,7 @@ std::vector<wchar_t> ChildEnvironment(const std::filesystem::path& profile,HANDL
 }
 }
 bool Valid(const Configuration& c)noexcept{return c.request&&c.request<=9007199254740000ULL&&Label(c.playerName,64)&&Label(c.gameName,96)
-    &&c.port&&c.difficulty<=3&&c.cashPreset<=3&&c.companies>=6&&c.companies<=14&&c.dividends<=1&&c.luck<=2&&c.players>=2&&c.players<=8;}
+    &&c.port&&c.difficulty<=3&&c.cashPreset<=3&&c.companies>=6&&c.companies<=14&&c.dividends<=1&&c.luck<=2&&c.players>=2&&c.players<=stonks::PlayerCapacity;}
 struct Owner::Impl {Handle pipe,process;std::filesystem::path profile;Configuration config;State state=State::Starting;std::optional<Invitation> invitation;Key session{},world{};unsigned count=0,pendingIndex=0;std::uint64_t sequence=1,pending=1;DWORD pid=0;};
 Owner::Owner():impl_(std::make_unique<Impl>()){}
 Owner::~Owner()=default;

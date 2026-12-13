@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "host-creation.hpp"
 #include <algorithm>
 #include <cmath>
@@ -38,7 +39,7 @@ bool BuildNativeHostRules(const HostCreationRequest& r,unsigned preserved11,Nati
         error="Unsupported native option index.";return false;}
     if(r.companyCount<6||r.companyCount>14){
         error="The native new-world setting supports 6 through 14 companies.";return false;}
-    if(r.playerLimit<2||r.playerLimit>8){error="Player limit must be between 2 and 8.";return false;}
+    if(r.playerLimit<2||r.playerLimit>stonks::PlayerCapacity){error="Player limit must be between 2 and 200.";return false;}
     if(r.clockRate!=0.6||r.explicitSeed){error="Only normal native world RNG and the current 60% clock adapter are wired.";return false;}
     // Native menu_handle_diff_input presets, verified from raw imm64 bytes.
     // They leave company count, game mode and the private option11 unchanged.

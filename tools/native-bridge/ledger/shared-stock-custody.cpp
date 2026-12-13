@@ -25,7 +25,7 @@ bool ValidIntent(const Intent& i){return Nonzero(i.quote)&&Nonzero(i.issuer)&&i.
 bool ValidQuote(const Quote& q){return ValidContext(q.context)&&Nonzero(q.id)&&Nonzero(q.issuer)&&Nonzero(q.nativeInputFingerprint)&&q.incarnation&&q.incarnation<=Max&&q.generation&&q.generation<=Max
  &&q.playerRevision<Max&&q.worldRevision<Max&&q.marketRevision&&q.marketRevision<=Max&&q.issuerRevision&&q.issuerRevision<Max&&q.quantity&&q.quantity<=Max&&q.gross&&q.gross<=Max&&q.fee<=Max
  &&q.issuedAtMs<=q.expiresAtMs&&q.expiresAtMs<=Max&&q.expiresAtMs-q.issuedAtMs<=30000&&ValidSide(q.side)&&(q.side==Side::Buy?q.fee<=Max-q.gross:q.fee<=q.gross);}
-Digest Hash(std::string_view s){Digest d{};Need(s.size()<=8192);if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<char*>(s.data())),static_cast<ULONG>(s.size()),d.data(),static_cast<ULONG>(d.size()))<0)throw std::runtime_error("Custody hash unavailable");return d;}
+Digest Hash(std::string_view s){Digest d{};Need(s.size()<=512*1024);if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<char*>(s.data())),static_cast<ULONG>(s.size()),d.data(),static_cast<ULONG>(d.size()))<0)throw std::runtime_error("Custody hash unavailable");return d;}
 Key Random(){Key k{};if(BCryptGenRandom(nullptr,k.data(),static_cast<ULONG>(k.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||!Nonzero(k))throw std::runtime_error("Custody receipt unavailable");return k;}
 struct Writer {
  std::string s;void N(std::uint64_t n){for(unsigned i=0;i<8;++i)s.push_back(static_cast<char>((n>>(8*i))&255));}
@@ -69,7 +69,7 @@ std::string ClosureBytes(const ClosureRecord& c){Need(Nonzero(c.world)&&c.worldR
  for(const auto& p:c.positions){Need(previous<p.player&&Nonzero(p.player)&&p.incarnation&&p.incarnation<=Max&&p.playerRevision&&p.playerRevision<=Max&&p.quantity&&p.quantity<=Max);w.K(p.player);w.N(p.incarnation);w.N(p.playerRevision);w.N(p.quantity);
   if(extended){const auto& grants=c.source.merger->grants;const auto g=std::find_if(grants.begin(),grants.end(),[&](const auto& g){return g.player==p.player;});
    Need(g!=grants.end()&&g->incarnation==p.incarnation&&g->sourceQuantity==p.quantity&&p.acquirerBefore<=Max&&p.acquirerAfter<=Max&&p.acquirerAfter>=p.acquirerBefore&&p.acquirerAfter-p.acquirerBefore==g->quantity);w.N(p.acquirerBefore);w.N(p.acquirerAfter);
-  }else Need(!p.acquirerBefore&&!p.acquirerAfter);previous=p.player;}Need(w.s.size()<=1024);return w.s;}
+  }else Need(!p.acquirerBefore&&!p.acquirerAfter);previous=p.player;}Need(w.s.size()<=24576);return w.s;}
 ClosureRecord ReadClosureBytes(std::string_view bytes){const bool extended=bytes.starts_with("SCC2");Need(extended||bytes.starts_with("SCC1"));Reader r{bytes};ClosureRecord c;c.world=r.K<16>();c.source.event=r.K<16>();c.source.issuer=r.K<16>();c.source.nativeFingerprint=r.K<32>();c.source.generation=r.N();c.source.issuerRevision=r.N();
  if(extended){Need(r.N()==1);Merger m;m.acquirer=r.K<16>();m.generation=r.N();m.issuerRevision=r.N();m.issuedBefore=r.N();m.issuedAfter=r.N();const auto count=r.N();Need(count<=MaxPlayers);for(std::uint64_t i=0;i<count;++i)m.grants.push_back({r.K<16>(),r.N(),r.N(),r.N()});c.source.merger=std::move(m);}
  c.worldRevision=r.N();c.marketRevision=r.N();const auto count=r.N();Need(count<=MaxPlayers);
@@ -95,7 +95,7 @@ void Exec(Api& a,sqlite3* db,const char* sql){const auto n=a.exec(db,sql,nullptr
 struct Statement {
  Api& a;sqlite3_stmt* s=nullptr;Statement(Api& api,sqlite3* db,const char* sql):a(api){const auto n=a.prepare(db,sql,-1,&s,nullptr);if(n){if(s)a.finalize(s);throw DbError{n};}}
  ~Statement(){a.finalize(s);}void N(int i,std::uint64_t n){Need(n<=Max);const auto rc=a.bindInt(s,i,static_cast<std::int64_t>(n));if(rc)throw DbError{rc};}
- void B(int i,std::string_view b){Need(b.size()<=8192);const auto rc=a.bindBlob(s,i,b.data(),static_cast<int>(b.size()),reinterpret_cast<void(*)(void*)>(static_cast<std::intptr_t>(-1)));if(rc)throw DbError{rc};}
+ void B(int i,std::string_view b){Need(b.size()<=24576);const auto rc=a.bindBlob(s,i,b.data(),static_cast<int>(b.size()),reinterpret_cast<void(*)(void*)>(static_cast<std::intptr_t>(-1)));if(rc)throw DbError{rc};}
  template<class T>void K(int i,const T& k){B(i,{reinterpret_cast<const char*>(k.data()),k.size()});}
  bool Next(){const auto n=a.step(s);if(n==100)return true;if(n==101)return false;throw DbError{n};}void Run(){Need(!Next());}
  std::uint64_t N(int i){Need(a.columnType(s,i)==1);const auto n=a.columnInt(s,i);Need(n>=0&&static_cast<std::uint64_t>(n)<=Max);return static_cast<std::uint64_t>(n);}
@@ -166,7 +166,7 @@ struct Store::Impl {
  "CREATE TRIGGER retired_positions_no_update BEFORE UPDATE ON retired_positions BEGIN SELECT RAISE(ABORT,'Immutable retired position'); END;CREATE TRIGGER retired_positions_no_delete BEFORE DELETE ON retired_positions BEGIN SELECT RAISE(ABORT,'Immutable retired position'); END;"
  "PRAGMA user_version=2;");t.Commit();}
  if(schema<3){Transaction t(api,db);Exec(api,db,
- "CREATE TABLE company_closures(event BLOB PRIMARY KEY CHECK(length(event)=16),issuer BLOB NOT NULL UNIQUE CHECK(length(issuer)=16),request BLOB NOT NULL CHECK(length(request)=32),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 1024)) WITHOUT ROWID;"
+ "CREATE TABLE company_closures(event BLOB PRIMARY KEY CHECK(length(event)=16),issuer BLOB NOT NULL UNIQUE CHECK(length(issuer)=16),request BLOB NOT NULL CHECK(length(request)=32),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 24576)) WITHOUT ROWID;"
  "CREATE TRIGGER company_closures_no_update BEFORE UPDATE ON company_closures BEGIN SELECT RAISE(ABORT,'Immutable company closure'); END;CREATE TRIGGER company_closures_no_delete BEFORE DELETE ON company_closures BEGIN SELECT RAISE(ABORT,'Immutable company closure'); END;"
  "PRAGMA user_version=3;");t.Commit();}
  if(schema<4){Transaction t(api,db);Exec(api,db,
@@ -203,7 +203,7 @@ struct Store::Impl {
  Statement total(api,db,"SELECT COALESCE(SUM(quantity),0),COALESCE(SUM(CASE WHEN generation!=?2 THEN quantity ELSE 0 END),0) FROM positions WHERE issuer=?1");total.K(1,id);total.N(2,i.generation);Need(total.Next());i.playerOwned=total.N(0);Need(total.N(1)==0&&i.outsideOwned<=i.issued&&i.playerOwned<=i.issued-i.outsideOwned);i.available=i.issued-i.outsideOwned-i.playerOwned;return i;}
  void WorldRevision(std::uint64_t revision){Statement q(api,db,"UPDATE world SET revision=?1 WHERE singleton=1");q.N(1,revision);q.Run();}
  std::optional<ClosureRecord> ClosureRow(const Key& event){try{Statement q(api,db,"SELECT issuer,fingerprint,payload FROM company_closures WHERE event=?1");q.K(1,event);if(!q.Next())return {};
-  const auto bytes=q.B(2,1024);Need(Hash(bytes)==q.K<32>(1));auto c=ReadClosureBytes(bytes);Need(c.source.event==event&&c.source.issuer==q.K<16>(0));return c;
+  const auto bytes=q.B(2,24576);Need(Hash(bytes)==q.K<32>(1));auto c=ReadClosureBytes(bytes);Need(c.source.event==event&&c.source.issuer==q.K<16>(0));return c;
   }catch(const Invalid&){throw std::runtime_error("Corrupt company closure");}}
  std::optional<ClosureSource> SourceRow(const Key& event){try{Statement q(api,db,"SELECT issuer,generation,fingerprint,observation FROM company_closure_sources WHERE event=?1");q.K(1,event);if(!q.Next())return {};
   const auto w=WorldRow();Need(w.has_value());ClosureSource c{event,q.K<16>(0),q.N(1),q.K<32>(2),q.B(3,4096)};Need(SourceDigest(w->world,w->host,c)==c.fingerprint);return c;

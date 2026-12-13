@@ -9,7 +9,7 @@ w::Invitation Invitation(const w::Configuration& c,unsigned index){w::Invitation
 std::wstring Env(const wchar_t* name){wchar_t b[1024];const auto n=GetEnvironmentVariableW(name,b,1024);return n&&n<1024?std::wstring(b,n):L"";}
 int main(int argc,char** argv){try{
     if(w::Worker::Requested()){
-        auto child=w::Worker::Adopt();Check(child!=nullptr);const auto& c=child->Initial();Check(c.request==17&&c.players==8&&c.port==49321&&c.gameName=="Local channel check");
+        auto child=w::Worker::Adopt();Check(child!=nullptr);const auto& c=child->Initial();Check(c.request==17&&c.players==200&&c.port==49321&&c.gameName=="Local channel check");
         Check(std::wstring(GetCommandLineW()).find(L"w-")==std::wstring::npos);
         Check(Env(L"LOCALAPPDATA").ends_with(L"\\l")&&Env(L"APPDATA").ends_with(L"\\r"));
         Check(child->SendReady(Invitation(c,0)));Check(!child->SendReady(Invitation(c,0)));
@@ -25,15 +25,15 @@ int main(int argc,char** argv){try{
     }
     Check(argc==2);const auto container=std::filesystem::absolute(argv[1]);std::filesystem::create_directory(container);
     const auto originalLocal=Env(L"LOCALAPPDATA"),originalRoaming=Env(L"APPDATA");
-    w::Configuration c;c.request=17;c.playerName="Player";c.gameName="Local channel check";c.players=8;c.port=49321;Check(w::Valid(c));
-    auto bad=c;bad.request=0;Check(!w::Valid(bad)&&!w::Owner::Launch(bad,1,container));bad=c;bad.players=9;Check(!w::Valid(bad));bad=c;bad.gameName="\xff";Check(!w::Valid(bad));
+    w::Configuration c;c.request=17;c.playerName="Player";c.gameName="Local channel check";c.players=200;c.port=49321;Check(w::Valid(c));
+    auto bad=c;bad.request=0;Check(!w::Valid(bad)&&!w::Owner::Launch(bad,1,container));bad=c;bad.players=201;Check(!w::Valid(bad));bad=c;bad.gameName="\xff";Check(!w::Valid(bad));
     const auto filesBefore=std::distance(std::filesystem::directory_iterator(container),std::filesystem::directory_iterator{});
     auto owner=w::Owner::Launch(c,1,container);Check(owner!=nullptr&&owner->ProcessId()!=0);Check(!owner->RequestInvitation(0));
     std::optional<w::Invitation> ready;const auto until=GetTickCount64()+15000;
-    while(GetTickCount64()<until&&!ready){Check(owner->Poll()!=w::State::Failed);ready=owner->TakeInvitation();Sleep(10);}Check(ready&&ready->count==8&&ready->index==0&&ready->identity[0]==3);
+    while(GetTickCount64()<until&&!ready){Check(owner->Poll()!=w::State::Failed);ready=owner->TakeInvitation();Sleep(10);}Check(ready&&ready->count==200&&ready->index==0&&ready->identity[0]==3);
     Check(Env(L"LOCALAPPDATA")==originalLocal&&Env(L"APPDATA")==originalRoaming);Check(!w::Worker::Requested());
-    Check(std::filesystem::exists(owner->ProfileRoot()/L"mp-profile.json"));Check(!owner->RequestInvitation(8));
-    for(unsigned index:{7u,1u}){Check(owner->RequestInvitation(index));Check(!owner->RequestInvitation(index));std::optional<w::Invitation> reply;
+    Check(std::filesystem::exists(owner->ProfileRoot()/L"mp-profile.json"));Check(!owner->RequestInvitation(200));
+    for(unsigned index:{199u,1u}){Check(owner->RequestInvitation(index));Check(!owner->RequestInvitation(index));std::optional<w::Invitation> reply;
         const auto deadline=GetTickCount64()+10000;while(GetTickCount64()<deadline&&!reply){Check(owner->Poll()!=w::State::Failed);reply=owner->TakeInvitation();Sleep(10);}
         Check(reply&&reply->index==index&&reply->identity[0]==index+3&&reply->session==ready->session&&reply->world==ready->world);
     }

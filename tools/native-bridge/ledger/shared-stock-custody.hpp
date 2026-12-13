@@ -1,4 +1,5 @@
 #pragma once
+#include "../session-limits.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -13,7 +14,7 @@ namespace stonks::custody {
 using Key=std::array<unsigned char,16>;
 using Digest=std::array<unsigned char,32>;
 constexpr std::uint64_t Max=9007199254740991ULL;
-constexpr unsigned MaxPlayers=8,MaxIssuers=30;
+constexpr unsigned MaxPlayers=stonks::PlayerCapacity,MaxIssuers=30;
 enum class Side:unsigned {Buy=1,Sell=2};
 // Supplied by authenticated HOST code, never decoded from an action's fields.
 struct Context {Key world{},session{},player{};bool operator==(const Context&)const=default;};

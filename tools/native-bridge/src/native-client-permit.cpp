@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "native-client-permit.hpp"
 #include "../gameplay/action-json.hpp"
 #include <algorithm>
@@ -16,7 +17,7 @@ bool Valid(const NativeClientPermit& p){
   &&p.configurationRevision&&p.configurationRevision<=Max&&p.creationEpoch&&p.creationEpoch<=Max
   &&p.incarnation&&p.incarnation<=Max&&p.startingCash<=Max
   &&p.difficulty<=3&&p.cashPreset<=3&&p.companyCount>=6&&p.companyCount<=14
-  &&p.dividendsOption<=1&&p.luckOption<=2&&p.playerLimit>=2&&p.playerLimit<=8
+  &&p.dividendsOption<=1&&p.luckOption<=2&&p.playerLimit>=2&&p.playerLimit<=stonks::PlayerCapacity
   &&p.startingCash==cash[p.cashPreset];
 }
 std::string Hex(const Key& k){constexpr char h[]="0123456789abcdef";std::string out;out.reserve(32);for(auto c:k){out+=h[c>>4];out+=h[c&15];}return out;}

@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "../session-limits.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include "receipt-store.hpp"
@@ -173,7 +174,7 @@ struct ReceiptStore::Impl {
                     "CREATE TABLE sessions(id BLOB PRIMARY KEY NOT NULL CHECK(length(id)=16)) WITHOUT ROWID;"
                     "CREATE TABLE actors(player BLOB PRIMARY KEY NOT NULL CHECK(length(player)=16),revision INTEGER NOT NULL CHECK(revision BETWEEN 0 AND 9007199254740991),state BLOB NOT NULL CHECK(length(state) BETWEEN 1 AND 65516)) WITHOUT ROWID;"
                     "CREATE TABLE receipts(session BLOB NOT NULL CHECK(length(session)=16),player BLOB NOT NULL REFERENCES actors(player),request_id INTEGER NOT NULL CHECK(request_id BETWEEN 1 AND 9007199254740991),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),actor_revision INTEGER NOT NULL,world_revision INTEGER NOT NULL,receipt BLOB NOT NULL CHECK(length(receipt) BETWEEN 1 AND 4096),PRIMARY KEY(session,player,request_id)) WITHOUT ROWID;"
-                    "CREATE TABLE seed_cohorts(seed BLOB PRIMARY KEY NOT NULL CHECK(length(seed)=16),session BLOB UNIQUE NOT NULL REFERENCES sessions(id) CHECK(length(session)=16),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),actor_count INTEGER NOT NULL CHECK(actor_count BETWEEN 1 AND 8)) WITHOUT ROWID;"
+                    "CREATE TABLE seed_cohorts(seed BLOB PRIMARY KEY NOT NULL CHECK(length(seed)=16),session BLOB UNIQUE NOT NULL REFERENCES sessions(id) CHECK(length(session)=16),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),actor_count INTEGER NOT NULL CHECK(actor_count BETWEEN 1 AND 200)) WITHOUT ROWID;"
                     "CREATE TABLE seed_members(seed BLOB NOT NULL REFERENCES seed_cohorts(seed),player BLOB UNIQUE NOT NULL REFERENCES actors(player),opening_state BLOB NOT NULL CHECK(length(opening_state) BETWEEN 1 AND 65516),PRIMARY KEY(seed,player)) WITHOUT ROWID;"
                     "CREATE TRIGGER seed_cohorts_no_update BEFORE UPDATE ON seed_cohorts BEGIN SELECT RAISE(ABORT,'Immutable seed cohort'); END;"
                     "CREATE TRIGGER seed_cohorts_no_delete BEFORE DELETE ON seed_cohorts BEGIN SELECT RAISE(ABORT,'Immutable seed cohort'); END;"
@@ -242,7 +243,7 @@ struct ReceiptStore::Impl {
                 // Inspect the version again under this writer lock.
                 const auto lockedVersion=Scalar(api,db,"PRAGMA user_version");
                 if(lockedVersion==8)Exec(api,db,
-                    "CREATE TABLE financial_days(world BLOB NOT NULL CHECK(length(world)=16),day INTEGER NOT NULL CHECK(day BETWEEN 10101 AND 99991231),session BLOB NOT NULL CHECK(length(session)=16),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),native_fingerprint BLOB NOT NULL CHECK(length(native_fingerprint)=32),world_revision INTEGER NOT NULL CHECK(world_revision BETWEEN 1 AND 9007199254740991),market_revision INTEGER NOT NULL CHECK(market_revision BETWEEN 1 AND 9007199254740991),actor_count INTEGER NOT NULL CHECK(actor_count BETWEEN 0 AND 8),PRIMARY KEY(world,day)) WITHOUT ROWID;"
+                    "CREATE TABLE financial_days(world BLOB NOT NULL CHECK(length(world)=16),day INTEGER NOT NULL CHECK(day BETWEEN 10101 AND 99991231),session BLOB NOT NULL CHECK(length(session)=16),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),native_fingerprint BLOB NOT NULL CHECK(length(native_fingerprint)=32),world_revision INTEGER NOT NULL CHECK(world_revision BETWEEN 1 AND 9007199254740991),market_revision INTEGER NOT NULL CHECK(market_revision BETWEEN 1 AND 9007199254740991),actor_count INTEGER NOT NULL CHECK(actor_count BETWEEN 0 AND 200),PRIMARY KEY(world,day)) WITHOUT ROWID;"
                     "CREATE TABLE financial_day_actors(world BLOB NOT NULL,day INTEGER NOT NULL,player BLOB NOT NULL REFERENCES actors(player),incarnation INTEGER NOT NULL CHECK(incarnation BETWEEN 1 AND 9007199254740991),actor_revision INTEGER NOT NULL CHECK(actor_revision BETWEEN 1 AND 9007199254740991),PRIMARY KEY(world,day,player),FOREIGN KEY(world,day) REFERENCES financial_days(world,day)) WITHOUT ROWID;"
                     "CREATE TRIGGER financial_days_no_update BEFORE UPDATE ON financial_days BEGIN SELECT RAISE(ABORT,'Immutable financial day'); END;"
                     "CREATE TRIGGER financial_days_no_delete BEFORE DELETE ON financial_days BEGIN SELECT RAISE(ABORT,'Immutable financial day'); END;"
@@ -310,6 +311,22 @@ struct ReceiptStore::Impl {
 ReceiptStore::ReceiptStore(const std::filesystem::path& path) : impl_(std::make_unique<Impl>(path)) {}
 ReceiptStore::~ReceiptStore() = default;
 Key ReceiptStore::CurrentSession() { return impl_->Meta().first; }
+std::vector<std::pair<Key,Key>> ReceiptStore::FriendPairs(const Key& session) {
+    if(!ValidKey(session)||CurrentSession()!=session)throw DbError{20};
+    auto& s=*impl_;std::vector<std::pair<Key,Key>> rows;
+    if(!Scalar(s.api,s.db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='friendships'"))return rows;
+    Statement query(s.api,s.db,"SELECT a,b FROM friendships WHERE session=?");
+    query.Blob(1,session);
+    while(query.Next()){
+        if(rows.size()>=PlayerCapacity*(PlayerCapacity-1)/2)throw DbError{20};
+        Key a{},b{};
+        const auto left=query.Bytes(0,16),right=query.Bytes(1,16);
+        if(left.size()!=16||right.size()!=16)throw DbError{20};
+        std::copy(left.begin(),left.end(),a.begin());std::copy(right.begin(),right.end(),b.begin());
+        rows.emplace_back(a,b);
+    }
+    return rows;
+}
 bool ReceiptStore::Friends(const Key& session, Key a, Key b) {
     if(!ValidKey(a)||!ValidKey(b)||a==b||!ValidKey(session)||CurrentSession()!=session)throw DbError{20};
     if(b<a)std::swap(a,b);
@@ -361,7 +378,7 @@ ResultCode ReceiptStore::AddActor(const Key& player, std::string_view openingSta
         if (s.Actor(player)) return ResultCode::Conflict;
         Statement count(s.api,s.db,"SELECT count(*) FROM actors");
         if (!count.Next()) throw DbError{20};
-        if (count.Number(0) >= 8) return ResultCode::Capacity;
+        if (count.Number(0) >= stonks::PlayerCapacity) return ResultCode::Capacity;
         Statement insert(s.api,s.db,"INSERT INTO actors(player,revision,state) VALUES(?1,0,?2)");
         insert.Blob(1,player); insert.Blob(2,openingState); insert.Run();
         transaction.Commit(); return ResultCode::Committed;
@@ -369,7 +386,7 @@ ResultCode ReceiptStore::AddActor(const Key& player, std::string_view openingSta
 }
 ResultCode ReceiptStore::InitializeSeed(const Key& session,const Key& seed,std::span<const OpeningActor> opening){
     if(!ValidKey(session)||!ValidKey(seed)||opening.empty())return ResultCode::InvalidInput;
-    if(opening.size()>8)return ResultCode::Capacity;
+    if(opening.size()>stonks::PlayerCapacity)return ResultCode::Capacity;
     for(const auto& actor:opening)if(!ValidKey(actor.player)||actor.privateState.empty()||actor.privateState.size()>MaxPrivateStateBytes)return ResultCode::InvalidInput;
     std::vector<OpeningActor> actors(opening.begin(),opening.end());
     std::sort(actors.begin(),actors.end(),[](const auto& a,const auto& b){return a.player<b.player;});

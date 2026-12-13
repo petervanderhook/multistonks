@@ -177,7 +177,7 @@ install_native_multiplayer_item = fun () {
 
 mp_setup_defaults = fun () {
   return { schema: 2, player_name: "Player", game_name: "My game", difficulty: 1,
-      cash_preset: 2, company_count: 12, dividends_option: 0, luck_option: 0, players: 1, listen_scope: 0 }
+      cash_preset: 2, company_count: 12, dividends_option: 0, luck_option: 0, players: 3, listen_scope: 0 }
 }
 
 mp_setup_index_valid = fun (value, maximum) {
@@ -204,7 +204,7 @@ mp_setup_ensure = fun () {
         index += 1
       }
       let enums = ["difficulty", "cash_preset", "dividends_option", "luck_option", "players", "listen_scope"]
-      let limits = [3, 3, 1, 2, 2, 1]
+      let limits = [3, 3, 1, 2, 3, 1]
       index = 0
       while (index < array_length(enums)) {
         let field = enums[index]
@@ -1397,7 +1397,7 @@ draw_title_probe = fun () {
         mp_title_field(27, 76, 200, "Your name", "player_name")
         mp_title_field(27, 113, 200, "Game name", "game_name")
         mp_title_field(27, 150, 92, "Port", "port")
-        let players = ["3 players", "4 players", "8 players"]
+        let players = ["3 players", "4 players", "8 players", "200 players"]
         mp_title_button(129, 160, 98, players[multiplayer.setup_draft.players], multiplayer.session_role == "", false)
         mp_title_panel(244, 76, 454, 190)
         mp_title_note(255, 86, 188, 64, "All interfaces lets anyone who can reach this port join a free slot.")
@@ -4648,7 +4648,7 @@ irc_receive = fun (lines) {
   while (i < array_length(lines)) {
     let line = lines[i]
     if (!is_struct(line) or !is_real(line.id) or line.id < 1 or floor(line.id) != line.id or line.id > 9007199254740991
-        or !is_real(line.slot) or line.slot < 1 or line.slot > 8 or line.slot != floor(line.slot)
+        or !is_real(line.slot) or line.slot < 1 or line.slot > 200 or line.slot != floor(line.slot)
         or !is_real(line.minute) or line.minute < 0 or line.minute >= 1440 or floor(line.minute) != line.minute
         or !is_string(line.name) or string_byte_length(line.name) > 96
         or !is_string(line.text) or string_byte_length(line.text) > 72) { return }
@@ -4720,7 +4720,7 @@ irc_color = fun (slot) {
   let colors = [make_color_rgb(0, 98, 39), make_color_rgb(145, 83, 0), make_color_rgb(15, 38, 178),
       make_color_rgb(144, 0, 145), make_color_rgb(155, 30, 25), make_color_rgb(0, 98, 121),
       make_color_rgb(66, 43, 117), make_color_rgb(92, 67, 41)]
-  return colors[slot - 1]
+  return colors[(slot - 1) % 8]
 }
 
 draw_irc = fun (ox, oy, ink, blue) {
@@ -4732,10 +4732,10 @@ draw_irc = fun (ox, oy, ink, blue) {
     let player = multiplayer.player_rows[i]
     if (variable_struct_exists(player, "name")) {
       let y = oy + 86 + online * 17
-      draw_set_color(irc_color(i + 1))
+      draw_set_color(irc_color(player_slot(i)))
       mail_rectangle(ox + 21, y + 2, ox + 27, y + 8, false)
       draw_set_color(ink)
-      mail_text(ox + 31, y, mail_fit(string(i + 1) + " " + string_split(player.name, " ")[0], 83))
+      mail_text(ox + 31, y, mail_fit(string(player_slot(i)) + " " + string_split(player.name, " ")[0], 83))
       online += 1
     }
     i += 1
@@ -4981,6 +4981,12 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     mail_tab(ox + 16, oy + 41, 86, contacts, "book", multiplayer.players_open, hover and mx >= 16 and mx <= 102, blue, ink)
     mail_tab(ox + 184, oy + 41, 58, "IRC", "chat", multiplayer.irc_open, hover and mx >= 184 and mx <= 242, blue, ink)
   }
+  if ((multiplayer.players_open or multiplayer.irc_open) and multiplayer.player_total > 8) {
+    mail_button(ox + 246, oy + 41, ox + 264, oy + 58, "<", hover and mx >= 246 and mx <= 264, blue, ink)
+    draw_set_color(ink)
+    mail_text(ox + 269, oy + 45, string(1 + floor(multiplayer.player_offset / 8)) + "/" + string(ceil(multiplayer.player_total / 8)))
+    mail_button(ox + 316, oy + 41, ox + 335, oy + 58, ">", hover and mx >= 316 and mx <= 335, blue, ink)
+  }
   mail_tab(ox + 108, oy + 41, 70, "Inbox", "folder", tab == "Inbox", hover and mx >= 108 and mx <= 178, blue, ink)
   let decisions = mail_decisions()
   let caption = "Decisions (" + string(array_length(decisions)) + ")"
@@ -5149,6 +5155,11 @@ draw_news_panel = fun (left, top, right, bottom) {
 
 -- Social requests share the encrypted session. Only the host assigns a
 -- player's slot. Action buttons refer to the revision that was displayed.
+player_slot = fun (i) {
+  if (multiplayer.player_offset > 0) { return multiplayer.player_offset + i + 1 }
+  return i + 1
+}
+
 player_report = fun () {
   let report = {kind: "friends", op: "list"}
   if (!variable_global_exists("stonks_mp_client_character_present")
@@ -5158,10 +5169,11 @@ player_report = fun () {
       or !variable_global_exists("myname") or !is_string(global.myname)
       or global.myname == "" or journey_pending()) { return report }
   report.name = string_copy(global.myname, 1, 24)
+  if (multiplayer.player_page > 0) { report.page = multiplayer.player_page }
   if (multiplayer.irc_open) { report.after = multiplayer.irc_after }
   let i = 0
   while (i < array_length(multiplayer.player_rows)) {
-    if (multiplayer.player_rows[i].state == "friend"
+    if ((multiplayer.player_rows[i].state == "friend" or multiplayer.player_share)
         and variable_global_exists("fortune") and journey_number(global.fortune)) {
       let amount = round(global.fortune)
       report.amount = abs(amount)
@@ -5188,7 +5200,7 @@ player_phone_notice = fun () {
     if (variable_struct_exists(item, "phone") and item.phone != "ready") {
       let expires = item.answerBy
       if (item.phone != "connected" and news_game_seconds() >= expires) { return undefined }
-      return { player_call: item.phone, slot: i + 1, ticket: item.ticket,
+      return { player_call: item.phone, slot: player_slot(i), ticket: item.ticket,
           title: item.name, call_id: item.callId, game_timed: true, expires: expires, duration: 172800 }
     }
     i += 1
@@ -5203,6 +5215,10 @@ players_refresh = fun () {
     if (multiplayer.irc_open or multiplayer.irc_after > 0 or multiplayer.irc_draft != "") { irc_reset() }
     multiplayer.players_open = false
     multiplayer.player_rows = []
+    multiplayer.player_offset = 0
+    multiplayer.player_page = 0
+    multiplayer.player_total = 0
+    multiplayer.player_share = false
     multiplayer.player_incoming = 0
     multiplayer.player_next = 0
     multiplayer.player_busy = false
@@ -5215,6 +5231,10 @@ players_refresh = fun () {
   let now = get_timer()
   if (now - multiplayer.player_received >= 10000000) {
     multiplayer.player_rows = []
+    multiplayer.player_offset = 0
+    multiplayer.player_page = 0
+    multiplayer.player_total = 0
+    multiplayer.player_share = false
     multiplayer.player_incoming = 0
   }
   if (variable_global_exists("stonks_mp_friends_reply")) {
@@ -5254,6 +5274,23 @@ players_refresh = fun () {
             i += 1
           }
           if (variable_struct_exists(reply, "chat")) { irc_receive(reply.chat) }
+          let first = 0
+          let total = array_length(reply.rows)
+          let share = false
+          if (variable_struct_exists(reply, "offset")) {
+            if (!mp_setup_index_valid(reply.offset, 192) or reply.offset % 8 != 0
+                or !mp_setup_index_valid(reply.total, 200) or reply.total <= 8 or reply.offset >= reply.total
+                or total != min(8, reply.total - reply.offset)
+                or !mp_setup_index_valid(reply.incoming, reply.total - 1)) { return }
+            first = reply.offset
+            total = reply.total
+            incoming = reply.incoming
+            share = reply.share == true
+          }
+          multiplayer.player_total = total
+          multiplayer.player_offset = first
+          multiplayer.player_page = floor(first / 8)
+          multiplayer.player_share = share
           multiplayer.player_rows = reply.rows
           multiplayer.player_incoming = incoming
           multiplayer.player_received = now
@@ -5345,13 +5382,13 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     let controls = player_controls(item.state)
     let top = 82 + 20 * i
     let focus = my >= top and my <= top + 15 and !multiplayer.player_busy
-    let prefix = string(i + 1) + "  "
-    if (i == 0) { prefix = "H  " }
-    let name = "Player " + string(i + 1)
+    let prefix = string(player_slot(i)) + "  "
+    if (player_slot(i) == 1) { prefix = "H  " }
+    let name = "Player " + string(player_slot(i))
     if (variable_struct_exists(item, "name")) { name = item.name }
     if (focus and mx >= 18 and mx <= 278) {
       detail = name
-      if (i == 0) { detail += " (Host)" }
+      if (player_slot(i) == 1) { detail += " (Host)" }
     }
     if (string_width(prefix + name) > 112) {
       while (string_length(name) > 0 and string_width(prefix + name + "...") > 112) {
@@ -5416,14 +5453,14 @@ input_players = fun (x, y) {
     if (row.state == "incoming") {
       op = "decline"
     } else if (variable_struct_exists(row, "phone") and row.phone == "ready") {
-      player_phone_action(i + 1, row.ticket, "dial")
+      player_phone_action(player_slot(i), row.ticket, "dial")
       return
     }
   }
   if (op == "") { return }
   multiplayer.player_busy = true
   multiplayer.player_next = get_timer() + 6000000
-  variable_global_set("stonks_mp_friends_request", json_stringify({kind: "friends", op: op, slot: i + 1, token: row.token}))
+  variable_global_set("stonks_mp_friends_request", json_stringify({kind: "friends", op: op, slot: player_slot(i), token: row.token}))
 }
 
 pending_phone_notice = fun () {
@@ -5748,7 +5785,14 @@ input_host_events = fun () {
       multiplayer.events_open = false
       multiplayer.events_selected = undefined
     } else if (y >= 41 and y <= 58) {
-      if (x >= 340 and x <= 457) {
+      if ((multiplayer.players_open or multiplayer.irc_open) and multiplayer.player_total > 8
+          and !multiplayer.player_busy and ((x >= 246 and x <= 264) or (x >= 316 and x <= 335))) {
+        let pages = ceil(multiplayer.player_total / 8)
+        let step_page = 1
+        if (x <= 264) { step_page = pages - 1 }
+        multiplayer.player_page = (floor(multiplayer.player_offset / 8) + step_page) % pages
+        multiplayer.player_next = 0
+      } else if (x >= 340 and x <= 457) {
         multiplayer.players_open = false
         multiplayer.irc_open = false
         multiplayer.decision_hover = undefined
@@ -6223,11 +6267,11 @@ start_native_session = fun (role) {
   let command = ""
   if (role == "host") {
     mp_setup_ensure()
-    if (!mp_setup_index_valid(multiplayer.setup_draft.players, 2)) {
+    if (!mp_setup_index_valid(multiplayer.setup_draft.players, 3)) {
       multiplayer.session_note = "Choose a supported player limit."
       return
     }
-    let limits = [3, 4, 8]
+    let limits = [3, 4, 8, 200]
     multiplayer.native_max_players = limits[multiplayer.setup_draft.players]
     if (!mp_setup_index_valid(multiplayer.setup_draft.listen_scope, 1)) {
       multiplayer.session_note = "Choose a supported listen scope."
@@ -6269,7 +6313,7 @@ step_native_session = fun () {
         multiplayer.session_ready = status.ready
         multiplayer.session_role = status.role
         multiplayer.native_session_state = status.state
-        if (variable_struct_exists(status, "maxPlayers") and mp_setup_index_valid(status.maxPlayers, 8)
+        if (variable_struct_exists(status, "maxPlayers") and mp_setup_index_valid(status.maxPlayers, 200)
             and status.maxPlayers >= 2) {
           multiplayer.native_max_players = status.maxPlayers
         }
@@ -6835,7 +6879,7 @@ mp_title_validate_host = fun () {
   }
   if (!mp_setup_index_valid(draft.difficulty, 3) or !mp_setup_index_valid(draft.cash_preset, 3)
       or !mp_setup_index_valid(draft.dividends_option, 1) or !mp_setup_index_valid(draft.luck_option, 2)
-      or !mp_setup_index_valid(draft.players, 2) or !mp_setup_index_valid(draft.listen_scope, 1) or !mp_setup_index_valid(draft.company_count, 14)
+      or !mp_setup_index_valid(draft.players, 3) or !mp_setup_index_valid(draft.listen_scope, 1) or !mp_setup_index_valid(draft.company_count, 14)
       or draft.company_count < 6) {
     multiplayer.session_note = "Choose supported native world options."
     return false
@@ -6846,7 +6890,7 @@ mp_title_validate_host = fun () {
 
 mp_host_creation_request = fun (request) {
   let draft = multiplayer.setup_draft
-  let limits = [3, 4, 8]
+  let limits = [3, 4, 8, 200]
   return { schema: 1, requestId: request, playerName: draft.player_name, gameName: draft.game_name,
       difficulty: draft.difficulty, cashPreset: draft.cash_preset, companyCount: draft.company_count,
       dividendsOption: draft.dividends_option, luckOption: draft.luck_option,
@@ -6873,7 +6917,7 @@ mp_owned_host_submit = fun (request) {
     return false
   }
   let draft = multiplayer.setup_draft
-  let limits = [3, 4, 8]
+  let limits = [3, 4, 8, 200]
   -- Count the host player and friends. The world worker has no character.
   let body = { schema: 2, requestId: request, playerName: draft.player_name, gameName: draft.game_name,
       difficulty: draft.difficulty, cashPreset: draft.cash_preset, companyCount: draft.company_count,
@@ -7113,7 +7157,7 @@ input_title_menu = fun () {
       } else if (x >= 27 and x <= 119 and y >= 160 and y <= 178) {
         begin_native_edit("port")
       } else if (x >= 129 and x <= 227 and y >= 160 and y <= 177) {
-        multiplayer.setup_draft.players = (multiplayer.setup_draft.players + 1) % 3
+        multiplayer.setup_draft.players = (multiplayer.setup_draft.players + 1) % 4
         mp_setup_save_draft()
       } else if (x >= 255 and x <= 443 and y >= 160 and y <= 177) {
         multiplayer.setup_draft.listen_scope = 1 - multiplayer.setup_draft.listen_scope
@@ -7405,6 +7449,10 @@ multiplayer = {
   irc_scroll: 0,
   mail_seconds: 0,
   player_rows: [],
+  player_offset: 0,
+  player_page: 0,
+  player_total: 0,
+  player_share: false,
   player_received: 0,
   player_next: 0,
   player_busy: false,

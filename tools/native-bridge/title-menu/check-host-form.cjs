@@ -83,12 +83,12 @@ const plain = v=>JSON.parse(JSON.stringify(v));
 reset({schema:1,market:1,dividends:1,pace:3,companies:'23',starting_cash:'12345'});
 assert.deepEqual(plain(context.multiplayer.setup_draft),{
   schema:2,player_name:'Player',game_name:'My game',difficulty:1,cash_preset:2,
-  company_count:12,dividends_option:0,luck_option:0,players:1,listen_scope:0});
+  company_count:12,dividends_option:0,luck_option:0,players:3,listen_scope:0});
 reset({schema:2,player_name:'Host',game_name:'World',difficulty:3,cash_preset:3,
   company_count:14,dividends_option:1,luck_option:2,players:2});
 assert.deepEqual(plain(context.multiplayer.setup_draft),{schema:2,player_name:'Host',game_name:'World',
   difficulty:3,cash_preset:3,company_count:14,dividends_option:1,luck_option:2,players:2,listen_scope:0});
-reset({schema:2,difficulty:4,cash_preset:-1,company_count:18,dividends_option:2,luck_option:3,players:3});
+reset({schema:2,difficulty:4,cash_preset:-1,company_count:18,dividends_option:2,luck_option:3,players:4});
 assert.equal(context.multiplayer.setup_draft.company_count,12);
 assert.equal(context.multiplayer.setup_draft.difficulty,1);
 reset();
@@ -98,20 +98,20 @@ for (let cash_preset=0;cash_preset<4;++cash_preset)
 for (const company_count of [6,7,8,9,10,11,12,13,14])
 for (let dividends_option=0;dividends_option<2;++dividends_option)
 for (let luck_option=0;luck_option<3;++luck_option)
-for (let players=0;players<3;++players) {
+for (let players=0;players<4;++players) {
   Object.assign(context.multiplayer.setup_draft,{difficulty,cash_preset,company_count,dividends_option,luck_option,players});
   assert.equal(context.mp_title_validate_host(),true);
   const request=plain(context.mp_host_creation_request(42));
   assert.deepEqual(request,{schema:1,requestId:42,playerName:'Player',gameName:'My game',
     difficulty,cashPreset:cash_preset,companyCount:company_count,dividendsOption:dividends_option,
-    luckOption:luck_option,playerLimit:[3,4,8][players],clockRate:0.6});
+    luckOption:luck_option,playerLimit:[3,4,8,200][players],clockRate:0.6});
   assert(Buffer.byteLength(JSON.stringify(request))<=2048);
   ++validCombinations;
 }
 let invalidCases=0;
 for (const [field,values] of Object.entries({difficulty:[-1,4,0.5,'1'],cash_preset:[4,-1],
   company_count:[0,2,5,15,18,24,30,31,12.5,'12'],dividends_option:[2,-1],luck_option:[3,-1],
-  players:[3,-1],player_name:['','   ','bad|name','bad\nname','x'.repeat(25)],game_name:['','\t','x'.repeat(25)]})) {
+  players:[4,-1],player_name:['','   ','bad|name','bad\nname','x'.repeat(25)],game_name:['','\t','x'.repeat(25)]})) {
   for (const value of values) {
     reset();context.multiplayer.setup_draft[field]=value;
     assert.equal(context.mp_title_validate_host(),false,field+'='+JSON.stringify(value));++invalidCases;
@@ -182,12 +182,12 @@ globals.set('stonks_mp_host_bootstrap_ready',1);context.mp_host_creation_step();
 assert.equal(globals.has('stonks_mp_host_create_request'),false);assert.equal(rejected.length,1);
 reset();context.multiplayer.native_join_credential='a'.repeat(96);context.mp_title_connect('guest');
 assert.deepEqual(started,['guest']);assert.equal(context.multiplayer.host_create_pending,undefined);
-for(let players=0;players<3;++players) {
+for(let players=0;players<4;++players) {
   reset();context.multiplayer.setup_draft.players=players;context.start_native_session('host');
-  assert.deepEqual(commands,['host|49312|'+[3,4,8][players]+'|loopback'],'Admission limit and default loopback are in transport request');
-  assert.equal(context.multiplayer.native_max_players,[3,4,8][players]);
+  assert.deepEqual(commands,['host|49312|'+[3,4,8,200][players]+'|loopback'],'Admission limit and default loopback are in transport request');
+  assert.equal(context.multiplayer.native_max_players,[3,4,8,200][players]);
 }
-for(const [scope,token] of [[0,'loopback'],[1,'all']]){reset();context.multiplayer.setup_draft.listen_scope=scope;context.start_native_session('host');assert.deepEqual(commands,['host|49312|4|'+token]);}
+for(const [scope,token] of [[0,'loopback'],[1,'all']]){reset();context.multiplayer.setup_draft.listen_scope=scope;context.start_native_session('host');assert.deepEqual(commands,['host|49312|200|'+token]);}
 for(const scope of [-1,2,'1',0.5]){reset();context.multiplayer.setup_draft.listen_scope=scope;context.start_native_session('host');assert.equal(commands.length,0);assert.equal(context.mp_title_validate_host(),false);}
 reset({schema:2,listen_scope:1});assert.equal(context.multiplayer.setup_draft.listen_scope,1);
 reset({schema:2,listen_scope:2});assert.equal(context.multiplayer.setup_draft.listen_scope,0);
@@ -200,7 +200,7 @@ assert(source.includes('"60% (fixed)", false, false'));
 assert(source.includes('mp_host_creation_step()'));
 // The ordinary Host button starts a separate world; the visible owner joins
 // with normal guest character authority and does not open a second listener.
-for (const [choice, humanCount] of [[0,3],[1,4],[2,8]]) {
+for (const [choice, humanCount] of [[0,3],[1,4],[2,8],[3,200]]) {
   reset(); globals.set('stonks_mp_owned_host_enabled',1); globals.set('stonks_mp_owned_host_available',1);
   context.multiplayer.setup_draft.players=choice;
   context.mp_title_connect('host');

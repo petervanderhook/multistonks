@@ -1,4 +1,5 @@
 #pragma once
+#include "../session-limits.hpp"
 #include "../ledger/receipt-store.hpp"
 #include "../transport/worker/voice-channel.hpp"
 #include "../gameplay/action-json.hpp"
@@ -13,7 +14,7 @@
 namespace stonks::friends {
 using Key=ledger::Key;
 using Tick=std::uint64_t;
-constexpr unsigned Limit=8;
+constexpr unsigned Limit=stonks::PlayerCapacity;
 constexpr std::size_t RequestBytes=512;
 constexpr Tick ProfileLifetime=10000;
 struct Profile {
@@ -55,6 +56,7 @@ struct Request {
     Profile profile{};
     std::string message{};
     std::optional<Tick> after{};
+    unsigned page=0;
 };
 inline std::optional<Request> Parse(std::string_view text) {
     namespace json=gameplay::actionjson;
@@ -78,6 +80,12 @@ inline std::optional<Request> Parse(std::string_view text) {
         if(!name||!Displayable(*name))return {};
         Request result{"list"};
         result.profile.name=*name;
+        if(obj->contains("page")){
+            auto page=json::Integer(*obj,"page");
+            if(!page||*page>=(Limit+RosterPageSize-1)/RosterPageSize)return {};
+            result.page=static_cast<unsigned>(*page);
+            obj->erase("page");
+        }
         if(obj->contains("after")){
             result.after=json::Integer(*obj,"after");
             if(!result.after)return {};
@@ -114,7 +122,7 @@ class Switchboard {
     };
     Tick serial=0;
     std::array<Line,Limit> lines{};
-    std::array<std::array<Tick,Limit>,Limit> tickets{};
+    std::vector<std::array<Tick,Limit>> tickets{Limit};
     Tick& Ticket(unsigned a,unsigned b){return tickets[(std::min)(a,b)][(std::max)(a,b)];}
     void End(unsigned i){
         const unsigned j=lines[i].peer;
@@ -124,6 +132,7 @@ class Switchboard {
 public:
     Switchboard(){for(auto& row:tickets)row.fill(1);}
     void SetGameSeconds(Tick now){gameSeconds=(std::max)(gameSeconds,now);}
+    unsigned PeerSlot(unsigned i)const{return lines[i].peer;}
     bool InCall(unsigned i)const{return lines[i].phase!=Phase::Idle;}
     void Sync(unsigned i,bool changed,bool available){
         if(changed){
@@ -185,7 +194,8 @@ class Roster {
         Tick until=0,token=1,allowAsk=0,linkedAt=0;
         void ClearRequest(){from=0;until=0;++token;}
     };
-    std::array<std::array<Pair,Limit>,Limit> pairs{};
+    std::vector<std::array<Pair,Limit>> pairs{Limit};
+    std::array<unsigned,Limit> pages{};
     Switchboard phone;
     // The channel is scoped to this live world. Keep only bounded, plain-text
     // scrollback, separate from save files, receipts and friend-only balances.
@@ -276,8 +286,12 @@ public:
         fresh.session=world;fresh.players=roster;
         for(unsigned i=0;i<roster.size();++i){
             if(roster[i]==Key{})throw std::invalid_argument("Invalid player");
-            for(unsigned j=0;j<i;++j)
-                fresh.At(i,j).linked=store.Friends(world,roster[i],roster[j]);
+            for(unsigned j=0;j<i;++j)if(roster[i]==roster[j])throw std::invalid_argument("Duplicate player");
+        }
+        for(const auto& [a,b]:store.FriendPairs(world)){
+            const auto i=std::find(roster.begin(),roster.end(),a),j=std::find(roster.begin(),roster.end(),b);
+            if(i!=roster.end()&&j!=roster.end()&&i!=j)
+                fresh.At(static_cast<unsigned>(i-roster.begin()),static_cast<unsigned>(j-roster.begin())).linked=true;
         }
         *this=std::move(fresh);
     }
@@ -297,6 +311,7 @@ public:
         if(request.op=="list"){
             // The authenticated owner supplies native Fortune. Do not keep
             // a reported balance when nobody is allowed to receive it.
+            pages[me]=request.page;
             profiles[me]=request.profile;
             profiles[me].received=now;
             if(profiles[me].name.empty())phone.Sync(me,false,false);
@@ -306,12 +321,17 @@ public:
             for(unsigned j=0;j<players.size();++j)if(i!=j&&live[j]&&At(i,j).linked)visible=true;
             if(!visible)profiles[i].assets.reset();
         }
+        // Limit each poll to one page. Surface a ringing call immediately
+        // even if its caller is on another page. Actions use absolute slots.
+        const unsigned total=static_cast<unsigned>(players.size());
+        const unsigned requested=phone.InCall(me)?phone.PeerSlot(me)/RosterPageSize:pages[me];
+        const unsigned first=(std::min)(requested,(total-1)/RosterPageSize)*RosterPageSize;
         auto json=std::string("{\"code\":\"")+std::string(code)+"\",\"you\":"+std::to_string(me+1)+",\"rows\":[";
-        for(unsigned i=0;i<players.size();++i){
+        for(unsigned i=first;i<(std::min)(total,first+RosterPageSize);++i){
             auto& p=At(me,i);
             const char* state=i==me?"you":p.linked?(live[i]?"friend":"away"):!live[i]?"offline":
                 !p.from?"online":p.from==me+1?"sent":"incoming";
-            if(i)json+=",";
+            if(i!=first)json+=",";
             json+="{\"state\":\""+std::string(state)+"\",\"token\":"+std::to_string(p.token)
                 +",\"seconds\":"+std::to_string(p.from?p.until-gameSeconds:0);
             const auto& profile=profiles[i];
@@ -322,6 +342,16 @@ public:
             json+="}";
         }
         json+="]";
+        if(total>RosterPageSize){
+            unsigned incoming=0;bool share=false;
+            for(unsigned i=0;i<total;++i)if(i!=me){
+                const auto& p=At(me,i);
+                if(p.from&&p.from!=me+1)++incoming;
+                if(live[i]&&p.linked)share=true;
+            }
+            json+=",\"offset\":"+std::to_string(first)+",\"total\":"+std::to_string(total)
+                +",\"incoming\":"+std::to_string(incoming)+",\"share\":"+(share?"true":"false");
+        }
         if(request.after&&!profiles[me].name.empty())AppendChat(json,*request.after);
         return json+"}";
     }

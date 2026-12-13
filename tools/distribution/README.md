@@ -1,14 +1,19 @@
 # Windows installer and build instructions
 
-## Friend test 210
+## Friend test 211
 
-Use `MultiStonks-friend-test-210-win-x64.zip` with Steam or GOG 0.11.0.5.
+Use `MultiStonks-friend-test-211-win-x64.zip` with Steam or GOG 0.11.0.5.
 The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
-`FRIEND_TEST.txt` for setup and LAN play. Both players need the same build.
+`FRIEND_TEST.txt` for setup and LAN play. All players need the same build.
 
 After installation or update, choose whether to create a desktop shortcut
 and launch MultiStonks. **Play** automatically creates the first profile.
+New hosts default to 200 slots including the host. Choose 3, 4 or 8 for a smaller
+world. Existing worlds keep their saved capacity. Contacts and IRC show eight
+players per page. The 200-slot option has been checked with simulated players.
+Live performance at capacity is unknown.
+
 On a trusted LAN, choose **Host → All interfaces**. Guests enter the IP and
 port in **Join**. Any reachable guest can take a free slot without a code.
 The initial TLS connection does not authenticate the host. Returning players
@@ -71,7 +76,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-210 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-211 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

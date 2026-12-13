@@ -1,4 +1,5 @@
 #pragma once
+#include "../session-limits.hpp"
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -7,7 +8,7 @@
 #include <vector>
 namespace stonks::initialization {
 using Key=std::array<unsigned char,16>;
-constexpr std::size_t Slots=30,CharacterStats=7,MaxActors=8;
+constexpr std::size_t Slots=30,CharacterStats=7,MaxActors=stonks::PlayerCapacity;
 constexpr std::uint64_t MaxExact=9007199254740991ULL;
 constexpr double Unknown=std::numeric_limits<double>::quiet_NaN();
 enum class Edition { Steam, Gog };

@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "native-gameplay.hpp"
 #include "native-market.hpp"
 #include "native-stock-split.hpp"
@@ -356,7 +357,7 @@ struct NativeGameplay::Impl {
         // Missing, changed, duplicated or retained actors cannot disable the
         // host supply guard merely because the current factory is unavailable.
         if(db.CurrentSession()!=roster.session||db.WorldRevision()!=0||db.TradingMarketRevision()!=0
-            ||roster.approvedActors.empty()||roster.approvedActors.size()>8)return false;
+            ||roster.approvedActors.empty()||roster.approvedActors.size()>stonks::PlayerCapacity)return false;
         unsigned host=0;
         for(std::size_t i=0;i<roster.approvedActors.size();++i){const auto& player=roster.approvedActors[i];
             if(!Nonzero(player)||std::find(roster.approvedActors.begin(),roster.approvedActors.begin()+i,player)!=roster.approvedActors.begin()+i)return false;

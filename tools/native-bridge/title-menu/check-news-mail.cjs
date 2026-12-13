@@ -50,7 +50,7 @@ const names = ['market_topic','market_title','market_render','market_local_story
   'news_archive_data','news_restore_archive','news_toolbar_geometry','news_toolbar_hit',
   'vacation_active','pending_vacation_fishing','open_vacation_fishing','news_toolbar_layout','multiplayer_toolbar_data','news_ticker_geometry',
   'incoming_phone_layout','incoming_phone_hit','phone_caption',
-  'irc_reset','irc_receive','irc_send','irc_click','irc_keyboard','players_refresh','player_phone_action','player_phone_notice','update_player_audio','player_controls','input_players','player_report','player_yen','journey_number','draw_players',
+  'irc_reset','irc_receive','irc_send','irc_click','irc_keyboard','mp_setup_index_valid','player_slot','players_refresh','player_phone_action','player_phone_notice','update_player_audio','player_controls','input_players','player_report','player_yen','journey_number','draw_players',
   'news_ticker_reset','news_ticker_enqueue','news_ticker_step','draw_news_ticker','mail_x','mail_y','mail_text','mail_line','mail_rectangle','mail_view','draw_host_notice','reload_notice','draw_reload_notice',
   'native_question_owns_input','multiplayer_toolbar_visible','input_host_events','capture_host_speed_inputs'];
 let date = {year:1991,month:5,day:31,hour:0}, now = 100, gameNow=2500000000;
@@ -586,6 +586,17 @@ context.global.stonks_mp_friends_reply=JSON.stringify({code:'posted',chat:[post]
 context.players_refresh();
 assert(!mp.irc_sending&&mp.irc_draft===''&&mp.irc_after===1);
 assert.equal(context.player_phone_notice().expires-gameNow,172800);
+const pagedRows=Array.from({length:7},()=>({state:'offline',token:2,seconds:0})).concat(ringing);
+context.global.stonks_mp_friends_reply=JSON.stringify({code:'ok',rows:pagedRows,offset:192,total:200,incoming:2,share:true});
+context.players_refresh();
+assert.equal(context.player_phone_notice().slot,200);
+assert.equal(mp.player_incoming,2);
+assert.equal(mp.player_share,true);
+assert.equal(mp.player_page,24);
+click(322,48);assert.equal(mp.player_page,0);
+assert.equal(context.player_slot(7),200,'Keep actions on their displayed slot until the reply arrives');
+context.global.stonks_mp_friends_reply=JSON.stringify({code:'ok',rows:[ringing]});
+context.players_refresh();assert.equal(context.player_slot(0),1);
 context.irc_receive([post]);assert.equal(mp.irc_rows.length,1);
 context.irc_receive([{...post,id:2,text:'x'.repeat(73)}]);assert.equal(mp.irc_after,1);
 for(let i=2;i<=35;i++)context.irc_receive([{...post,id:i}]);

@@ -14,7 +14,7 @@ struct Bytes {std::vector<unsigned char> value;~Bytes(){if(!value.empty())Secure
 struct Blob {DATA_BLOB value{};~Blob(){if(value.pbData){SecureZeroMemory(value.pbData,value.cbData);LocalFree(value.pbData);}}};
 constexpr unsigned char Magic[]{'N','C','H','S','1',0,0,0};
 constexpr unsigned char Entropy[]{'M','u','l','t','i','S','t','o','n','k','s','H','o','s','t','1'};
-constexpr DWORD MaxCipherBytes=4096;
+constexpr DWORD MaxCipherBytes=4096+48*transport::MaxPlayerConnections;
 bool Ordinary(HANDLE file,bool directory){BY_HANDLE_FILE_INFORMATION i{};return GetFileInformationByHandle(file,&i)&&!(i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&((i.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0)==directory;}
 bool Root(const std::filesystem::path& root,Handle& held){
     if(!root.is_absolute()||root.lexically_normal()!=root)return false;

@@ -25,7 +25,7 @@ int wmain(int argc,wchar_t** argv){
         R"({"kind":"friends","op":"list","name":"Mio","amount":3,"negative":2})",
         R"({"kind":"friends","op":"list","name":"Mio","amount":1000000000000001,"negative":0})",
         R"({"kind":"friends","op":"list","name":"Mio","player":2})",
-        R"({"kind":"friends","op":"ask","slot":9,"token":2})",
+        R"({"kind":"friends","op":"ask","slot":201,"token":2})",
         R"({"kind":"friends","op":"ask","slot":2,"token":0})",
         R"({"kind":"friends","op":"accept","slot":1,"token":2,"player":1})",
         R"({"kind":"friends","op":"ask","slot":2,"slot":1,"token":2})",
@@ -182,6 +182,22 @@ int wmain(int argc,wchar_t** argv){
         assert(r.Reply(store,world,b,88,live,{"accept",1,7},11002).find("stale")!=std::string::npos);
         assert(!store.Friends(world,b,a));
         store.SetFriends(world,a,b,true);
+        for(unsigned slot=4;slot<=200;++slot){
+            Key id{static_cast<unsigned char>(slot),1};
+            players.push_back(id); live.push_back({id,slot});
+            assert(store.AddActor(id,"{}")==ledger::ResultCode::Committed);
+        }
+        r.Open(store,world,players);
+        auto lastPage=Parse(R"({"kind":"friends","op":"list","name":"Kai","page":24})");
+        assert(lastPage&&!Parse(R"({"kind":"friends","op":"list","name":"Kai","page":25})"));
+        for(unsigned slot=0;slot<200;++slot){
+            auto reply=r.Reply(store,world,live[slot].identity,live[slot].connectionGeneration,live,*lastPage,12000);
+            assert(reply.size()<4096&&reply.find(R"("offset":192,"total":200)")!=std::string::npos);
+        }
+        auto last=r.Reply(store,world,players.back(),200,live,*lastPage,12001);
+        assert(last.find(R"("you":200)")!=std::string::npos);
+        assert(r.Reply(store,world,a,7,live,{"ask",200,2},12002).find("sent")!=std::string::npos);
+        assert(r.Reply(store,world,players.back(),200,live,*lastPage,12003).find(R"("incoming":1)")!=std::string::npos);
         Key otherWorld{10};
         assert(store.BeginSession(otherWorld)==ledger::ResultCode::Committed);
         assert(!store.Friends(otherWorld,a,b));

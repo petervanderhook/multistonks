@@ -11,9 +11,9 @@ std::filesystem::path File(const std::filesystem::path& root,const stonks::trans
 bool Equal(const h::Record& a,const h::Record& b){if(a.session!=b.session||a.host!=b.host||a.guests.size()!=b.guests.size())return false;for(std::size_t i=0;i<a.guests.size();++i)if(a.guests[i].identity!=b.guests[i].identity||a.guests[i].key!=b.guests[i].key)return false;return true;}
 int wmain(int argc,wchar_t** argv){try{
     Check(argc==2,"fixture root required");const auto root=std::filesystem::absolute(argv[1]).lexically_normal();Check(std::filesystem::create_directory(root),"fresh fixture root");
-    Check(!h::Generate(1)&&!h::Generate(9),"player count bounds");
-    Check(!h::Generate(1,true)&&!h::Generate(9,true),"worker human count bounds");
-    for(bool worker:{false,true})for(unsigned players=2;players<=8;++players){
+    Check(!h::Generate(1)&&!h::Generate(201),"player count bounds");
+    Check(!h::Generate(1,true)&&!h::Generate(201,true),"worker human count bounds");
+    for(bool worker:{false,true})for(unsigned players:{2u,3u,4u,5u,6u,7u,8u,200u}){
         auto generated=h::Generate(players,worker);Check(generated&&h::Valid(*generated),"OS generated bounded roster");const auto& r=*generated;
         Check(r.guests.size()==players-(worker?0:1),"worker never consumes a player slot");
         Check(h::Load(root,r.session).code==h::Code::Missing,"missing is not synthesized");

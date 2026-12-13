@@ -2,10 +2,10 @@
 
 A multiplayer mod for STONKS-9800 on Windows. Currently in development.
 
-**[Download build 210 for Windows x64](https://github.com/petervanderhook/multistonks/releases/download/friend-test-210/MultiStonks-friend-test-210-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
+**[Download build 211 for Windows x64](https://github.com/petervanderhook/multistonks/releases/download/friend-test-211/MultiStonks-friend-test-211-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
 
-Both players need MultiStonks 210 and STONKS-9800 0.11.0.5 on Steam or GOG.
-Build 210 installs separately in `%LOCALAPPDATA%\MultiStonks-01105`.
+All players need MultiStonks 211 and STONKS-9800 0.11.0.5 on Steam or GOG.
+Build 211 installs separately in `%LOCALAPPDATA%\MultiStonks-01105`.
 
 Extract the full ZIP, run `Multistonks.exe`,
 and select your supported game installation. Keep the same build on all PCs.
@@ -15,6 +15,8 @@ a first multiplayer profile automatically. For LAN play, the host selects
 Anyone who can reach the port can claim a free slot. Use a trusted network.
 First connections are encrypted but unauthenticated. Use **Load Game** and
 the same profile to return to an existing character.
+
+New hosts default to **200 players** including the host. Smaller groups can choose 3, 4 or 8. Existing hosts keep the limit stored with their world. The 200-player setting is experimental. Full live capacity has not been tested.
 
 Use **GitHub updates** in the installed launcher for signed private releases. See the [setup instructions](tools/distribution/README.md) for token permissions.
 

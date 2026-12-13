@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "native-client-character.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,7 +14,7 @@ bool Integer(std::uint64_t v){return v&&v<=9007199254740000ull;}
 bool Valid(const JoinWorld& p){const auto& a=p.authority;titlemenu::NativeHostRules rules;std::string error;auto request=p.nativeRules;request.requestId=1;
  return Nonzero(a.session)&&Nonzero(a.remoteWorld)&&Nonzero(a.player)&&Nonzero(a.remoteHost)
   &&Integer(a.configurationRevision)&&Integer(a.creationEpoch)&&Integer(a.incarnation)&&Integer(a.connectionGeneration)
-  &&a.playerLimit>=2&&a.playerLimit<=8&&a.playerLimit==p.nativeRules.playerLimit
+  &&a.playerLimit>=2&&a.playerLimit<=stonks::PlayerCapacity&&a.playerLimit==p.nativeRules.playerLimit
   &&titlemenu::BuildNativeHostRules(request,0,rules,error);
 }
 bool SameRules(const titlemenu::HostCreationRequest& a,const titlemenu::HostCreationRequest& b){

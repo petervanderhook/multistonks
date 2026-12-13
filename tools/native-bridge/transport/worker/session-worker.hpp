@@ -1,4 +1,5 @@
 #pragma once
+#include "../../session-limits.hpp"
 #include <array>
 #include "voice-channel.hpp"
 #include <chrono>
@@ -11,7 +12,7 @@
 
 namespace stonks::transport {
 // A dedicated world worker has no player. Its creator connects like any friend.
-constexpr unsigned MaxPlayerConnections = 8;
+constexpr unsigned MaxPlayerConnections = stonks::PlayerCapacity;
 constexpr std::uint16_t ProtocolVersion = 4;
 // Wire compatibility only. Stored world snapshots retain their v5 format.
 constexpr std::uint16_t WorldSchemaVersion = 16; // shared settlement for fixed-price News offers
@@ -21,7 +22,7 @@ using Identity = std::array<unsigned char, 16>;
 using SessionId = std::array<unsigned char, 16>;
 constexpr std::size_t MaxActionBytes = 4096;
 constexpr std::size_t MaxPendingActions = 16;
-constexpr std::size_t MaxPendingReceipts = 32;
+constexpr std::size_t MaxPendingReceipts = MaxPlayerConnections*2;
 constexpr std::uint64_t MaxExactRequestId = (std::uint64_t{1} << 53) - 1;
 enum class Adapter : std::uint8_t { Steam = 1, Gog = 2 };
 enum class Role : std::uint8_t { Host = 1, Guest = 2 };

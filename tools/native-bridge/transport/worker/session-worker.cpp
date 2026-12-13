@@ -475,7 +475,7 @@ struct SessionWorker::Impl {
         if(event.type==EventType::Rejected){
             if(std::any_of(events.begin(),events.end(),[&](const QueuedEvent& e){return e.event.type==event.type&&e.event.reason==event.reason;}))return;
         }
-        if(events.size()==64){events.pop_front();overflow=true;}
+        if(events.size()==MaxPlayerConnections*4){events.pop_front();overflow=true;}
         events.push_back({++eventSequence,std::move(event)});
     }
     void FailureLocked(MessageType type,const Identity& peer,std::uint64_t id,Reason reason,std::uint64_t generation){
@@ -487,7 +487,7 @@ struct SessionWorker::Impl {
     Reason AcceptRequest(Peer& peer,std::uint64_t id,std::string_view json){
         std::lock_guard lock(mutex);
         const auto count=std::count_if(hostPending.begin(),hostPending.end(),[&](const auto& item){return item.first.first==peer.identity;});
-        if(count>=static_cast<std::ptrdiff_t>(MaxPendingActions)||hostPending.size()>=64||actionEvents.size()>=64)return Reason::QueuePressure;
+        if(count>=static_cast<std::ptrdiff_t>(MaxPendingActions)||hostPending.size()>=MaxPlayerConnections*4||actionEvents.size()>=MaxPlayerConnections*4)return Reason::QueuePressure;
         Event event{EventType::ActionRequest,Reason::None,peer.identity,peer.adapter};
         event.sessionId=session;event.requestId=id;event.connectionGeneration=peer.generation;event.messageType=MessageType::ActionRequest;event.actionJson=json;
         actionEvents.push_back({++eventSequence,std::move(event)});
@@ -550,7 +550,7 @@ struct SessionWorker::Impl {
                 if(listener.value==INVALID_SOCKET)throw Failure{Reason::SocketFailure};
                 int exclusive=1;setsockopt(listener.value,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<char*>(&exclusive),sizeof(exclusive));
                 auto address=Address(ListenAddress(host.listenScope),host.port);
-                if(bind(listener.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(listener.value,8))throw Failure{Reason::SocketFailure};
+                if(bind(listener.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(listener.value,static_cast<int>(MaxPlayerConnections)))throw Failure{Reason::SocketFailure};
                 Nonblock(listener.value);int size=sizeof(address);
                 if(getsockname(listener.value,reinterpret_cast<sockaddr*>(&address),&size))throw Failure{Reason::SocketFailure};
                 {std::lock_guard lock(mutex);status.port=ntohs(address.sin_port);}
@@ -719,7 +719,7 @@ ActionResult SessionWorker::SendActionReceipt(const SessionId& session,const Ide
     auto pending=impl_->hostPending.find(Impl::RequestKey{target,id});
     if(pending==impl_->hostPending.end()||pending->second.generation!=generation||pending->second.queued)return ActionResult::UnknownRequest;
     auto queued=std::count_if(impl_->hostPending.begin(),impl_->hostPending.end(),[](const auto& p){return p.second.queued;});
-    if(queued>=static_cast<std::ptrdiff_t>(MaxPendingReceipts)||impl_->failureEvents.size()+queued>=64)return ActionResult::QueueFull;
+    if(queued>=static_cast<std::ptrdiff_t>(MaxPendingReceipts)||impl_->failureEvents.size()+queued>=MaxPlayerConnections*4)return ActionResult::QueueFull;
     impl_->commands.push_back({MessageType::ActionReceipt,target,id,std::move(json),generation});pending->second.queued=true;
     impl_->wake.notify_all();return ActionResult::Queued;
 }

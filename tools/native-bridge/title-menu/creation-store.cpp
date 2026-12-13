@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "../session-limits.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include "creation-store.hpp"
@@ -30,7 +31,7 @@ bool Valid(const Context& c){
     if((c.mappingRevision!=1&&c.mappingRevision!=2)||!Nonzero(c.session)||!Nonzero(c.host)||!c.requestId||c.requestId>MaxRequest||!Slot(c.slotKey)
         ||!Label(c.playerName,64)||!Label(c.gameName,96)||c.requestedDifficulty>3||c.cashPreset>3
         ||c.companyCount<6||c.dividendsOption>1
-        ||c.luckOption>2||c.playerLimit<2||c.playerLimit>8||c.clockRate!=0.6||c.nativeRules[11]>1)return false;
+        ||c.luckOption>2||c.playerLimit<2||c.playerLimit>stonks::PlayerCapacity||c.clockRate!=0.6||c.nativeRules[11]>1)return false;
     if(c.mappingRevision==1?(c.companyCount>30||c.companyCount%6):(c.companyCount>14))return false;
     constexpr double cash[]{250000,500000,750000,1000000};
     if(c.startingCash!=cash[c.cashPreset])return false;

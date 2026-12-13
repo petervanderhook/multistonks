@@ -91,6 +91,7 @@ public:
     ResultCode BeginSession(const Key& session);
     Key CurrentSession();
     // The pair is scoped to a world and survives character replacement.
+    std::vector<std::pair<Key,Key>> FriendPairs(const Key& session);
     bool Friends(const Key& session, Key a, Key b);
     void SetFriends(const Key& session, Key a, Key b, bool accepted);
     std::uint64_t WorldRevision();

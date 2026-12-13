@@ -1,4 +1,5 @@
 #pragma once
+#include "../../session-limits.hpp"
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -14,7 +15,7 @@ using Frame=std::array<unsigned char,160>; // 20 ms of 8 kHz mono G.711 mu-law
 // These are connection generations assigned by this worker. They are never
 // read from the wire. A reconnect always creates a new generation.
 struct Route { Id first=0,second=0,call=0; };
-using Routes=std::array<Route,4>;
+using Routes=std::array<Route,stonks::PlayerCapacity/2>;
 
 // One guest's ephemeral media. Game actions and saves never contain samples.
 class Channel {

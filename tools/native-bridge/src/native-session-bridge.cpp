@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include <YYToolkit/YYTK_Shared.hpp>
 #include "native-session-bridge.hpp"
 #include "native-world-queue.hpp"
@@ -617,7 +618,7 @@ struct NativeSessionBridge::Impl {
             unsigned limit=8;
             if(fields.size()>=3) {
                 const auto parsed=std::from_chars(fields[2].data(),fields[2].data()+fields[2].size(),limit);
-                if(parsed.ec!=std::errc{}||parsed.ptr!=fields[2].data()+fields[2].size()||limit<2||limit>8){Failure(reason);return;}
+                if(parsed.ec!=std::errc{}||parsed.ptr!=fields[2].data()+fields[2].size()||limit<2||limit>stonks::PlayerCapacity){Failure(reason);return;}
             }
             net::HostOptions options;
             options.adapter = adapter; options.port = requestedPort;
@@ -816,7 +817,7 @@ struct NativeSessionBridge::Impl {
         }
         FlushReplies();
         // Bound disk-backed action work and preserve reply queue capacity.
-        const auto pollBudget = std::min<std::size_t>(4,net::MaxPendingReceipts-replies.size());
+        const auto pollBudget = std::min<std::size_t>(16,net::MaxPendingReceipts-replies.size());
         if (pollBudget) for (auto& event : worker.Poll(pollBudget)) Event(event);
         FlushReplies();
         const auto refresh=Read("stonks_mp_native_actor_refresh");
@@ -928,7 +929,7 @@ void NativeSessionBridge::Pump() { impl_->Pump(); }
 bool NativeSessionBridge::Hosting() const { return impl_->role == "host" && impl_->ready; }
 bool NativeSessionBridge::StartFreshHost(std::uint16_t port,unsigned limit,bool allInterfaces){
     auto& s=*impl_;
-    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!port||limit<2||limit>8
+    if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!port||limit<2||limit>stonks::PlayerCapacity
         ||!s.worker.IsStopped()||s.ready||s.closing||s.localPendingAction||s.nativePendingAction||s.nativeActionResult)return false;
     auto command=std::string("host|")+std::to_string(port)+"|"+std::to_string(limit)+(allInterfaces?"|all":"|loopback");
     s.previousStatus.clear();s.Command(command);

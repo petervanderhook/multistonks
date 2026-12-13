@@ -11,7 +11,7 @@ int main(){try{
     check(!w::Decode(R"({"kind":"world_owner_save","schema":1,"path":"anywhere"})"));
     check(!w::Decode(R"({"kind":"world_owner_save","schema":1,"script":"savegame"})"));
     check(!w::CanInvite(*save,true,3));
-    for(const auto text:{R"({"kind":"world_owner_invitation","schema":1,"index":0})",R"({"kind":"world_owner_invitation","schema":1,"index":8})",
+    for(const auto text:{R"({"kind":"world_owner_invitation","schema":1,"index":0})",R"({"kind":"world_owner_invitation","schema":1,"index":200})",
         R"({"kind":"world_owner_invitation","schema":1,"index":-1})",R"({"kind":"world_owner_invitation","schema":1,"index":1.5})",
         R"({"kind":"world_owner_invitation","schema":1,"index":1,"owner":1})",R"({"kind":"world_owner_status","schema":2})",
         R"({"kind":"world_owner_status","schema":1,"identity":"creator"})",R"({"kind":"world_owner_status","schema":1,"schema":1})",
@@ -26,10 +26,12 @@ int main(){try{
     check(!w::Owns(true,session,session,creator,creator,0,3));
     check(!w::Owns(true,session,session,creator,creator,1,0));
     check(w::Owns(true,session,session,creator,creator,1,8));
-    check(!w::Owns(true,session,session,creator,creator,1,9));
+    check(!w::Owns(true,session,session,creator,creator,1,201));
+    const auto last=w::Decode(R"({"kind":"world_owner_invitation","schema":1,"index":199})");
+    check(last&&w::CanInvite(*last,true,200));
     const auto seventh=w::Decode(R"({"kind":"world_owner_invitation","schema":1,"index":7})");
     check(seventh&&w::CanInvite(*seventh,true,8));
-    check(!w::CanInvite(*seventh,false,8)&&!w::CanInvite(*seventh,true,7)&&!w::CanInvite(*seventh,true,9));
+    check(!w::CanInvite(*seventh,false,8)&&!w::CanInvite(*seventh,true,7)&&!w::CanInvite(*seventh,true,201));
     check(w::CanInvite(*invite,true,3));check(!w::CanInvite(*invite,false,3));
     check(!w::CanInvite({w::Kind::Invitation,0},true,3));check(!w::CanInvite({w::Kind::Invitation,3},true,3));
     check(!w::CanInvite(*status,true,3));
