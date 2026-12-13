@@ -9,7 +9,7 @@ assets to a separate multiplayer folder, and patches only that copy.
 Your original game installation and singleplayer saves stay untouched.
 No administrator installation or system-wide environment changes are needed.
 
-Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 211 on all PCs.
+Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 212 on all PCs.
 To update from earlier builds, close the game and installed launcher. Extract the
 new ZIP separately, open Multistonks.exe and choose Update multiplayer.
 Your existing multiplayer saves and settings stay in place.
@@ -19,7 +19,11 @@ launch MultiStonks immediately, or do both.
 For automatic updates, open GitHub updates in the installed launcher.
 Use a fine-grained token limited to this private repository with read-only
 Contents access. Enable and check saves it under your Windows account.
+When a token is saved, leave the field empty and choose Check now to reuse it.
 Disable and forget removes the saved token.
+
+If you stopped at the slot picker, use the same launcher profile and Join
+the same IP and port to finish setup. For another world, use New profile.
 
 New worlds default to 200 players including the host. Choose 3, 4 or 8 for
 smaller games. Existing worlds keep their original capacity. Live sessions

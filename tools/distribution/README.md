@@ -1,14 +1,18 @@
 # Windows installer and build instructions
 
-## Friend test 211
+## Friend test 212
 
-Use `MultiStonks-friend-test-211-win-x64.zip` with Steam or GOG 0.11.0.5.
+Use `MultiStonks-friend-test-212-win-x64.zip` with Steam or GOG 0.11.0.5.
 The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. All players need the same build.
 
 After installation or update, choose whether to create a desktop shortcut
 and launch MultiStonks. **Play** automatically creates the first profile.
+If character creation was interrupted before selecting a slot, join the same
+IP and port with the same profile to resume setup. Select **New profile**
+for a different world, even when it runs at the previous address.
+
 New hosts default to 200 slots including the host. Choose 3, 4 or 8 for a smaller
 world. Existing worlds keep their saved capacity. Contacts and IRC show eight
 players per page. The 200-slot option has been checked with simulated players.
@@ -27,7 +31,9 @@ with read-only **Contents** permission. Paste it only into the masked field
 and choose **Enable and check**. The account needs access to this private repo.
 If GitHub does not offer this repository, use the manual ZIP update.
 
-Windows protects the token for your Windows account. **Disable and forget**
+Windows protects the saved GitHub token for your Windows account. Use **Check now**
+with the field empty to reuse it. Pasting a new token replaces the saved one
+only after GitHub accepts it. **Disable and forget**
 removes it. On startup the launcher checks private friend-test releases,
 verifies the installer ZIP against the embedded RSA public key and updates
 while the game is closed. A failed check leaves Play available. If a file
@@ -76,7 +82,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-211 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-212 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

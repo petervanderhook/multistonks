@@ -81,9 +81,12 @@ public static partial class App {
   }
   return folder;
  }
- static string CheckRelease(string token,int current) {
+ static string CheckRelease(string token,int current,Action authenticated) {
   Need(current>0,"Local builds need manual updates.");
   var releases=Json.Deserialize<Release[]>(Utf8.GetString(Fetch(token,0,1048576)));
+  // Cache only after GitHub accepts this login. A later asset download
+  // failure should not force the player to re-enter a valid token.
+  if(authenticated!=null)authenticated();
   var next=releases.Where(r=>!r.draft&&BuildNumber(r.tag_name)>current).OrderByDescending(r=>BuildNumber(r.tag_name)).FirstOrDefault();
   if(next==null)return null;
   var name="MultiStonks-"+next.tag_name+"-win-x64.zip";
@@ -128,21 +131,30 @@ public static partial class App {
    status.Text="Build "+build+" • Automatic updates off";
    status.SetBounds(18,317,395,32);
    ButtonAt("GitHub updates…",418,309,172,ConfigureUpdates);
-   if(File.Exists(AccessPath(root)))Shown+=(s,e)=>CheckUpdates(null);
+   if(File.Exists(AccessPath(root))){
+    status.Text="Build "+build+" • GitHub token saved";
+    Shown+=(s,e)=>CheckUpdates(null);
+   }
   }
   void ConfigureUpdates(){
-   using(var form=new Form {Text="Private GitHub updates",ClientSize=new System.Drawing.Size(510,212),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+   bool saved=File.Exists(AccessPath(root));
+   using(var form=new Form {Text="Private GitHub updates",ClientSize=new System.Drawing.Size(510,246),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
     form.Controls.Add(new Label {Left=16,Top=12,Width=478,Height=70,Text="Use a fine-grained GitHub token for petervanderhook/multistonks with read-only Contents. Windows protects the token for your account. The launcher checks for signed updates each time it opens."});
     var link=new LinkLabel {Left=16,Top=85,Width=470,Text="Open GitHub token settings"};
     link.LinkClicked+=(s,e)=>Process.Start(new ProcessStartInfo("https://github.com/settings/personal-access-tokens/new"){UseShellExecute=true});
-    var field=new TextBox {Left=16,Top=115,Width=475,MaxLength=300,UseSystemPasswordChar=true};
-    var save=new Button {Left=310,Top=159,Width=181,Height=32,Text="Enable and check",DialogResult=DialogResult.OK};
-    var remove=new Button {Left=16,Top=159,Width=184,Height=32,Text="Disable and forget",DialogResult=DialogResult.No};
-    form.Controls.AddRange(new Control[]{link,field,save,remove});form.AcceptButton=save;
+    // Never put a decrypted token in the edit control, even when masked.
+    var hint=new Label {Left=16,Top=111,Width=478,Height=34,Text=saved?
+        "Token saved. Leave blank to reuse it or paste a replacement.":"Paste a token to save it for automatic updates."};
+    var field=new TextBox {Left=16,Top=149,Width=475,MaxLength=300,UseSystemPasswordChar=true};
+    var save=new Button {Left=310,Top=193,Width=181,Height=32,Text=saved?"Check now":"Enable and check",DialogResult=DialogResult.OK};
+    var remove=new Button {Left=16,Top=193,Width=184,Height=32,Enabled=saved,Text="Disable and forget",DialogResult=DialogResult.No};
+    field.TextChanged+=(s,e)=>{if(saved)save.Text=String.IsNullOrWhiteSpace(field.Text)?"Check now":"Replace and check";};
+    form.Controls.AddRange(new Control[]{link,hint,field,save,remove});form.AcceptButton=save;
     var answer=form.ShowDialog(this);
     if(answer==DialogResult.No){ForgetAccess(root);status.Text="Build "+build+" • Automatic updates off";}
     if(answer==DialogResult.OK){
      var value=field.Text.Trim();field.Clear();
+     if(value.Length==0&&saved){CheckUpdates(null);return;}
      Need(value.StartsWith("github_pat_",StringComparison.Ordinal),"Use a fine-grained GitHub token.");
      CheckUpdates(value);
     }
@@ -152,14 +164,17 @@ public static partial class App {
    try{
     Enabled=false;UseWaitCursor=true;status.Text="Checking private releases…";
     Idle(root);
-    string folder=await Task.Run(()=>CheckRelease(supplied??LoadAccess(root),build));
+    Action cache=null;
+    if(supplied!=null)cache=()=>SaveAccess(root,supplied);
+    string folder=await Task.Run(()=>CheckRelease(supplied??LoadAccess(root),build,cache));
     if(IsDisposed)return;
-    if(supplied!=null)SaveAccess(root,supplied);
-    if(folder==null){status.Text="Build "+build+" • Up to date";return;}
+    if(folder==null){status.Text="Build "+build+" • Up to date • GitHub token saved";return;}
     Idle(root);
     var args="--apply-auto "+Process.GetCurrentProcess().Id+" --root \""+root+"\"";
     Process.Start(new ProcessStartInfo(Path.Combine(folder,"Multistonks.exe"),args){WorkingDirectory=folder,UseShellExecute=false});
     Close();
+   }catch(CryptographicException){
+    status.Text="Update check failed • Check token or signature";
    }catch(WebException error){
     using(var response=error.Response as HttpWebResponse){
      status.Text=response==null?"Offline • Update check skipped":"GitHub "+(int)response.StatusCode+" • Check repository access";
