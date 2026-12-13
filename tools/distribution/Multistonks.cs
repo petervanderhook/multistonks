@@ -22,7 +22,7 @@ public sealed class InstallState {
  public string originalExecutableSha256; public string originalDataSha256;
  public List<OwnedFile> files=new List<OwnedFile>(); public List<WorldSave> worlds=new List<WorldSave>();
 }
-public static class App {
+public static partial class App {
  static readonly JavaScriptSerializer Json=new JavaScriptSerializer { MaxJsonLength=1048576, RecursionLimit=16 };
  static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
  static readonly string[] AssetDirectories={"backgrounds","karaoke","music","names","palette"};
@@ -274,7 +274,7 @@ public static class App {
  }
  public static void Uninstall(string root) {
   RequireComplete(root);
-  var metadata=File.Exists(StatePath(root))?StatePath(root):Path.Combine(root,"incomplete-installation.json"); var state=State(root,metadata); Idle(root); foreach(var entry in state.files) {
+  var metadata=File.Exists(StatePath(root))?StatePath(root):Path.Combine(root,"incomplete-installation.json"); var state=State(root,metadata); Idle(root); ForgetAccess(root); foreach(var entry in state.files) {
    var file=Path.Combine(root,Relative(entry.path)); Need(Under(file,root),"Uninstall path escaped its folder."); OrdinaryAncestors(Path.GetDirectoryName(file));
    if(File.Exists(file)&&Hash(file)==entry.sha256) File.Delete(file);
   }
@@ -288,6 +288,7 @@ public static class App {
   Dictionary<string,string> args=null; try {
    args=Arguments(argv); var root=Full(args.ContainsKey("--root")?args["--root"]:(File.Exists(StatePath(PackageRoot))?PackageRoot:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-01105")));
    if(args.ContainsKey("--install")) { var state=Install(args["--game"],root,args["--edition"]); Result(args,new {ok=true,root=root,edition=state.edition,originalsUnchanged=true}); return 0; }
+   if(args.ContainsKey("--apply-auto")) { ApplyAutomatic(root,args); return 0; }
    if(args.ContainsKey("--update")) { Update(root); Result(args,new {ok=true,savesPreserved=true}); return 0; }
    if(args.ContainsKey("--uninstall")) { Uninstall(root); Result(args,new {ok=true,savesPreserved=true}); return 0; }
    if(args.ContainsKey("--new-world")) { var world=NewWorld(root,args["--new-world"]); Result(args,new {ok=true,id=world.id,name=world.name}); return 0; }
@@ -322,7 +323,7 @@ public static class App {
    type.InvokeMember("Save",System.Reflection.BindingFlags.InvokeMethod,null,shortcut,null);
   } finally {if(shortcut!=null)Marshal.FinalReleaseComObject(shortcut);Marshal.FinalReleaseComObject(shell);}
  }
- public sealed class Launcher : Form {
+ public sealed partial class Launcher : Form {
   void FinishSetup(string title) {
    UseWaitCursor=false;
    using(var prompt=new Form {Text=title,ClientSize=new System.Drawing.Size(510,192),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
@@ -364,6 +365,7 @@ public static class App {
     ButtonAt("Remove mod",418,255,172,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);try{DesktopLink(root,true);}catch(Exception){/* Keep unrecognized or inaccessible shortcuts. */}Close();}});
    }
    status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
+   if(File.Exists(StatePath(root))&&String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) SetupUpdates();
   }
   void RefreshWorlds() { worlds.Items.Clear(); foreach(var world in State(root).worlds) worlds.Items.Add(world.name); if(worlds.Items.Count==0)worlds.Items.Add("Default (automatic)");worlds.SelectedIndex=0; }
  }

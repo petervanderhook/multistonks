@@ -9,12 +9,17 @@ assets to a separate multiplayer folder, and patches only that copy.
 Your original game installation and singleplayer saves stay untouched.
 No administrator installation or system-wide environment changes are needed.
 
-Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 209 on both PCs.
-To update from 208, close the game and installed launcher. Extract the
+Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 210 on both PCs.
+To update from earlier builds, close the game and installed launcher. Extract the
 new ZIP separately, open Multistonks.exe and choose Update multiplayer.
 Your existing multiplayer saves and settings stay in place.
 At the end of setup or update, you can create a desktop shortcut,
 launch MultiStonks immediately, or do both.
+
+For automatic updates, open GitHub updates in the installed launcher.
+Use a fine-grained token limited to this private repository with read-only
+Contents access. Enable and check saves it under your Windows account.
+Disable and forget removes the saved token.
 
 Click Play. The launcher creates your first multiplayer save profile
 automatically. Use New profile only for another server or separate game.

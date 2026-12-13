@@ -1,8 +1,8 @@
 # Windows installer and build instructions
 
-## Friend test 209
+## Friend test 210
 
-Use `MultiStonks-friend-test-209-win-x64.zip` with Steam or GOG 0.11.0.5.
+Use `MultiStonks-friend-test-210-win-x64.zip` with Steam or GOG 0.11.0.5.
 The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. Both players need the same build.
@@ -13,6 +13,24 @@ On a trusted LAN, choose **Host → All interfaces**. Guests enter the IP and
 port in **Join**. Any reachable guest can take a free slot without a code.
 The initial TLS connection does not authenticate the host. Returning players
 use **Load Game** and a private credential stored with their profile.
+
+## Automatic updates
+
+Install build 210 or newer once. Open **GitHub updates** in the installed launcher.
+Create a fine-grained GitHub token limited to `petervanderhook/multistonks`
+with read-only **Contents** permission. Paste it only into the masked field
+and choose **Enable and check**. The account needs access to this private repo.
+If GitHub does not offer this repository, use the manual ZIP update.
+
+Windows protects the token for your Windows account. **Disable and forget**
+removes it. On startup the launcher checks private friend-test releases,
+verifies the installer ZIP against the embedded RSA public key and updates
+while the game is closed. A failed check leaves Play available. If a file
+replacement fails, rerun the same build's extracted installer to resume.
+
+Publishers sign the final Windows ZIP with `tools/distribution/sign-release.ps1 -Archive <zip>`
+under the original signing account. Attach the ZIP, its detached `.zip.sig`
+and the matching dependency sources to the same release before publishing.
 
 ## Build from source
 
@@ -53,7 +71,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-209 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-210 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

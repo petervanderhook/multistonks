@@ -32,7 +32,7 @@ $files=@(foreach($name in $inputs.Keys){
 $compiler=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if(!(Test-Path -LiteralPath $compiler)){throw 'The Windows x64 .NET Framework C# compiler is missing.'}
 New-Item -ItemType Directory -Path (Join-Path $output 'payload') | Out-Null
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs')
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs')
 if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed.'}
 foreach($name in $inputs.Keys){Copy-Item -LiteralPath $inputs[$name] -Destination (Join-Path $output 'payload')}
 if($Release){
