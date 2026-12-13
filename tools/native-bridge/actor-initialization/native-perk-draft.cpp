@@ -47,9 +47,9 @@ void PackData(std::string& b,const ho::Value& v){Need(b.size()<8192);std::visit(
     else throw Failure{Code::UnsupportedDescriptor};},v.data);}
 Digest Hash(std::string_view b){Need(b.size()<=16384);Digest out{};Need(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<char*>(b.data())),static_cast<ULONG>(b.size()),out.data(),static_cast<ULONG>(out.size()))>=0,Code::NativePinRejected);return out;}
 struct Pin {unsigned rva,size;const char* hash;};
-Pin Evaluator(bool steam){return steam?Pin{0x847650,0x1911,"733bb8c0ddd38686aca4fd9a9191c9c40f97e438d2cfae74655da6d5e1dd952c"}:Pin{0x83a070,0x1911,"2f905425d9f136cf5e987b0cd3e955f719dea34ddd564f399faacac68f0c2566"};}
-Pin Apply(bool steam){return steam?Pin{0x84d690,0xc3,"50c97955838a82ead1eeea30d67fd0f017df68e47badb184a644d207712d13c7"}:Pin{0x8400b0,0xc3,"797e8f581acd92ecd32efea456328bbffe2e61e255062ab96624d34436add625"};}
-Pin Gambler(bool steam){return steam?Pin{0x84cac0,0xbe,"4221f3793fc731b6a3cb63ff22127183a6564110953382867d85cbaece955de2"}:Pin{0x83f4e0,0xbe,"9cf953c5010ad585c61972ade3daf49646c0d690053d9645d65d26cdbdb3234e"};}
+Pin Evaluator(bool steam){return steam?Pin{0x84a520,0x1911,"e76b1293aeda0391d8d3c7ed92d8297656a91ed453ac064ddd08b210e8822690"}:Pin{0x84ae40,0x1911,"4576bbc58abdff4eabfd446aff346bc0a7233a8b08adc47e41c27fe66077f86e"};}
+Pin Apply(bool steam){return steam?Pin{0x850560,0xc3,"afa2df80ad8af96e076be5fdc18bbdd503330b735711f02c1eb864b89687adc3"}:Pin{0x850e80,0xc3,"02c8e633dbc6114dddb50259f6f20677883e933084f1bb55476d5723c0caf37e"};}
+Pin Gambler(bool steam){return steam?Pin{0x84f990,0xbe,"19a3919d629a463f83b638562a6d89ea91547774e7d14194bc96bc348f16fe3f"}:Pin{0x8502b0,0xbe,"b9e0712f095ec103f87b6016bc3788748ddf98cf591cc2dec54b233a9c8d5e97"};}
 void CheckScript(CScript* script,Pin pin){Need(Memory(script,sizeof(*script))&&Memory(script->m_Functions,sizeof(YYGMLFuncs)),Code::NativePinRejected);auto* p=reinterpret_cast<unsigned char*>(script->m_Functions->m_ScriptFunction);auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));MEMORY_BASIC_INFORMATION m{};
     Need(base&&p==base+pin.rva&&Memory(p,pin.size)&&VirtualQuery(p,&m,sizeof(m))&&m.Type==MEM_IMAGE&&m.AllocationBase==base
         &&((m.Protect&255)==PAGE_EXECUTE_READ||(m.Protect&255)==PAGE_EXECUTE_READWRITE||(m.Protect&255)==PAGE_EXECUTE_WRITECOPY),Code::NativePinRejected);

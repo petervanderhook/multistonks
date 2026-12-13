@@ -47,8 +47,8 @@ class Prepared {
  static std::string Encoded(std::string name){std::string result;for(char c:name)if(c=='@')result+="_40_";else result+=c;return result;}
  void* volatile* Owner(int scriptId,const detail::CacheSpec& spec){
   Need(scriptId>=100000,"compiled_static_script_id_range");const auto index=scriptId-100000;
-  const int count=Read<int>(b_.image+(b_.steam?0x35a7310u:0x3563290u));
-  auto* table=Read<void**>(b_.image+(b_.steam?0x35a7330u:0x35632b0u));
+  const int count=Read<int>(b_.image+(b_.steam?0x36397e0u:0x363d630u));
+  auto* table=Read<void**>(b_.image+(b_.steam?0x3639800u:0x363d650u));
   Need(count>0&&count<=65536&&table&&b_.readable(table,static_cast<std::size_t>(count)*8),"compiled_static_script_registry");
   auto* actual=index<count?Read<void*>(table+index):nullptr;YYTK::CScript* script=nullptr;const auto status=b_.engine->GetScriptData(index,script);
   Need(actual?(Aurie::AurieSuccess(status)&&script==actual):!script,"compiled_static_script_api_identity");
@@ -61,7 +61,7 @@ class Prepared {
    Need(b_.writable(const_cast<void**>(slot),8),"compiled_static_script_owner_writable");return slot;
   }
   // Full native getter uses the first matching CCode only when CScript is absent.
-  void* code=Read<void*>(b_.image+(b_.steam?0x3593550u:0x354f4d0u));std::set<void*> seen;
+  void* code=Read<void*>(b_.image+(b_.steam?0x3625a20u:0x3629870u));std::set<void*> seen;
   for(;code;code=Read<void*>(static_cast<unsigned char*>(code)+8)){
    Need(seen.size()<65536&&seen.insert(code).second&&b_.readable(code,0xb8),"compiled_static_code_chain");
    if(Read<int>(static_cast<unsigned char*>(code)+0x88)==index){auto* slot=reinterpret_cast<void* volatile*>(static_cast<unsigned char*>(code)+0xb0);
@@ -100,10 +100,10 @@ public:
   if(b_.steam)cacheSpecs(detail::SteamCaches);else cacheSpecs(detail::GogCaches);
   // All descriptor/code/metadata/guard validation precedes the first mutation.
   using Once=void(*)(int*);using GetStatic=Object*(*)(int);
-  const auto header=reinterpret_cast<Once>(b_.image+(b_.steam?0x272f460u:0x26fed50u));
-  const auto footer=reinterpret_cast<Once>(b_.image+(b_.steam?0x272f400u:0x26fecf0u));
-  const auto abort=reinterpret_cast<Once>(b_.image+(b_.steam?0x272f3d0u:0x26fecc0u));
-  const auto getter=reinterpret_cast<GetStatic>(b_.image+(b_.steam?0x23081f0u:0x22d7ae0u));
+  const auto header=reinterpret_cast<Once>(b_.image+(b_.steam?0x279e8d0u:0x27a0f20u));
+  const auto footer=reinterpret_cast<Once>(b_.image+(b_.steam?0x279e870u:0x27a0ec0u));
+  const auto abort=reinterpret_cast<Once>(b_.image+(b_.steam?0x279e840u:0x27a0e90u));
+  const auto getter=reinterpret_cast<GetStatic>(b_.image+(b_.steam?0x2377660u:0x2379cb0u));
   for(auto& cache:caches_){World();const auto& spec=*cache.spec;auto* cell=reinterpret_cast<void* volatile*>(b_.image+spec.cache);
    auto* guard=spec.guard?reinterpret_cast<int*>(b_.image+spec.guard):nullptr;
    Need(*cell==cache.initial&&(!guard||Read<int>(guard)==cache.initialGuard)

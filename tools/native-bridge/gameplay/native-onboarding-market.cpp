@@ -13,10 +13,10 @@ bool Memory(const void* p,std::size_t size){auto at=reinterpret_cast<std::uintpt
 bool ScriptName(const char* p){constexpr char shortName[]="price_stock",fullName[]="gml_Script_price_stock";return (Memory(p,sizeof(shortName))&&!std::memcmp(p,shortName,sizeof(shortName)))||(Memory(p,sizeof(fullName))&&!std::memcmp(p,fullName,sizeof(fullName)));}
 void CheckScript(CScript* script,bool steam){Need(Memory(script,sizeof(*script))&&ScriptName(script->m_Name)&&Memory(script->m_Functions,sizeof(YYGMLFuncs))&&ScriptName(script->m_Functions->m_Name));
  auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));auto* body=reinterpret_cast<unsigned char*>(script->m_Functions->m_ScriptFunction);constexpr std::size_t size=0x55b;MEMORY_BASIC_INFORMATION m{};
- Need(base&&body==base+(steam?0xc039f0:0xbf3d80)&&Memory(body,size)&&VirtualQuery(body,&m,sizeof(m))&&m.Type==MEM_IMAGE&&m.AllocationBase==base);
+ Need(base&&body==base+(steam?0xc148d0:0xc14c50)&&Memory(body,size)&&VirtualQuery(body,&m,sizeof(m))&&m.Type==MEM_IMAGE&&m.AllocationBase==base);
  const auto protect=m.Protect&255;Need(protect==PAGE_EXECUTE_READ||protect==PAGE_EXECUTE_READWRITE||protect==PAGE_EXECUTE_WRITECOPY);
  trade::Digest digest{};Need(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,body,static_cast<ULONG>(size),digest.data(),static_cast<ULONG>(digest.size()))>=0);
- const auto* expected=steam?"18ad31874dece90d8b20858376a83fb4a99450423c17c96458ca22ca00df7d52":"db2e20b5cb22e093c98dbbd3eb50354e2b2f372dc5fea5e3774f2e006ba022b1";
+ const auto* expected=steam?"0023fbbad6e27f4a4494e983bb7e725ad8cfa974bd225fba47cdf6b2e8b14f13":"4ccdafa3116c22ac4e6a0d35c2b38d96772edc954fb5a4ff8a55c2dad6f02106";
  constexpr char h[]="0123456789abcdef";for(std::size_t i=0;i<digest.size();++i)Need(expected[i*2]==h[digest[i]>>4]&&expected[i*2+1]==h[digest[i]&15]);
 }
 double Price(const RValue& value){Need(value.m_Kind==VALUE_REAL||value.m_Kind==VALUE_INT32||value.m_Kind==VALUE_INT64);const auto n=value.ToDouble();Need(std::isfinite(n)&&n>0&&n<=static_cast<double>(trade::Max));return n;}

@@ -66,8 +66,8 @@ bool NativeAmyTime::Install(DWORD thread,std::int64_t controller){auto& s=*impl_
     if(s.attempted)return false;s.attempted=true;s.thread=thread;
     try{s.Control(controller);void* expected=nullptr;if(!activeState.compare_exchange_strong(expected,&s))throw 1;
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!base)throw 1;
-        auto* entry=base+(s.steam?0x1833c20:0x1801e90);MEMORY_BASIC_INFORMATION m{};
-        const auto* hash=s.steam?"035faf0a5b902c0af1a3a67a25064c2772e3cc6dde87abc87a221359e7c24451":"06f659bc7ec92b43b956bd42718b50a8857ef2df28dfcdc593631f35a624a823";
+        auto* entry=base+(s.steam?0x1896fa0:0x1897320);MEMORY_BASIC_INFORMATION m{};
+        const auto* hash=s.steam?"a0d8b9f5ae8d2bfb3c352e28989df2b8bed8cb36dfbce05950d2b2cb884a5ff4":"b124a1792af274275e1a8cc89130f030e25f132e0242274816a809300b54c36c";
         if(!VirtualQuery(entry,&m,sizeof(m))||m.Type!=MEM_IMAGE||m.AllocationBase!=base||!Memory(entry,BodySize,true)
             ||std::memcmp(entry,Prologue.data(),Prologue.size())||!Hash(entry,hash)||MmHookExists(s.module,HookId)!=AURIE_OBJECT_NOT_FOUND)throw 1;
         s.entry=entry;void* trampoline=nullptr;const auto status=MmCreateHook(s.module,HookId,entry,reinterpret_cast<void*>(Osaka),&trampoline);

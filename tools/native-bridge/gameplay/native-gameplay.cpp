@@ -231,7 +231,7 @@ struct NativeGameplay::Impl {
         Need(companyclosure::Valid(f)&&numeric("company_liq")==0);return f;
     }
     std::optional<companyclosure::Bankruptcy> BankruptcyFact(unsigned slot,std::uint64_t generation,std::uint64_t caller,int count,RValue** args){
-        if(caller!=(steam?0x5a7774ULL:0x5a4254ULL)||count!=5||!args||frame->issuers[slot].hostHeld)return {};
+        if(caller!=(steam?0x5a9dd4ULL:0x5aa6f4ULL)||count!=5||!args||frame->issuers[slot].hostHeld)return {};
         if(NativeUInt(*args[1])!=1||NativeUInt(*args[2])!=0||NativeUInt(*args[3])!=0||args[4]->m_Kind!=VALUE_UNDEFINED)return {};
         return PublicCompanyFact(slot,generation);
     }
@@ -241,7 +241,7 @@ struct NativeGameplay::Impl {
         // names "round"; qualify that original name and ask the runner for
         // the builtin itself, rather than comparing it with the dispatcher.
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
-        Need(!std::memcmp(base+(steam?0x2ebe774:0x2e835d4),"round",6));
+        Need(!std::memcmp(base+(steam?0x2f4055c:0x2f43904),"round",6));
         void* routine=nullptr;MEMORY_BASIC_INFORMATION image{};
         Need(Aurie::AurieSuccess(engine->GetNamedRoutinePointer("round",&routine))&&routine&&VirtualQuery(routine,&image,sizeof(image))
             &&image.State==MEM_COMMIT&&image.Type==MEM_IMAGE&&image.AllocationBase==base);
@@ -1142,7 +1142,7 @@ bool NativeGameplay::ObserveNativeCompanyDelete(CInstance* self,CInstance* other
         auto generations=s.engine->CallBuiltin("variable_global_get",{RValue("stonks_mp_native_company_generations")});RValue* generation=nullptr;
         Need(generations.m_Kind==VALUE_ARRAY&&Aurie::AurieSuccess(s.engine->GetArrayEntry(generations,slot,generation))&&generation&&NativeUInt(*generation)==issuer.generation);
         Impl::CompanySourcePending c;c.world=s.ticket->worldId;c.host=s.ticket->context.host;c.event=NewKey();c.issuer=FreshWorldIssuer(c.world,static_cast<unsigned>(slot),issuer.generation);c.generation=issuer.generation;c.caller=caller;c.slot=static_cast<unsigned>(slot);
-        c.data="{\"schema\":1,\"session\":"+Json(Hex(s.ticket->context.session))+",\"edition\":"+Json(s.steam?"Steam0.11.0.4":"GOG0.11.0.3")+",\"callerRva\":"+std::to_string(caller)+",\"slot\":"+std::to_string(slot)+",\"generation\":"+std::to_string(c.generation)+",\"nativeDate\":"+CompanySourceValue(s.engine->CallBuiltin("variable_global_get",{RValue("mydata")}))+",\"arguments\":[";
+        c.data="{\"schema\":1,\"session\":"+Json(Hex(s.ticket->context.session))+",\"edition\":"+Json(s.steam?"Steam0.11.0.5":"GOG0.11.0.5")+",\"callerRva\":"+std::to_string(caller)+",\"slot\":"+std::to_string(slot)+",\"generation\":"+std::to_string(c.generation)+",\"nativeDate\":"+CompanySourceValue(s.engine->CallBuiltin("variable_global_get",{RValue("mydata")}))+",\"arguments\":[";
         for(int i=0;i<5;++i){Need(args[i]);if(i)c.data+=',';c.data+=CompanySourceValue(*args[i]);}c.data+="],\"before\":"+s.CompanySourceColumns(c.slot);
         c.bankruptcy=s.BankruptcyFact(c.slot,c.generation,caller,count,args);
         if(s.companyMerger){const auto scalar=[](const RValue& v,double expected){return (v.m_Kind==VALUE_REAL||v.m_Kind==VALUE_INT32||v.m_Kind==VALUE_INT64)&&v.ToDouble()==expected;};

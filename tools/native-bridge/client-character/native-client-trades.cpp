@@ -278,10 +278,10 @@ struct NativeClientTrades::Impl {
             const auto average=ClosureNumber(ClosureCell("company_ac_average",f.slot));
             const auto liquid=ClosureNumber(ClosureCell("company_liq",f.slot));
             if(held||average||liquid!=1){
-                auto notify=PinnedPortfolioRoutine("gml_Script_company_delist_burn_notify",steam?0x5a8570:0x5a5050,2089,
-                    steam?"0b283c136ac87f9c9f50359ea47449f756d6eb89cf20ad09b438897049774080":"5966a110041381f0ee507bb11f36436e44be8ff2f34f303b5865c268f4749db4");
-                auto burn=PinnedPortfolioRoutine("gml_Script_invest_burn_on_company_gone",steam?0x5a8f30:0x5a5a10,4781,
-                    steam?"932ad0a99204fcabdd577dc80e326fddaeb0add9e386c6b5e44c74f35a0caac0":"8d3b84ee1898d265db7942c76508d8bcaa184e88f47871fd180b3cf492c071e9");
+                auto notify=PinnedPortfolioRoutine("gml_Script_company_delist_burn_notify",steam?0x5aabd0:0x5ab4f0,2089,
+                    steam?"79e50c7bd4b1c2ab3e30fedb4b646167d75e589cfa16b7134c48cf266f5ee40a":"19b9827fca4487259c1ac958470edea18380db3e90ea1aa3dcd19b3e385993f1");
+                auto burn=PinnedPortfolioRoutine("gml_Script_invest_burn_on_company_gone",steam?0x5ab590:0x5abeb0,4781,
+                    steam?"c8de4f956cd0261872f9a1b92f857013b7205e81bf70ec739bb0093ba86edf95":"3bce84307cce207808aafc22c8c6eca27ee68b77aea24d951093f6e9393cefbe");
                 closureStage="delisting_writeoff";closureMutationStarted=true;
                 RValue slot(static_cast<double>(f.slot)),title(name),notice,out;RValue* args[]{&slot,&title};
                 if(held)notify(actual,actual,notice,2,args);
@@ -346,8 +346,8 @@ struct NativeClientTrades::Impl {
         closing.reset();registration.reset();Set(Phase::Register);
     }
     PFUNC_YYGMLScript MergerSharesAdd(){
-        return PinnedPortfolioRoutine("gml_Script_player_shares_add",steam?0xbdb180:0xbcbca0,5591,
-            steam?"09b68427ade8bd1531ed972a5cdf7328bdca89bd70998dd18e8bf8d7da40df00":"05d01ff51d70e864c9c25b24f334cc3a35f7a9d9b6c73d7269b8abbe2582327a");
+        return PinnedPortfolioRoutine("gml_Script_player_shares_add",steam?0xbec060:0xbec3e0,5591,
+            steam?"d342733f63f915354c0687d560d747f043c798167ae727629431b3412918276e":"9c171b33c0b823014f1b75e4ae4901379b76863be286eae2174c782ba323caa8");
     }
     PFUNC_YYGMLScript PinnedPortfolioRoutine(const char* name,unsigned offset,std::size_t size,const char* expected){
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));auto* entry=base+offset;

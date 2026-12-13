@@ -29,7 +29,7 @@ bool Memory(const void* p,std::size_t n,bool code=false){auto at=reinterpret_cas
 bool Name(const char* p,const char* name){const auto n=std::strlen(name)+1;return Memory(p,n)&&!std::memcmp(p,name,n);}
 bool ScriptName(const char* p){return Name(p,"loadgame")||Name(p,"gml_Script_loadgame");}
 bool Hash(void* p,bool steam){std::array<unsigned char,32> hash{};if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,static_cast<PUCHAR>(p),static_cast<ULONG>(BodySize),hash.data(),static_cast<ULONG>(hash.size()))<0)return false;
- const char* expected=steam?"e42cac0709331667606175e013e562ff616f0eb2347468151825044c0315330a":"644c89744a6ce227c00d8fbc1485952c43c26c8421a4003be38161e219e5cc5e";
+ const char* expected=steam?"35fc603400be8d25fe5b0994d50884a6d1e7ed5118ad356bcc692616ac23380c":"f36366a523c38019cb0f5c0181a00ee6b267d082c539d5a7096c83f8606176da";
  constexpr char hex[]="0123456789abcdef";for(std::size_t i=0;i<hash.size();++i)if(expected[i*2]!=hex[hash[i]>>4]||expected[i*2+1]!=hex[hash[i]&15])return false;return true;
 }
 std::optional<std::string_view> PathData(int argc,RValue** args){
@@ -43,12 +43,12 @@ std::optional<std::string_view> PathData(int argc,RValue** args){
 RValue& Load(CInstance* s,CInstance* o,RValue& r,int n,RValue** a){return NativeMultiplayerLoadGuard::Dispatch(s,o,r,n,a);}
 RValue& Start(CInstance* s,CInstance* o,RValue& r,int n,RValue** a){return NativeMultiplayerLoadGuard::DispatchStart(s,o,r,n,a);}
 struct ScriptPin {const char* name;unsigned gog,steam,size;const char* gh;const char* sh;};
-constexpr ScriptPin StartPin{"loadstart",0x973640,0x980c20,0x40e,"b285c6fd4fea43ea347b895ee41090e7d698947f042d3c7e8280313b16666044","294f18f5af2da43c2b56b83952aa526f5940b7107570ee2358d8ceca7cec142a"};
-constexpr ScriptPin GetPin{"savedb_get",0xc9d8a0,0xcae970,0x27d,"a35276d06c0babaa35448b8c63eb1f0ff850d053745d3c8a042d23fd702fa5c5","420785b4417b14e197bd0ecfbb6cbb9a80e0263f18c2c9ade6ae4eab09de7bfa"};
-constexpr ScriptPin LatestPin{"savedb_slot_get_latest_info",0xcb0320,0xcc13f0,0x257,"a19655add162756b25ae340819abcd6cbf4c3a93d286219852b94e3bed644dd2","cfc0c154692549fdc7b5ee3a5949268c3d7509d8242d2c4e56099704de55e8e0"};
-constexpr ScriptPin AllPin{"savedb_slot_get_all_subsaves",0xcb1720,0xcc27f0,0x4b32,"25e0de22ce681d3bc7a49d43ea90649dc40ba28e3f094cf1efb9e2f0cc4129d8","25a1e68ffead101625cead02ee50b74534a975cc27e962bc56881b75526fc680"};
-constexpr ScriptPin PickerDestroyPin{"gml_Object_o_saveslots_Destroy_0",0x2125f90,0x21566a0,0x7eb,"66b99121443eb9274c25d3bd0f56cd798ab0a2152fb7c7a2c71e736da076fd0c","b2303218550a96fe2ab1ed743aa15266336e142ef8760dca43905fd16da91d9d"};
-constexpr ScriptPin TitleCleanupPin{"gml_Object_o_pc_menu_CleanUp_0",0x20e1610,0x2111d20,0x1a6,"a3f7d1c84cd7f25f2916360b2fb91836443b6a2a144570ec5c3926ca2d8ae4cf","bca61713fc359f2bee7a8e6c8ec3351344ccf322a252c70720d0cfbdf52ec549"};
+constexpr ScriptPin StartPin{"loadstart",0x984ee0,0x9845c0,0x40e,"4ec98718e21617e83e8dd7c2b80ae86ddc71c16ba3862f61a658e04aa36418a0","45674274501b71d1461b974c5f5581c718fa8f9599172474645fea303b047458"};
+constexpr ScriptPin GetPin{"savedb_get",0xcc0790,0xcc0410,0x27d,"0fc0c7ca7f46e649774bf0872f6c52479bdd4f4bd99444c7b8b6f4145659dc13","87c5aabf2f9dd9c9e018c81691e229bdee9c207bd00a011bf588cb9342dd7f50"};
+constexpr ScriptPin LatestPin{"savedb_slot_get_latest_info",0xcd3210,0xcd2e90,0x257,"45933ac3c9fa5bce01cc5dddee4a791fb876de055da184017ab3de823330098c","a3f454455e4027f6246e29303efdaaa012d6a6be0da3d64a3aa1471852ba7afa"};
+constexpr ScriptPin AllPin{"savedb_slot_get_all_subsaves",0xcd4610,0xcd4290,0x4b32,"c3be817eb33d9b19fa607fb75be49212809b6f6aecdd8c9cb2123d37a869e580","75acbc98a54efac19ade809c4866abf8d1cec57bedde068df423e5c46a84c811"};
+constexpr ScriptPin PickerDestroyPin{"gml_Object_o_saveslots_Destroy_0",0x21c9e20,0x21c77d0,0x7eb,"4209f0e3400c9d56942f1cfff56c5d87d43fbe0b267833bed59255e6fda59889","1b36c180bbc3f84cf643c29b1d7eba60a2402e3b36da65f2f5fb79d1443d72fb"};
+constexpr ScriptPin TitleCleanupPin{"gml_Object_o_pc_menu_CleanUp_0",0x21854a0,0x2182e50,0x1a6,"440da1a3fece921ed6933e7af850b19eb8d99c77e3379188b5e038cad69b6e98","0c9149ad6fe644822bad47fc7940d4f0e17994600b6c605a0176b92227a40c54"};
 void Need(bool okay){if(!okay)throw 1;}
 bool Numeric(const RValue& v){return v.m_Kind==VALUE_REAL||v.m_Kind==VALUE_INT32||v.m_Kind==VALUE_INT64;}
 std::uint64_t UInt(const RValue& v){Need(Numeric(v));const auto n=v.ToDouble();Need(std::isfinite(n)&&n>=0&&n<=9007199254740991.0&&std::floor(n)==n);return static_cast<std::uint64_t>(n);}
@@ -87,7 +87,7 @@ bool NativeMultiplayerLoadGuard::Install(DWORD thread){auto& s=*impl_;
   PinnedEvent(s.steam,PickerDestroyPin);PinnedEvent(s.steam,TitleCleanupPin);
   void* pointer=nullptr;if(!AurieSuccess(s.engine->GetNamedRoutinePointer("gml_Script_loadgame",&pointer))||!Memory(pointer,sizeof(CScript)))throw 1;
   const auto* script=static_cast<CScript*>(pointer);auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!base)throw 1;
-  auto* entry=base+(s.steam?0x97ee00:0x971820);MEMORY_BASIC_INFORMATION memory{};
+  auto* entry=base+(s.steam?0x9827a0:0x9830c0);MEMORY_BASIC_INFORMATION memory{};
   if(!base||!ScriptName(script->m_Name)||!Memory(script->m_Functions,sizeof(YYGMLFuncs))||!ScriptName(script->m_Functions->m_Name)
    ||reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction)!=entry||!VirtualQuery(entry,&memory,sizeof(memory))||memory.Type!=MEM_IMAGE||memory.AllocationBase!=base
    ||!Memory(entry,BodySize,true)||std::memcmp(entry,Prologue.data(),Prologue.size())||!Hash(entry,s.steam)||MmHookExists(s.module,HookId)!=AURIE_OBJECT_NOT_FOUND)throw 1;

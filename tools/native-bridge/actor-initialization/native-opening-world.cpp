@@ -54,10 +54,10 @@ void Pins(YYTKInterface& e,bool steam){
  // edithouse/Gostart/body is executed here, and no hooks are installed.
  void* routine=nullptr;Need(AurieSuccess(e.GetNamedRoutinePointer("edithouse",&routine))&&Memory(routine,sizeof(CScript)),WorldCode::NativePinRejected);
  const auto* script=static_cast<const CScript*>(routine);Need(Memory(script->m_Functions,sizeof(YYGMLFuncs)),WorldCode::NativePinRejected);
- const auto rva=steam?0x692150u:0x68ebc0u;constexpr unsigned length=0x265f;const auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));const auto* code=reinterpret_cast<unsigned char*>(script->m_Functions->m_ScriptFunction);
+ const auto rva=steam?0x6947b0u:0x6950d0u;constexpr unsigned length=0x265f;const auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));const auto* code=reinterpret_cast<unsigned char*>(script->m_Functions->m_ScriptFunction);
  Need(base&&code==base+rva&&Memory(code,length),WorldCode::NativePinRejected);MEMORY_BASIC_INFORMATION image{};Need(VirtualQuery(code,&image,sizeof(image))&&image.Type==MEM_IMAGE&&image.AllocationBase==base,WorldCode::NativePinRejected);
  // Full-body expected digests are paired in check-native-opening-world.cjs.
- const char* expected=steam?"42312ff43584e99e4cfbcce83ac129a5eb586049731b0bafef0da7b95247464d":"60bee1fae6b1488eb0a51902e5d80c5ac9c7fd2425edad026438cb3d96018950";const auto digest=Hash({reinterpret_cast<const char*>(code),length});constexpr char hex[]="0123456789abcdef";
+ const char* expected=steam?"089b1c0ac43ea6c355fad17e5c064a51d51655471573333c782c6a3c6fdc930f":"522fc8341a82f7fa394365d4c4761a4b682e461fb9e4725aa78eb8203968912b";const auto digest=Hash({reinterpret_cast<const char*>(code),length});constexpr char hex[]="0123456789abcdef";
  for(std::size_t i=0;i<digest.size();++i)Need(expected[2*i]==hex[digest[i]>>4]&&expected[2*i+1]==hex[digest[i]&15],WorldCode::NativePinRejected);
 }
 }

@@ -14,8 +14,8 @@ std::atomic<void*> activeState{nullptr};
 struct Hook {PFUNC_YYGMLScript original=nullptr;void* entry=nullptr;bool installed=false;};
 constexpr std::array<const char*,2> Ids{{"StonksMP.StockTime.Add","StonksMP.StockTime.Refund"}};
 constexpr std::array<unsigned,2> Sizes{{0x1a8,0x4ac}};
-constexpr std::array<const char*,2> SteamHash{{"7e08942d5eadaa73dba6b42c795671d4f567ea5524db41b8aa8703c7d0c3dd70","a9eec636d07f696ec80a1a2cfa657b11f6ed728daaf2a2744361f667986a016b"}};
-constexpr std::array<const char*,2> GogHash{{"3fc4bfc11b523499672d0cf7811a2e8a39787c84c03e3865dab29f831ef79efc","5cd1c2b3e66769eac541f8f884d507dd1f9b4cd51687b6395fde3a9e437c26b9"}};
+constexpr std::array<const char*,2> SteamHash{{"dd198bdf19c0ba2cf11d5e7a765d9f7dac90bbe787eaed3466fd76ea6b6a9211","43e30c0f97e65b3a0b5b5484f5469bf05bd35bd7ce3a4f4cea08c9f4870c5f4d"}};
+constexpr std::array<const char*,2> GogHash{{"0d7130ff2d014e9e3aabba532541990895987741835cef192b57297f857101fd","60afbb4c7d8b3ae463fe4f84b472c9fc3d0b015b31078e2c804d81d9b2528410"}};
 constexpr std::array<unsigned char,32> AddPrologue{{0x48,0x89,0x5c,0x24,0x10,0x4c,0x89,0x44,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8b,0xec,0x48,0x83,0xec,0x70,0x45,0x8b,0xe1,0x4c}};
 constexpr std::array<unsigned char,32> RefundPrologue{{0x48,0x8b,0xc4,0x48,0x89,0x58,0x10,0x48,0x89,0x70,0x18,0x48,0x89,0x78,0x20,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x68,0xa9,0x48,0x81,0xec,0xe0}};
 bool Memory(const void* p,std::size_t n,bool executable=false){
@@ -72,7 +72,7 @@ bool NativeStockTime::Install(DWORD thread){auto& s=*impl_;
     s.attempted=true;s.thread=thread;
     try{if(!s.Closed())throw 1;void* expected=nullptr;if(!activeState.compare_exchange_strong(expected,&s))throw 1;
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!base)throw 1;
-        const std::array<unsigned,2> entries=s.steam?std::array<unsigned,2>{0x1b07ee0,0x1b08530}:std::array<unsigned,2>{0x1ad4dc0,0x1ad5410};
+        const std::array<unsigned,2> entries=s.steam?std::array<unsigned,2>{0x1b781a0,0x1b787f0}:std::array<unsigned,2>{0x1b78520,0x1b78b70};
         for(unsigned i=0;i<2;++i){auto* p=base+entries[i];MEMORY_BASIC_INFORMATION m{};
             if(!VirtualQuery(p,&m,sizeof(m))||m.Type!=MEM_IMAGE||m.AllocationBase!=base||!Memory(p,Sizes[i],true)
                 ||std::memcmp(p,(i?RefundPrologue:AddPrologue).data(),32)||!Hash(p,Sizes[i],(s.steam?SteamHash:GogHash)[i])

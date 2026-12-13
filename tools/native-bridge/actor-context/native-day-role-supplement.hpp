@@ -26,28 +26,28 @@ struct Evidence {
 struct Fact {Receiver receiver;std::string_view name;Scope scope;RowPolicy rows;std::array<Evidence,2> evidence;IndexDomain indexDomain;bool runtimeKindsProved,typedDefaultsProved;};
 inline constexpr std::array<Fact,6> Facts{{
  {Receiver::Global,"start_money",Scope::ActorPrivate,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x347cda8,0x1c1dba7,0x1c1dbb4,0x8580,0x20d51a0,0x20d52a2,0x20d52a8,0x20d5750,0x20d6555,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
-  {Edition::Steam,0x3522660,0x1c50d47,0x1c50d54,0x85c8,0x21058b0,0x21059b2,0x21059b8,0x2105e60,0x2106c65,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
+  {Edition::Gog,0x35cf478,0x1cc1997,0x1cc19a4,0x85e8,0x2179030,0x2179132,0x2179138,0x21795e0,0x217a3e5,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
+  {Edition::Steam,0x35cabf8,0x1cc1617,0x1cc1624,0x85e8,0x21769e0,0x2176ae2,0x2176ae8,0x2176f90,0x2177d95,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
  }},IndexDomain::None,false,false},
  {Receiver::Global,"dohod",Scope::ActorPrivate,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x347e5c8,0x1c1fb33,0x1c1fb40,0x8978,0xa2d270,0xa2d348,0xa2d34e,0xa2d940,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
-  {Edition::Steam,0x3523dd0,0x1c52c71,0x1c52c7e,0x89c0,0xa3c750,0xa3c828,0xa3c82e,0xa3ce20,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
+  {Edition::Gog,0x35d0598,0x1cc38c1,0x1cc38ce,0x89e0,0xa40f50,0xa41028,0xa4102e,0xa41620,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
+  {Edition::Steam,0x35cbce8,0x1cc3541,0x1cc354e,0x89e0,0xa40bd0,0xa40ca8,0xa40cae,0xa412a0,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
  }},IndexDomain::None,false,false},
  {Receiver::Global,"rashod",Scope::ActorPrivate,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x347eed8,0x1c1fc31,0x1c1fc3e,0x89a8,0xa2f8b0,0xa2f977,0xa2f97d,0xa2fee9,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
-  {Edition::Steam,0x3524650,0x1c52d6f,0x1c52d7c,0x89f0,0xa3ed90,0xa3ee57,0xa3ee5d,0xa3f3c9,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
+  {Edition::Gog,0x35d0e48,0x1cc39bf,0x1cc39cc,0x8a10,0xa43590,0xa43657,0xa4365d,0xa43bc9,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
+  {Edition::Steam,0x35cc568,0x1cc363f,0x1cc364c,0x8a10,0xa43210,0xa432d7,0xa432dd,0xa43849,0,AccessRoute::VirtualGet,AccessRoute::VirtualGet},
  }},IndexDomain::None,false,false},
  {Receiver::Global,"company_ac",Scope::ActorPrivate,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x347ea28,0x1c26773,0x1c26781,0x0,0x790990,0x791e29,0,0x791e34,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
-  {Edition::Steam,0x35241c0,0x1c59aca,0x1c59ad8,0x0,0x793f20,0x7953b9,0,0x7953c4,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
+  {Edition::Gog,0x35d09b8,0x1cca71a,0x1cca728,0x0,0x797710,0x798ba9,0,0x798bb4,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
+  {Edition::Steam,0x35cc118,0x1cca39a,0x1cca3a8,0x0,0x796df0,0x798289,0,0x798294,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
  }},IndexDomain::IssuerSlot,false,false},
  {Receiver::Global,"company_short",Scope::ActorPrivate,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x347ede8,0x1c4581e,0x1c4582c,0x0,0x790990,0x791315,0,0x791320,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
-  {Edition::Steam,0x3524570,0x1c78b75,0x1c78b83,0x0,0x793f20,0x7948a5,0,0x7948b0,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
+  {Edition::Gog,0x35d0d58,0x1ce97c5,0x1ce97d3,0x0,0x797710,0x798095,0,0x7980a0,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
+  {Edition::Steam,0x35cc488,0x1ce9445,0x1ce9453,0x0,0x796df0,0x797775,0,0x797780,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
  }},IndexDomain::IssuerSlot,false,false},
  {Receiver::Global,"company_dohod",Scope::ActorPrivate,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x347e438,0x1c9b3e9,0x1c9b3f7,0x0,0x790990,0x792d50,0,0x792d5b,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
-  {Edition::Steam,0x3523c50,0x1cce4ae,0x1cce4bc,0x0,0x793f20,0x7962e0,0,0x7962eb,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
+  {Edition::Gog,0x35d0408,0x1d3f0fe,0x1d3f10c,0x0,0x797710,0x799ad0,0,0x799adb,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
+  {Edition::Steam,0x35cbb28,0x1d3ed7e,0x1d3ed8c,0x0,0x796df0,0x7991b0,0,0x7991bb,0,AccessRoute::ArraySet,AccessRoute::ArrayGet},
  }},IndexDomain::IssuerSlot,false,false},
 }};
 // nullptr/Unknown means this supplement proves nothing for that receiver/name.

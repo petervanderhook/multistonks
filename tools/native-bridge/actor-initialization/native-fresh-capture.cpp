@@ -57,9 +57,9 @@ struct NativeFreshCapture::Impl {
     Key session{},seed{};std::uint64_t nonce=0;std::vector<Key> approved;std::vector<ActorRecord> records;
     FreshInitializer initializer;Selection selection;std::int64_t controllerId=-1;
     PFUNC_YYGMLScript level=nullptr;
-    std::uint64_t Entry()const{return edition==Edition::Steam?0x876910:0x869330;}
-    std::uint64_t EventCall()const{return edition==Edition::Steam?0x87abc3:0x86d5e3;}
-    std::uint64_t ModsEntry()const{return edition==Edition::Steam?0x9dc770:0x9ce220;}
+    std::uint64_t Entry()const{return edition==Edition::Steam?0x8797e0:0x87a100;}
+    std::uint64_t EventCall()const{return edition==Edition::Steam?0x87da93:0x87e3b3;}
+    std::uint64_t ModsEntry()const{return edition==Edition::Steam?0x9e0bf0:0x9e0f70;}
     void Say(const char* label){if(log)log(std::string("native_fresh_capture ")+label);}
     void Reject()noexcept{armed=false;failed=true;initializer.Invalidate();try{Say(stage);}catch(...) {}}
     RValue Global(const char* name){stage=name;
@@ -119,7 +119,7 @@ struct NativeFreshCapture::Impl {
         if(owner&&owner!=adapter)return false;owner=adapter;
         try{stage="resolve_native_entries";
             std::array<PFUNC_YYGMLScript,2> sources{Resolve("gostart",Entry()),Resolve("mods_call_event",ModsEntry())};
-            level=Resolve("check_level_rep",edition==Edition::Steam?0x4fe7f0:0x4fc280);
+            level=Resolve("check_level_rep",edition==Edition::Steam?0x500920:0x501240);
             auto base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr)),call=base+EventCall();stage="verified_completion_call";
             if(!Text(call)||!Readable(call,5)||call[0]!=0xe8)throw 1;std::int32_t relative=0;std::memcpy(&relative,call+1,4);
             if(call+5+relative!=reinterpret_cast<unsigned char*>(sources[1]))throw 1;

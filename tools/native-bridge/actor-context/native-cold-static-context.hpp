@@ -157,7 +157,7 @@ class Context {
   if(at>=0)origin+="<-...";if(origin.size()>1024)origin=origin.substr(0,1021)+"...";return origin;
  }
  void Registry(){
-  const auto countRva=b_.steam?0x35a7310u:0x3563290u,tableRva=b_.steam?0x35a7330u:0x35632b0u;
+  const auto countRva=b_.steam?0x36397e0u:0x363d630u,tableRva=b_.steam?0x3639800u:0x363d650u;
   scriptCount_=Read<int>(b_.image+countRva);scriptTable_=Read<void*>(b_.image+tableRva);
   Need(scriptCount_>0&&scriptCount_<=static_cast<int>(MaxScripts)&&scriptTable_
        &&b_.readable(scriptTable_,static_cast<std::size_t>(scriptCount_)*8),"complete_script_registry");
@@ -169,7 +169,7 @@ class Context {
    ++stats.scripts;SlotAt(actual,0x18,label+".Static>");if(auto* code=Read<void*>(actual,8)){Need(b_.readable(code,0xb8),"script_code_layout");SlotAt(code,0xb0,label+".CCode.Prototype>");}
   }
   // Native get-static fallback traverses this actual CCode next-list.
-  codeHead_=Read<void*>(b_.image+(b_.steam?0x3593550u:0x354f4d0u));std::set<void*> seen;
+  codeHead_=Read<void*>(b_.image+(b_.steam?0x3625a20u:0x3629870u));std::set<void*> seen;
   for(void* code=codeHead_;code;code=Read<void*>(code,8)){
    Need(seen.size()<MaxScripts&&seen.insert(code).second&&b_.readable(code,0xb8),"complete_code_registry");
    ++stats.codeObjects;SlotAt(code,0xb0,"<CCode["+std::to_string(stats.codeObjects-1)+"].Prototype>");
@@ -185,7 +185,7 @@ class Context {
    Need(flagAddresses.insert(flag.address).second,"unique_compiled_gml_flag");
    flags_.push_back({flag.address,flag.source,flag.source,flag.actorOwned,flag.label});
   }
-  cache_=reinterpret_cast<void* volatile*>(b_.image+(b_.steam?0x3599d78u:0x3555cf8u));
+  cache_=reinterpret_cast<void* volatile*>(b_.image+(b_.steam?0x362c248u:0x3630098u));
   Need(b_.writable(const_cast<void**>(cache_),8),"native_static_cache_slot");sourceCache_=*cache_;
  }
  // Complete source-own-cell census before Queue can reject the first PTR.
@@ -260,14 +260,14 @@ class Context {
   // leaves these four members from its earlier native struct lifetime. Only
   // NULL and the exact pinned generic initializer roles are compatible here.
   const auto role=[&](unsigned rva,unsigned char modrm){
-   auto* instruction=b_.image+rva+(b_.steam?0x30710u:0u);
+   auto* instruction=b_.image+rva-(b_.steam?0x2650u:0u);
    Need(Read<unsigned char>(instruction)==0x48&&Read<unsigned char>(instruction,1)==0x8d
      &&Read<unsigned char>(instruction,2)==modrm,"global_dispatch_role_instruction");
    return static_cast<void*>(instruction+7+Read<std::int32_t>(instruction,3));
   };
-  const std::array<void*,4> expected{role(0x23d1922,0x05),role(0x23d1929,0x35),role(0x23d1938,0x05),role(0x23d1943,0x05)};
+  const std::array<void*,4> expected{role(0x2473af2,0x05),role(0x2473af9,0x35),role(0x2473b08,0x05),role(0x2473b13,0x05)};
   const std::array<unsigned,4> offsets{0x28,0x30,0x38,0x40};
-  auto* scribbleName=b_.image+(b_.steam?0x2d389e0u:0x2d002c8u);
+  auto* scribbleName=b_.image+(b_.steam?0x2db5208u:0x2db8270u);
   const bool sourceScribble=Read<void*>(real_.m_Pointer,0x28)==scribbleName;
   if(sourceScribble){
    constexpr const char* name="gml_Script___scribble_initialize";
@@ -277,7 +277,7 @@ class Context {
    auto* script=static_cast<YYTK::CScript*>(metadata);
    Need(script->m_Functions&&b_.readable(script->m_Functions,sizeof(YYTK::YYGMLFuncs))
      &&NativeName(script->m_Name)==name&&NativeName(script->m_Functions->m_Name)==name
-     &&reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction)==b_.image+(b_.steam?0x32e530u:0x32b9a0u)
+     &&reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction)==b_.image+(b_.steam?0x3315b0u:0x3318b0u)
      &&(Read<unsigned>(real_.m_Pointer,0x58)&8u)!=0,"source_global_scribble_constructor_identity");
   }
   std::array<void*,4> source{},destination{};bool qualified=true;
@@ -294,7 +294,7 @@ class Context {
   if(sourceScribble){
    Need((Read<unsigned>(bootstrap_.m_Pointer,0x58)&8u)==0,"fresh_global_not_previously_named");
    using NameObject=void(*)(Object*,const char*);
-   reinterpret_cast<NameObject>(b_.image+(b_.steam?0x2308ad0u:0x22d83c0u))(static_cast<Object*>(bootstrap_.m_Pointer),reinterpret_cast<const char*>(scribbleName));
+   reinterpret_cast<NameObject>(b_.image+(b_.steam?0x2377f40u:0x237a590u))(static_cast<Object*>(bootstrap_.m_Pointer),reinterpret_cast<const char*>(scribbleName));
    Need(Read<void*>(bootstrap_.m_Pointer,0x28)==scribbleName&&(Read<unsigned>(bootstrap_.m_Pointer,0x58)&8u)!=0,"native_global_scribble_name_applied");
   }
   for(unsigned i=0;i<offsets.size();++i)if(!(i==0&&sourceScribble)&&source[i]!=destination[i])Write(bootstrap_.m_Pointer,offsets[i],source[i]);
@@ -357,9 +357,9 @@ class Context {
    if(pointer.guard)Need(Read<int>(pointer.guard)==pointer.guardBefore,"source_compiled_crt_guard_unchanged");}
   for(const auto& flag:flags_){stats.failingFieldName=flag.label;
    Need(Read<unsigned char>(flag.address)==flag.source,flag.actorOwned?"source_compiled_gml_flag_restored":"source_compiled_unresolved_gml_flag_unchanged");}
-  Need(Read<int>(b_.image+(b_.steam?0x35a7310u:0x3563290u))==scriptCount_
-    &&Read<void*>(b_.image+(b_.steam?0x35a7330u:0x35632b0u))==scriptTable_
-    &&Read<void*>(b_.image+(b_.steam?0x3593550u:0x354f4d0u))==codeHead_,"unchanged_complete_registries");
+  Need(Read<int>(b_.image+(b_.steam?0x36397e0u:0x363d630u))==scriptCount_
+    &&Read<void*>(b_.image+(b_.steam?0x3639800u:0x363d650u))==scriptTable_
+    &&Read<void*>(b_.image+(b_.steam?0x3625a20u:0x3629870u))==codeHead_,"unchanged_complete_registries");
   for(std::size_t nodeIndex=0;nodeIndex<nodes_.size();++nodeIndex){auto& n=nodes_[nodeIndex];
    stats.failingNodeIndex=static_cast<int>(nodeIndex);stats.failingArrayIndex=-1;
    stats.failingFieldName=n.source.m_Kind==YYTK::VALUE_ARRAY?"<source array>":"<source object>";
@@ -470,7 +470,7 @@ public:
   }
   globalVtable_=Read<void*>(real_.m_Pointer);
   // This LEA is inside the paired, pinned complete ScriptRef constructor.
-  const auto* instruction=b_.image+(b_.steam?0x22e5f30u:0x22b5820u);
+  const auto* instruction=b_.image+(b_.steam?0x23553a0u:0x23579f0u);
   Need(Read<unsigned char>(instruction)==0x48&&Read<unsigned char>(instruction,1)==0x8d
       &&Read<unsigned char>(instruction,2)==0x05,"scriptref_vtable_source_instruction");
   scriptRefVtable_=const_cast<unsigned char*>(instruction)+7+Read<std::int32_t>(instruction,3);

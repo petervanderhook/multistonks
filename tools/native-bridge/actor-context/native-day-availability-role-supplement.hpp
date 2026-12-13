@@ -23,24 +23,24 @@ struct Evidence {
 struct Fact {Receiver receiver;std::string_view name;Scope scope;Purpose purpose;RowPolicy rows;std::array<Evidence,2> evidence;bool runtimeKindsProved,typedDefaultsProved,isCanonicalWorldClosure;};
 inline constexpr std::array<Fact,5> Facts{{
  {Receiver::Global,"parttimework_days",Scope::ActorPrivate,Purpose::PersonalWorkDuration,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x349ea78,0x1c1e831,0x1c1e83e,0x8730,0x1bc75c0,0x1bc9a12,0x1bc9a1f,0x28b0,0x1bda02b,AccessRoute::CompilerGet},
-  {Edition::Steam,0x3542f20,0x1c519d1,0x1c519de,0x8778,0x1bfa6e0,0x1bfcb4b,0x1bfcb58,0x28b8,0x1c0d1cb,AccessRoute::CompilerGet},
+  {Edition::Gog,0x35eecd8,0x1cc2621,0x1cc262e,0x8798,0x1c6b330,0x1c6d79b,0x1c6d7a8,0x28b8,0x1c7de1b,AccessRoute::CompilerGet},
+  {Edition::Steam,0x35ea5b8,0x1cc22a1,0x1cc22ae,0x8798,0x1c6afb0,0x1c6d41b,0x1c6d428,0x28b8,0x1c7da9b,AccessRoute::CompilerGet},
  }},false,false,false},
  {Receiver::Self,"holyday",Scope::ActorPrivate,Purpose::MixedDerivedAvailability,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x348b778,0x1c32746,0x1c32754,0x9138,0x1bc75c0,0x1bdc742,0x1bdc74f,0,0x1bdc760,AccessRoute::CompilerGetL},
-  {Edition::Steam,0x3531060,0x1c65a9d,0x1c65aab,0x9188,0x1bfa6e0,0x1c0f8be,0x1c0f8cb,0,0x1c0f8dc,AccessRoute::CompilerGetL},
+  {Edition::Gog,0x35dd828,0x1cd66ed,0x1cd66fb,0x91a8,0x1c6b330,0x1c8050e,0x1c8051b,0,0x1c8052c,AccessRoute::CompilerGetL},
+  {Edition::Steam,0x35d8f98,0x1cd636d,0x1cd637b,0x91a8,0x1c6afb0,0x1c8018e,0x1c8019b,0,0x1c801ac,AccessRoute::CompilerGetL},
  }},false,false,false},
  {Receiver::Self,"prichina",Scope::TransientUI,Purpose::LocalAvailabilityReason,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x348bb58,0x1c8ddba,0x1c8ddc8,0xbab8,0x1bc75c0,0x1be2efc,0x1be2f09,0,0x1be2fd0,AccessRoute::CompilerGetL},
-  {Edition::Steam,0x3531450,0x1cc0ee1,0x1cc0eef,0xbb30,0x1bfa6e0,0x1c1609c,0x1c160a9,0,0x1c16170,AccessRoute::CompilerGetL},
+  {Edition::Gog,0x35ddca8,0x1d31b31,0x1d31b3f,0xbb50,0x1c6b330,0x1c86cec,0x1c86cf9,0,0x1c86dc0,AccessRoute::CompilerGetL},
+  {Edition::Steam,0x35d93e8,0x1d317b1,0x1d317bf,0xbb50,0x1c6afb0,0x1c8696c,0x1c86979,0,0x1c86a40,AccessRoute::CompilerGetL},
  }},false,false,false},
  {Receiver::Self,"prichina2",Scope::TransientUI,Purpose::LocalAvailabilityReason,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x348b868,0x1c8e06c,0x1c8e07a,0xbac8,0x1bc75c0,0x1be29da,0x1be29e7,0,0x1be29f6,AccessRoute::CompilerGetL},
-  {Edition::Steam,0x3531180,0x1cc1193,0x1cc11a1,0xbb40,0x1bfa6e0,0x1c15b7a,0x1c15b87,0,0x1c15b96,AccessRoute::CompilerGetL},
+  {Edition::Gog,0x35dd8f8,0x1d31de3,0x1d31df1,0xbb60,0x1c6b330,0x1c867ca,0x1c867d7,0,0x1c867e6,AccessRoute::CompilerGetL},
+  {Edition::Steam,0x35d9028,0x1d31a63,0x1d31a71,0xbb60,0x1c6afb0,0x1c8644a,0x1c86457,0,0x1c86466,AccessRoute::CompilerGetL},
  }},false,false,false},
  {Receiver::Global,"newgame_first_turn",Scope::ActorPrivate,Purpose::NativeCharacterLifecycle,RowPolicy::WholeValue,{{
-  {Edition::Gog,0x349a808,0x1c1d971,0x1c1d97e,0x84f0,0x869330,0x869405,0x86940b,0x408,0x8698b6,AccessRoute::VirtualGet},
-  {Edition::Steam,0x353f8a0,0x1c50b11,0x1c50b1e,0x8538,0x876910,0x8769e5,0x8769eb,0x408,0x876e96,AccessRoute::VirtualGet},
+  {Edition::Gog,0x35eb298,0x1cc1761,0x1cc176e,0x8558,0x87a100,0x87a1d5,0x87a1db,0x408,0x87a686,AccessRoute::VirtualGet},
+  {Edition::Steam,0x35e6b78,0x1cc13e1,0x1cc13ee,0x8558,0x8797e0,0x8798b5,0x8798bb,0x408,0x879d66,AccessRoute::VirtualGet},
  }},false,false,false},
 }};
 // MixedDerivedAvailability is mutable actor-local data, not shared calendar closure.

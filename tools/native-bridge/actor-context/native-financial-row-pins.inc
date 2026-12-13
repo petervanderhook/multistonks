@@ -1,55 +1,55 @@
 // Source-generated exact ORIGINAL bodies; inspector never calls constructors/clone.
 struct FinancePin {const char* name;std::uint64_t rva[2];unsigned length[2];const char* sha[2];bool named;};
 static constexpr FinancePin FinancePins[]{
- {"variable_struct_get_names",{0x2300990,0x23310a0},{418,418},{"5c3aac9e3b0df10b8ad1738f8aed8f2450ad8dd1340f1cc5b88a6d7edb8aa034","064966d0e2b3c1613190a83011bf5571fc8b13b4f4c37e1d4510ad0a5f0138b8"},true},
- {"variable_struct_get",{0x23007b0,0x2330ec0},{246,246},{"cd59abfadc417fe2bb5d295518f295b04554da36f942d4b612bc4c5b5cc8a034","cd59abfadc417fe2bb5d295518f295b04554da36f942d4b612bc4c5b5cc8a034"},true},
- {"variable_struct_exists",{0x23002a0,0x23309b0},{492,492},{"767ddb0e751325c3d8a41182d1b1b4c75c16b2b5dc7b933e34ead9b603ea30be","dfd8d491fc09571aa03f8c4d5cf99966fbdf88a38d8f7b3e284829d28ec5729c"},true},
- {"static_get",{0x22ffd90,0x23304a0},{151,151},{"35cb07003fdb8cde6b1cb3e03bf384bbaa8eb481d8c8bb8a62db376e6a9b591e","614b53a101d7b908270e70d82a149d23e7bffab6df9196f4aafe645d16a919dc"},true},
- {"is_method",{0x230d5a0,0x233dcb0},{79,79},{"07207a50de47b6842a2d295566dc601377c7c48a56ff37ba91bdbc9da7cee354","07207a50de47b6842a2d295566dc601377c7c48a56ff37ba91bdbc9da7cee354"},true},
- {"is_struct",{0x230d7a0,0x233deb0},{65,65},{"decae109dd676156540e218bc4fd2b1bad9c32640adb2bd5099a5adf9698b089","decae109dd676156540e218bc4fd2b1bad9c32640adb2bd5099a5adf9698b089"},true},
- {"___struct___43@bonds_buy@bank_update_rate",{0x3dc4e0,0x3dea50},{725,725},{"979e4aa68d3c2f694044feb29e9cd4cda68ee41233fd224a79f8e7679528b563","3e5b09a01e11e4fd12023273b65221d6218e406da7d5033dcc2827c7c80c66e2"},false},
- {"___struct___790@loan_new@s_credit",{0xc61310,0xc723e0},{894,894},{"05f0bb6952e700eab75d55942afdda9cefffe30dafbf5d2c857f5c028ca2d12a","ec19af71d0c522b9415c6719d1ac418d9e6f18d629eb3d1ace03b7a98051d219"},false},
- {"clone_recursive",{0x2302970,0x2333080},{1916,1916},{"ccba31060aa0f409c92c42970d40849fd644016b292f040478b4a27f8c91f05f","f720f4ae7009bc6055aba37791549e7b207e5f12191d52a6528d52d7f2f0ac0c"},false},
- {"ordinary_object_alloc",{0x22b7c30,0x22e8340},{367,367},{"d8b2e1062ac4346af13cfb973c9459481170cc835514a0a30dd5f2b52e657ab0","9b70d8bbf2a0a4a47b4a0e61b08a4b583b9cd9babbb39aaa1641517cca61918a"},false},
- {"newgmlobject_initialize",{0x22e2f70,0x2313680},{436,436},{"ea56ca888ded709ee71d2575ea293a4e7115f0ea2534285cbb670b5c78521e30","8a3e8184c79f3a5f9be0e9044ff211d3feb750c336a0dc59209af5582cb1cac6"},false},
- {"ordinary_rvalue_new",{0x22d8560,0x2308c70},{47,47},{"9ac5904df13ab43a86e9cc698d283cc6e99f82dc391a34284466ddd78cf6503d","53fbf41e9dc0af3b9816b39771475e85bea313a80170661b46fabd6e3fd49010"},false},
- {"empty_static_alloc",{0x22b0560,0x22e0c70},{97,97},{"d0e10cd49e97d7ae189f9f9b44e90503c1d0f9c28e9ff14b1453f3c1bb397e31","51effbd900f504c0000c64914950859d2b631714e066ea0b1325b21f5b6bba13"},false},
- {"constructor_static_lookup",{0x22d7ae0,0x23081f0},{513,513},{"bc711990a17353373274b48bc1cf1f9c70a9edbb21a7a9aed133ad01c56aa737","31acdddafadf319b23e2df68c0a5197e9d88f929f3a62b056eeb690818a37705"},false},
- {"constructor_scriptref",{0x22d85e0,0x2308cf0},{220,220},{"eba5d578ffad26f63fa6fbeba65588142c411bb7e988190f52fcd698b1a13990","c7e6f0d30c0e00919b84b653ed52001f36c1525fb36de42ad712a7138a8ca416"},false},
- {"root_static_prototype",{0x22de370,0x230ea80},{350,350},{"fd140a5d2b528947d240e6a9fce1f91209f3d084955f92e0cd1b9ba606fc7cce","9c81738f2d2830e41ec69259c3867ab97d2a5b064f1862aa4a46fc19b52b0fc6"},false},
- {"@@NewGMLObject@@",{0x22df7a0,0x230feb0},{1137,1137},{"ade5248571b16253ba9e7dee13066f3a4a596eff55bfd504369a7cf5c0a5b1ce","b8aad539cb7c8038fb9a24004a00957d3efa3ba4429f5800aec2d86c13f5b61a"},false},
- {"string_byte_length",{0x230f0a0,0x233f7b0},{130,130},{"bdaed120abe735973ea402d57ad4b97e16862da096be811860c6e17b6b17f61f","bdaed120abe735973ea402d57ad4b97e16862da096be811860c6e17b6b17f61f"},true},
+ {"variable_struct_get_names",{0x23a2b60,0x23a0510},{418,418},{"7153cf885626c110cdcd13b7759aecc1c209f015fe757c5dd194d783d856104b","4c496511e294ac7da4fb326e1980e4b690c303eb92d4bb31decef42fe4eb1037"},true},
+ {"variable_struct_get",{0x23a2980,0x23a0330},{246,246},{"cd59abfadc417fe2bb5d295518f295b04554da36f942d4b612bc4c5b5cc8a034","cd59abfadc417fe2bb5d295518f295b04554da36f942d4b612bc4c5b5cc8a034"},true},
+ {"variable_struct_exists",{0x23a2470,0x239fe20},{492,492},{"1fce91f65c9c1c3d3e039845b6c52d27ccf471c9ccb1d6b954a1a28702dbdd14","4b398312bb137cd4c489295aa0ca6be0b1933882ee2a5aa7936364b6545210ce"},true},
+ {"static_get",{0x23a1f60,0x239f910},{151,151},{"c8fa70f381d54da9fec476d499e20cd4640edbf3620ffddb0bccec0bbd9f187a","6a3172fb785cb7a8c87e6462619eed45570a763c56e8e93ae38dd2a5e48dd686"},true},
+ {"is_method",{0x23af770,0x23ad120},{79,79},{"07207a50de47b6842a2d295566dc601377c7c48a56ff37ba91bdbc9da7cee354","07207a50de47b6842a2d295566dc601377c7c48a56ff37ba91bdbc9da7cee354"},true},
+ {"is_struct",{0x23af970,0x23ad320},{65,65},{"decae109dd676156540e218bc4fd2b1bad9c32640adb2bd5099a5adf9698b089","decae109dd676156540e218bc4fd2b1bad9c32640adb2bd5099a5adf9698b089"},true},
+ {"___struct___43@bonds_buy@bank_update_rate",{0x3e14a0,0x3e0b80},{725,725},{"18826841ff1b5115a4030605dedb3f9b95ed7bdf294b5b1a6560263b38899588","7217fddaced3b0c546f89028187c5d4ae2f7bfbd6f6b8f5b71d2f6fbbec1f775"},false},
+ {"___struct___792@loan_new@s_credit",{0xc83640,0xc832c0},{894,894},{"ec5234e8f68bf746298321009191de834193957af0fd5800f8c43db5b82dcdc3","2ae72a25546295161fa80da0a8b8451c201b70fcae13e160368f588ac17a859d"},false},
+ {"clone_recursive",{0x23a4b40,0x23a24f0},{1916,1916},{"2234de444b28a36e04685db4786db42418a9fb693eae56e48ca671d4621c5e1a","21102a8c27bb3642c14fd7724a5cba6b6fc4f2e982a40f2397f2dab9508ed4b9"},false},
+ {"ordinary_object_alloc",{0x2359e00,0x23577b0},{367,367},{"9f29d3acfcd0e3bce6eae45c9cfa4bbd432606fc59f6e254973e4041dc2d3d74","1b497b01ca8d13c3b4ef91b7031feb1ef9fc71bd0b970fbd37642334e24c5931"},false},
+ {"newgmlobject_initialize",{0x2385140,0x2382af0},{436,436},{"4e2442aedca888a0026bb21655d5b427055a1f4f804677df8aaed0b5e5563e00","137c8f7a7408bb060a11951928f12018f0aeea8fea1cc3edc471816cdb08ee1c"},false},
+ {"ordinary_rvalue_new",{0x237a730,0x23780e0},{47,47},{"1bb5d32c1a2200f33e3feb47e298cd046c5632cf86a819a0b3f1a2e899d93bfe","f1ffbe4cf1e6b3025dbbbdb5660e2c6a313328a15b15eecb7ba0b466cc7f648a"},false},
+ {"empty_static_alloc",{0x2352730,0x23500e0},{97,97},{"ccc477b4bc4ee9636d4749ae896cab609d7e1a06b5ffa65f408a94a9186fd1fd","bdedfb69338521bc442883024729fed81ecdf28674194f12366424fa073e0f64"},false},
+ {"constructor_static_lookup",{0x2379cb0,0x2377660},{513,513},{"0843b1ff521eaf0e069f194d3a22def52f95f683e636f481e3c05f675c6b1464","763b5c58c7b54e37fa8dad88ea74f812d16e95e8f19d91f74791477d07daa044"},false},
+ {"constructor_scriptref",{0x237a7b0,0x2378160},{220,220},{"5a11e97095313a0405d462223b8f344c1eb893b281d6b0135c998c19ae7ba5ab","a8a6f96234eb42ad130c50472096ffe125ae13df3bc8f0f2494dafd01c11519b"},false},
+ {"root_static_prototype",{0x2380540,0x237def0},{350,350},{"8c23378de4b3f75802502f887d0d0f99965476231f382b604f9105ec0ebf3f6a","2c40c75cfddba4619cea0d4642da0a3716877538947750b9fc24701db17fe0b3"},false},
+ {"@@NewGMLObject@@",{0x2381970,0x237f320},{1137,1137},{"b7d2063b84b621fdea49ad624d02e35c2ef6ad5a34348dbd0be34ac287ddd7b4","0832c1106fa14aa3ce9a996620164639e4fe1f434b70f27f49333f4794ad6bb2"},false},
+ {"string_byte_length",{0x23b1270,0x23aec20},{130,130},{"bdaed120abe735973ea402d57ad4b97e16862da096be811860c6e17b6b17f61f","bdaed120abe735973ea402d57ad4b97e16862da096be811860c6e17b6b17f61f"},true},
 };
-static constexpr std::uint64_t FinanceBaseVtable[]{0x2bab4b8,0x2be3bf8};
-static constexpr std::uint64_t FinanceStructMarker[]{0x2baa988,0x2be30c8};
-static constexpr std::uint64_t FinanceInitialMarker[]{0x2bab388,0x2be3ac8};
-static constexpr std::uint64_t FinanceSharedRoot[]{0x3559d90,0x359de10};
+static constexpr std::uint64_t FinanceBaseVtable[]{0x2c63498,0x2c60418};
+static constexpr std::uint64_t FinanceStructMarker[]{0x2c62968,0x2c5f8e8};
+static constexpr std::uint64_t FinanceInitialMarker[]{0x2c63368,0x2c602e8};
+static constexpr std::uint64_t FinanceSharedRoot[]{0x3634130,0x36302e0};
 static constexpr std::uint64_t FinanceHandlers[][3]{
- {0x22e2360,0x22e27a0,0x22e2420},
- {0x2312a70,0x2312eb0,0x2312b30},
+ {0x2384530,0x2384970,0x23845f0},
+ {0x2381ee0,0x2382320,0x2381fa0},
 };
-static constexpr std::uint64_t FinanceCtorCache[][2]{{0x3910838,0x3955738},{0x390a490,0x394f390}};
-static constexpr std::uint64_t FinanceCtorIndex[][2]{{0x34b9528,0x355dea0},{0x347d4c8,0x35229f0}};
-static constexpr std::uint64_t FinanceCtorEntry[][2]{{0xc61310,0xc723e0},{0x3dc4e0,0x3dea50}};
+static constexpr std::uint64_t FinanceCtorCache[][2]{{0x39ecc00,0x39e8ca8},{0x39e67b8,0x39e2868}};
+static constexpr std::uint64_t FinanceCtorIndex[][2]{{0x360a7c8,0x3605fb8},{0x35cf5b8,0x35cace8}};
+static constexpr std::uint64_t FinanceCtorEntry[][2]{{0xc83640,0xc832c0},{0x3e14a0,0x3e0b80}};
 static constexpr std::uint64_t FinanceLoanFields[][2]{
- {0x34b92c8,0x355dd90}, // p0
- {0x347f058,0x35247f0}, // p
- {0x347d1a8,0x35226c0}, // r
- {0x347d4a8,0x35229d0}, // n
- {0x34b7888,0x355b870}, // left
- {0x34b8e48,0x355d950}, // inst
- {0x34b9158,0x355dc30}, // ppaid
- {0x34b9828,0x355e250}, // acc
- {0x3484de8,0x352ac80}, // iss
- {0x34b9768,0x355e230}, // bills
- {0x34b8df8,0x355d980}, // od
+ {0x360a048,0x3605898}, // p0
+ {0x35d0ff8,0x35cc728}, // p
+ {0x35cf268,0x35ca998}, // r
+ {0x35cf598,0x35cacc8}, // n
+ {0x36075f8,0x3602d48}, // left
+ {0x3609cb8,0x3605498}, // inst
+ {0x3609f08,0x3605778}, // ppaid
+ {0x360a678,0x3605ec8}, // acc
+ {0x35d7398,0x35d2af8}, // iss
+ {0x360a618,0x3605e18}, // bills
+ {0x3609cd8,0x3605448}, // od
 };
 static constexpr std::uint64_t FinanceBondFields[][2]{
- {0x347d4a8,0x35229d0}, // n
- {0x347d618,0x3522b50}, // c
- {0x347d1a8,0x35226c0}, // r
- {0x347d5e8,0x3522b10}, // cost
- {0x347d428,0x3522940}, // d
- {0x347d1b8,0x35226d0}, // pt
- {0x347d3e8,0x3522910}, // m
+ {0x35cf598,0x35cacc8}, // n
+ {0x35cf718,0x35cae48}, // c
+ {0x35cf268,0x35ca998}, // r
+ {0x35cf6d8,0x35cae18}, // cost
+ {0x35cf508,0x35cac38}, // d
+ {0x35cf278,0x35ca9a8}, // pt
+ {0x35cf4d8,0x35cac08}, // m
 };

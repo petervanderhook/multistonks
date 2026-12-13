@@ -121,8 +121,8 @@ Result NativeGlobalAverageProbe::Probe()noexcept {Result out;auto& s=*impl_;out.
  s.probed=true;
  try{out.stage="live_preflight";Need(s.Approved(),Code::WrongBuild);Need(s.Character());Need(s.OwnsInstalledHook(),Code::WrongBuild);s.Pins(false);s.Script();Need(s.calls.load()==0,Code::Reentrant);
   auto& e=*s.engine;YYTK::CInstance* global=nullptr;Need(Aurie::AurieSuccess(e.GetGlobalInstance(&global))&&Memory(global,sizeof(void*)));const auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
-  void* singleton=nullptr;const auto* location=base+(s.steam?0x359e980:0x355a900);Need(Memory(location,sizeof(singleton)));std::memcpy(&singleton,location,sizeof(singleton));Need(singleton==global);
-  const std::array<unsigned,2> ids=s.steam?std::array<unsigned,2>{0x3520f40,0x3520f10}:std::array<unsigned,2>{0x347b708,0x347b6f8};std::array<int,2> fields{};
+  void* singleton=nullptr;const auto* location=base+(s.steam?0x3630e50:0x3634ca0);Need(Memory(location,sizeof(singleton)));std::memcpy(&singleton,location,sizeof(singleton));Need(singleton==global);
+  const std::array<unsigned,2> ids=s.steam?std::array<unsigned,2>{0x3562ce0,0x3562a20}:std::array<unsigned,2>{0x3566980,0x3566710};std::array<int,2> fields{};
   // Check existence BEFORE SDK FindAllocSlot, so it cannot create a missing
   // actual global as a side effect. Name/metadata equality is independently pinned.
   std::array<YYTK::RValue,2> actual;std::array<Image,2> before;
@@ -132,7 +132,7 @@ Result NativeGlobalAverageProbe::Probe()noexcept {Result out;auto& s=*impl_;out.
   std::array<YYTK::RValue,2> owned;
   for(unsigned i=0;i<2;++i){owned[i]=e.CallBuiltin("array_create",{YYTK::RValue(30.0),YYTK::RValue(0.0)});auto image=Snapshot(e,owned[i]);Need(image.array!=before[0].array&&image.array!=before[1].array);YYTK::RValue* cell=nullptr;Need(Aurie::AurieSuccess(e.GetArrayEntry(owned[i],0,cell))&&Memory(cell,sizeof(*cell)));*cell=YYTK::RValue(i?2.0:42.0);}
   Need(owned[0].m_Pointer!=owned[1].m_Pointer);
-  s.scope={reinterpret_cast<std::uintptr_t>(global),reinterpret_cast<std::uintptr_t>(base+(s.steam?0x230a13a:0x22d9a2a)),s.thread,{fields[0],fields[1]},1,true};s.owned[0]=&owned[0];s.owned[1]=&owned[1];s.redirected=0;s.mask=0;s.scopeFault=false;
+  s.scope={reinterpret_cast<std::uintptr_t>(global),reinterpret_cast<std::uintptr_t>(base+(s.steam?0x23795aa:0x237bbfa)),s.thread,{fields[0],fields[1]},1,true};s.owned[0]=&owned[0];s.owned[1]=&owned[1];s.redirected=0;s.mask=0;s.scopeFault=false;
   {struct Scope {Impl& s;explicit Scope(Impl& v):s(v){s.active.store(true,std::memory_order_release);}~Scope(){s.active.store(false,std::memory_order_release);s.scope.active=false;s.scope.depth=0;s.owned[0]=s.owned[1]=nullptr;}}lease{s};
    out.stage="native_average";YYTK::RValue result;++out.originalCalls;const auto status=e.CallGameScriptEx(result,ScriptName,global,global,{YYTK::RValue(0.0)});
    Need(Aurie::AurieSuccess(status),Code::NativeCallFailed);out.ownedResultMatched=result.m_Kind==YYTK::VALUE_REAL&&result.m_Real==21.0;Need(out.ownedResultMatched,Code::ScopeFault);

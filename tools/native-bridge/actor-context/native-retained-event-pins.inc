@@ -2,17 +2,17 @@
 // controller/cursor Self, current runtime ownership and normal engine dispatch.
 // These fingerprints never grant script replay, clock writes or actor readiness.
 constexpr Pin RetainedOuterEventPins[]{
- {"gml_Object_o_control_Step_0",0x1c03ac0,0x1c36c60,26998,"da1d32436704a36a1c2095bca840ecd89660b299cf1c90bf8e39256ea225955e","31fff14ee9b9cdec65258b99779df54e3caec41082207950b864969d6b162663"},
- {"gml_Object_o_control_Alarm_1",0x1be97a0,0x1c1c940,76432,"f2dd6f20dcccd8bcab0b51f059adf0791f39026be89a24f42124adf35684a717","75dab6595bb22173d19fa0b82a57697f8e2eb6db1e43cc1f93a6c343acf2de8b"},
- {"gml_Object_o_cursor_Step_1",0x1f92f30,0x1fc4810,23338,"7bbc8dda58419fb99420e7d0c69dcadc95d5477aa26847aa840c4f59c1669c22","4657391c9177a7b87b3a7e84c220dc45e1ae76f3ba8b4c142f878bd8eaec3b9a"},
+ {"gml_Object_o_control_Step_0",0x1ca78b0,0x1ca7530,26998,"8c534e1581be12c6a60b3db34b683d9694ea87452a2fc1c2de8a43767c1357d8","b2a8fe0a19ba0c26aa49f55e360ad4fb055aef00629480fc0c63833d37ac2e7d"},
+ {"gml_Object_o_control_Alarm_1",0x1c8d590,0x1c8d210,76432,"f335ed2308108a1df03be7212af18ab0529e30a466b6fb1241f82745a6fe9a4a","1f698fa7f828adfad52eff9e5eabcdd6470923a05a4f827b74470ad2c4e86db1"},
+ {"gml_Object_o_cursor_Step_1",0x2036ac0,0x2035640,23450,"c898627ac64c77eaf2533076de41460cbfc70804566bd20e68f61a4cfd2dd2c0","1188860c211d760286d916725bb827b51e30ab403d849272239b27880f058edd"},
 };
 // Other10 mixes shared world and personal settlement. A host-only natural child
 // of the admitted real Step is permitted; no independent guest day is implied.
 constexpr Pin RetainedSettlementGog{
- "gml_Object_o_control_Other_10",0x1c1d8e0,0x1c1d8e0,1743620,
- "85cbea458f4544e330fbe32a5ab6c2c6b80a16d2e0a883c2f75afb6cd6805fc5",
- "85cbea458f4544e330fbe32a5ab6c2c6b80a16d2e0a883c2f75afb6cd6805fc5"};
+ "gml_Object_o_control_Other_10",0x1cc16d0,0x1cc16d0,1742416,
+ "c363bd23202ccdf0e2ad8757b30bf4e462841e81dd1dc502b5f3255a660dae0f",
+ "c363bd23202ccdf0e2ad8757b30bf4e462841e81dd1dc502b5f3255a660dae0f"};
 constexpr Pin RetainedSettlementSteam{
- "gml_Object_o_control_Other_10",0x1c50a80,0x1c50a80,1741636,
- "baadb50a38c2e633564473352c48782774badf40329866f72cacc6a6a6e20168",
- "baadb50a38c2e633564473352c48782774badf40329866f72cacc6a6a6e20168"};
+ "gml_Object_o_control_Other_10",0x1cc1350,0x1cc1350,1742416,
+ "7445bbd72b49c106d9b12a28644300199c7f88f4e08d5ec8ccd3d7cd7a73b40c",
+ "7445bbd72b49c106d9b12a28644300199c7f88f4e08d5ec8ccd3d7cd7a73b40c"};

@@ -81,16 +81,16 @@ bool Current(detail::Sequence& sequence,const std::optional<clientcharacter::Joi
  if(join->authority!=expected->authority||!Rules(*join,*expected)){sequence.Fail(Code::WrongBinding);return false;}return true;
 }
 bool AlarmBoundary(CCode* code,bool steam){constexpr char name[]="gml_Object_o_control_Alarm_1";if(!Memory(code,sizeof(*code))||!Memory(code->m_Functions,sizeof(YYGMLFuncs)))return false;
- const auto* text=code->GetName();const auto* entry=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr))+(steam?0x1c1c940:0x1be97a0);
+ const auto* text=code->GetName();const auto* entry=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr))+(steam?0x1c8d210:0x1c8d590);
  if(!Memory(text,sizeof(name))||std::memcmp(text,name,sizeof(name))||reinterpret_cast<const void*>(code->m_Functions->m_CodeFunction)!=entry||!Memory(entry,76432))return false;
  MEMORY_BASIC_INFORMATION m{};if(!VirtualQuery(entry,&m,sizeof(m))||m.Type!=MEM_IMAGE||m.AllocationBase!=GetModuleHandleW(nullptr))return false;
  cc::Digest hash{};if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,const_cast<PUCHAR>(entry),76432,hash.data(),32)<0)return false;
- const char* expected=steam?"75dab6595bb22173d19fa0b82a57697f8e2eb6db1e43cc1f93a6c343acf2de8b":"f2dd6f20dcccd8bcab0b51f059adf0791f39026be89a24f42124adf35684a717";constexpr char hex[]="0123456789abcdef";
+ const char* expected=steam?"1f698fa7f828adfad52eff9e5eabcdd6470923a05a4f827b74470ad2c4e86db1":"f335ed2308108a1df03be7212af18ab0529e30a466b6fb1241f82745a6fe9a4a";constexpr char hex[]="0123456789abcdef";
  for(unsigned i=0;i<32;++i)if(expected[2*i]!=hex[hash[i]>>4]||expected[2*i+1]!=hex[hash[i]&15])return false;return true;
 }
 }
 namespace detail {
-std::uint64_t LoadEntry(hostopening::Edition edition)noexcept{switch(edition){case hostopening::Edition::Gog:return 0x971820;case hostopening::Edition::Steam:return 0x97ee00;}return 0;}
+std::uint64_t LoadEntry(hostopening::Edition edition)noexcept{switch(edition){case hostopening::Edition::Gog:return 0x9830c0;case hostopening::Edition::Steam:return 0x9827a0;}return 0;}
 bool SameTicket(const creation::Record& a,const creation::Record& b)noexcept{return a.context==b.context&&a.worldId==b.worldId&&a.phase==b.phase&&a.nativeAssigned==b.nativeAssigned;}
 Sequence::Sequence(hostopening::Edition edition)noexcept:edition_(edition){}
 void Sequence::Fail(Code code)noexcept{alarmActive_=false;if(phase_==Phase::Compared){if(canonical_||ownerNative_){postWarmupAttempted_=true;postWarmupMatched_=false;walletHandoffAttempted_=true;}return;}if(phase_==Phase::Failed)return;result_.code=code;result_.financialReadbackMatched=false;result_.financialReadbackObserved=false;result_.observed.reset();phase_=Phase::Failed;}
@@ -132,7 +132,7 @@ Result Sequence::AfterOriginalCallbacksReturned(std::uint64_t lease,std::int64_t
 bool Sequence::WantsWarmupAlarm1()const noexcept{return (restored_||ownerNative_)&&CanObservePostWarmup()&&!alarmAttempted_;}
 Code Sequence::BeforeWarmupAlarm1(std::uint64_t lease,std::uint64_t entry,std::int64_t controller,std::string_view slot,const clientcharacter::JoinWorld& join,const cc::PrivateReadback& before)noexcept{
  if(!WantsWarmupAlarm1())return Code::WrongOrder;alarmAttempted_=true;
- try{Need(lease==result_.loadLease&&entry==(edition_==hostopening::Edition::Steam?0x1c1c940u:0x1be97a0u)&&controller==controller_&&slot==slot_&&CurrentJoin(join));
+ try{Need(lease==result_.loadLease&&entry==(edition_==hostopening::Edition::Steam?0x1c8d210u:0x1c8d590u)&&controller==controller_&&slot==slot_&&CurrentJoin(join));
   Need(Readback(before)&&result_.observed&&before==*result_.observed);
   if(ownerNative_){auto projected=expected_;auto& fields=projected.fields;
    Need(fields.size()==21&&fields[8].values.size()==30&&fields[10].values.size()==30&&fields[11].values.size()==30);
@@ -150,7 +150,7 @@ Code Sequence::BeforeWarmupAlarm1(std::uint64_t lease,std::uint64_t entry,std::i
 }
 Code Sequence::AfterWarmupAlarm1(std::uint64_t lease,std::uint64_t entry,std::int64_t controller,std::string_view slot,const clientcharacter::JoinWorld& join)noexcept{
  if(!alarmActive_)return Code::WrongOrder;alarmActive_=false;
- if(lease!=result_.loadLease||entry!=(edition_==hostopening::Edition::Steam?0x1c1c940u:0x1be97a0u)||controller!=controller_||slot!=slot_||!CurrentJoin(join)){postAlarm_.reset();Fail(Code::WrongBoundary);return Code::WrongBoundary;}
+ if(lease!=result_.loadLease||entry!=(edition_==hostopening::Edition::Steam?0x1c8d210u:0x1c8d590u)||controller!=controller_||slot!=slot_||!CurrentJoin(join)){postAlarm_.reset();Fail(Code::WrongBoundary);return Code::WrongBoundary;}
  return Code::PostAlarm1Observed;
 }
 bool Sequence::CanObservePostWarmup()const noexcept{return (canonical_||ownerNative_)&&!alarmActive_&&phase_==Phase::Compared&&(result_.code==Code::CanonicalFinancialMatched||result_.code==Code::RestoredFinancialMatched||result_.code==Code::OwnerNativeRestored)&&(ownerNative_||result_.financialReadbackMatched)&&!postWarmupAttempted_;}
@@ -225,12 +225,12 @@ bool NativeClientCheckpointLoad::BeforeWarmupAlarm1(std::uint64_t lease,CInstanc
  if(!WantsWarmupAlarm1())return false;running_=true;struct Done{bool& flag;~Done(){flag=false;}}done{running_};
  try{Need(self&&AlarmBoundary(code,steam_));RValue id;Need(AurieSuccess(engine_->GetBuiltin("id",self,NULL_INDEX,id)));const auto actual=Identity(id);Need(Control(*engine_)==actual);
   const auto before=callbacks_.joinedWorld();Need(Current(sequence_,before));const auto slot=Slot(*engine_);const auto readback=Capture(*engine_);const auto after=callbacks_.joinedWorld();Need(Current(sequence_,after)&&before->authority==after->authority&&Rules(*before,*after)&&Control(*engine_)==actual&&Slot(*engine_)==slot);
-  Need(sequence_.BeforeWarmupAlarm1(lease,steam_?0x1c1c940:0x1be97a0,actual,slot,*after,readback)==Code::PostAlarm1Bound);alarmSelf_=self;alarmCode_=code;return true;
+  Need(sequence_.BeforeWarmupAlarm1(lease,steam_?0x1c8d210:0x1c8d590,actual,slot,*after,readback)==Code::PostAlarm1Bound);alarmSelf_=self;alarmCode_=code;return true;
  }catch(...){sequence_.Fail(Code::WrongBoundary);alarmSelf_=nullptr;alarmCode_=nullptr;return false;}}
 bool NativeClientCheckpointLoad::AfterWarmupAlarm1(std::uint64_t lease,CInstance* self,CCode* code)noexcept{
  if(!Thread()||running_||!alarmSelf_)return false;running_=true;struct Done{bool& flag;~Done(){flag=false;}}done{running_};
  try{Need(self==alarmSelf_&&code==alarmCode_&&AlarmBoundary(code,steam_));RValue id;Need(AurieSuccess(engine_->GetBuiltin("id",self,NULL_INDEX,id)));const auto actual=Identity(id);Need(Control(*engine_)==actual);const auto join=callbacks_.joinedWorld();Need(Current(sequence_,join));const auto slot=Slot(*engine_);
-  Need(sequence_.AfterWarmupAlarm1(lease,steam_?0x1c1c940:0x1be97a0,actual,slot,*join)==Code::PostAlarm1Observed);alarmSelf_=nullptr;alarmCode_=nullptr;return true;
+  Need(sequence_.AfterWarmupAlarm1(lease,steam_?0x1c8d210:0x1c8d590,actual,slot,*join)==Code::PostAlarm1Observed);alarmSelf_=nullptr;alarmCode_=nullptr;return true;
  }catch(...){sequence_.Fail(Code::WrongBoundary);alarmSelf_=nullptr;alarmCode_=nullptr;return false;}}
 void NativeClientCheckpointLoad::OriginalAborted()noexcept{if(Thread())sequence_.Fail();}
 Phase NativeClientCheckpointLoad::CurrentPhase()const noexcept{return Thread()?sequence_.CurrentPhase():Phase::Failed;}

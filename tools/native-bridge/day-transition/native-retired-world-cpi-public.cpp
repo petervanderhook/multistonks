@@ -22,7 +22,7 @@ bool Shape(const Day& d){using CF=retiredcalendar::Field;constexpr auto G=static
  auto assets=d.prefix;assets[T]=retiredcalendar::detail::Real(1);auto finished=assets;finished[G]=finished[D];return assets==d.afterAssets&&finished==d.finished;}
 }
 bool detail::ValidPublicText(std::string_view text,std::size_t maximum)noexcept{if(text.empty()||text.size()>maximum||text.find('\0')!=text.npos)return false;return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),static_cast<int>(text.size()),nullptr,0)>0;}
-bool detail::NotificationScope(bool lease,bool thread,std::uint64_t caller,bool steam)noexcept{return lease&&thread&&caller==(steam?0x19a83ffu:0x197666fu);}
+bool detail::NotificationScope(bool lease,bool thread,std::uint64_t caller,bool steam)noexcept{return lease&&thread&&caller==(steam?0x1a135efu:0x1a1396fu);}
 bool detail::ValidNativeResult(unsigned kind,std::uint64_t bits,bool captured)noexcept{return kind==static_cast<unsigned>(YYTK::VALUE_BOOL)&&bits==std::bit_cast<std::uint64_t>(captured?1.0:0.0);}
 bool detail::SupportedDebugFlag(Number n)noexcept{if(n.kind==YYTK::VALUE_BOOL)return std::bit_cast<double>(n.bits)==0;const auto value=retiredcalendar::detail::Numeric(n);return value&&*value==0;}
 bool detail::Order::Bind(const Authority& a,unsigned y,unsigned m,unsigned d)noexcept{if(authority_||!retiredcalendar::detail::ValidAuthority(a)||!Civil(y,m,d))return false;authority_=a;year_=y;month_=m;day_=d;return true;}
@@ -72,9 +72,9 @@ struct NativeRetiredWorldPublicCpi::Impl{
   // prove REAL output, hence string_thousands bypasses realfix/trace. No
   // live trace hash is waived: trace is absent from the supported call path.
   struct Builtin{const char* name;unsigned gog,steam,size;const char* hash;};
-  constexpr Builtin builtins[]{{"round",0x230ee50,0x233f560,104,"556a628fb75124807959a9946bb7b14b0140a36bda43d36b641f6a579804e597"},{"is_real",0x230d740,0x233de50,33,"aa8217704555566b1ed6df5a7b56c422ff256741819035f674f1fbb7ce1ecfbe"}};
+  constexpr Builtin builtins[]{{"round",0x23b1020,0x23ae9d0,104,"556a628fb75124807959a9946bb7b14b0140a36bda43d36b641f6a579804e597"},{"is_real",0x23af910,0x23ad2c0,33,"aa8217704555566b1ed6df5a7b56c422ff256741819035f674f1fbb7ce1ecfbe"}};
   for(const auto& p:builtins){auto* expected=base+(steam?p.steam:p.gog);Need(Hash(expected,p.size,p.hash));void* actual=nullptr;Need(AurieSuccess(engine->GetNamedRoutinePointer(p.name,&actual))&&actual==expected);}
-  Need(Hash(base+(steam?0x24b470:0x2488e0),388,steam?"139a0926392cbb34544a8c2c7d7f519b295f7ba7912e5d8dbc930addea39130f":"c3762d0193af93168977578f5f21fa91285d299cdc386b9078e06b293b884be6"));
+  Need(Hash(base+(steam?0x24e4f0:0x24e7f0),388,steam?"01c05d332b42ecff51d4abcbf01a44bf8fc49039d68a9daa4f7e130bd006f5b8":"0fe4ceeecba8a791909e3c1f1f1a252d68a3b40c33e9b29126640c7c85f620c8"));
  }
  void Resolve(bool beforeInstall){auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));Need(base);TextNumericPins();for(const auto& p:Pins){auto* entry=base+(steam?p.steam:p.gog);const bool notify=std::strcmp(p.name,"gml_Script_create_notification")==0;if(!notify||beforeInstall)Need(Hash(entry,p.size,steam?p.sh:p.gh));void* raw=nullptr;Need(AurieSuccess(engine->GetNamedRoutinePointer(p.name,&raw))&&Memory(raw,sizeof(CScript)));const auto* script=static_cast<const CScript*>(raw);Need(Name(script->m_Name,p.name)&&Memory(script->m_Functions,sizeof(YYGMLFuncs))&&Name(script->m_Functions->m_Name,p.name)&&reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction)==entry);if(notify)notificationEntry=entry;if(std::strcmp(p.name,"gml_Script_inflation_month_tick")==0)monthCore=script->m_Functions->m_ScriptFunction;}}
  std::string Text(const RValue& v,std::size_t maximum){Need(v.m_Kind==VALUE_STRING);const auto length=Numeric(engine->CallBuiltin("string_byte_length",{v}));Need(length>=1&&length<=static_cast<double>(maximum)&&std::floor(length)==length);const auto n=static_cast<std::size_t>(length);const auto* p=v.ToCString();Need(Memory(p,n+1)&&p[n]==0&&!std::memchr(p,0,n));std::string out(p,n);Need(detail::ValidPublicText(out,maximum));return out;}

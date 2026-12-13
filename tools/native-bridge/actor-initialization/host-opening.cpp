@@ -32,8 +32,8 @@ bool Valid(const Provenance& p){
     if(!Nonzero(p.world)||!Nonzero(p.session)||!Nonzero(p.host)||!Nonzero(p.selectionFingerprint)
         ||!p.requestId||p.requestId>MaxExactId||!p.creationEpoch||p.creationEpoch>MaxExactId
         ||p.controllerId<0||static_cast<std::uint64_t>(p.controllerId)>MaxExactId||p.mappingRevision!=2||p.fieldSchemaRevision!=1)return false;
-    return (p.edition==Edition::Steam&&p.gostartEntryRva==0x876910&&p.afterCreationReturnRva==0x87abc8&&p.nativeSaveCallRva==0x87ac67)
-        ||(p.edition==Edition::Gog&&p.gostartEntryRva==0x869330&&p.afterCreationReturnRva==0x86d5e8&&p.nativeSaveCallRva==0x86d687);
+    return (p.edition==Edition::Steam&&p.gostartEntryRva==0x8797e0&&p.afterCreationReturnRva==0x87da98&&p.nativeSaveCallRva==0x87db37)
+        ||(p.edition==Edition::Gog&&p.gostartEntryRva==0x87a100&&p.afterCreationReturnRva==0x87e3b8&&p.nativeSaveCallRva==0x87e457);
 }
 struct Writer {
     std::string bytes;std::size_t nodes=0;

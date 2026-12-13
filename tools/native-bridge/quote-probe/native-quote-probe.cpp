@@ -47,7 +47,7 @@ std::uint32_t ResolveRegularFill(YYTKInterface* engine){
     if(!NativeName(script->m_Name,"gml_Script_player_fill_price","player_fill_price")||!Readable(script->m_Functions,sizeof(YYGMLFuncs))
         ||!NativeName(script->m_Functions->m_Name,"gml_Script_player_fill_price","player_fill_price"))throw ProbeFailure{"quote_script_identity"};
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));const auto address=reinterpret_cast<std::uintptr_t>(script->m_Functions->m_ScriptFunction);
-    if(address!=base+0x192d5b0&&address!=base+0x195f340)throw ProbeFailure{"quote_script_pin"};
+    if(address!=base+0x19ca8b0&&address!=base+0x19ca530)throw ProbeFailure{"quote_script_pin"};
     MEMORY_BASIC_INFORMATION page{};const auto* function=reinterpret_cast<const unsigned char*>(address);
     constexpr std::array<unsigned char,16> prologue{0x48,0x89,0x54,0x24,0x10,0x48,0x89,0x4c,0x24,0x08,0x55,0x53,0x56,0x57,0x41,0x54};
     if(!Executable(reinterpret_cast<void*>(address))||!VirtualQuery(function,&page,sizeof(page))||reinterpret_cast<std::uintptr_t>(page.AllocationBase)!=base

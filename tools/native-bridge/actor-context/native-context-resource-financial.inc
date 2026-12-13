@@ -56,7 +56,7 @@ struct FinancialReader {
   if(!path||!handlers)Issue(index,FinancialProblem::UnknownObject,VALUE_OBJECT);
   // The ordinary static_get path reads +20 only. Exclude its source-proven
   // seven-byte special-name path without invoking a fallback/constructor.
-  if(path){Need(Memory(link28,7));const auto* special=base+(s.steam?0x2be30c0:0x2baa980);Need(Memory(special,7),Code::WrongBuild);if(!std::memcmp(link28,special,7)){Issue(index,FinancialProblem::UnknownObject,VALUE_OBJECT);path=false;}}
+  if(path){Need(Memory(link28,7));const auto* special=base+(s.steam?0x2c5f8e0:0x2c62960);Need(Memory(special,7),Code::WrongBuild);if(!std::memcmp(link28,special,7)){Issue(index,FinancialProblem::UnknownObject,VALUE_OBJECT);path=false;}}
   out.result.nodes[index].prototypePathProven=path;return path;
  }
  unsigned Node(RValue value,unsigned depth,unsigned schema=2){Need(budget.Node(depth),Code::Limit);held.push_back(value);const auto kind=static_cast<unsigned>(value.m_Kind);Value(value);

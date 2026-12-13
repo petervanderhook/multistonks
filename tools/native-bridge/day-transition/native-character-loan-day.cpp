@@ -20,18 +20,18 @@ bool SameName(const char* actual,const char* bare){if(!actual)return false;const
     return (Memory(actual,full.size()+1)&&!std::memcmp(actual,full.c_str(),full.size()+1))||(Memory(actual,std::strlen(bare)+1)&&!std::memcmp(actual,bare,std::strlen(bare)+1));}
 struct Pin {const char* name;unsigned gog,steam,gogBytes,steamBytes;const char* gogHash;const char* steamHash;};
 constexpr Pin Pins[]{
- {"loan_daily_tick",0xc6b9a0,0xc7ca70,3549,3549,"58480650dd4594cbeaf824df63b2a4dba421b1a340e9cd3f7364c1cf516284d8","77ff22b163dfd2b59cd40baf64db26e0e38c665c94854e799bf1be545fc8a141"},
- {"loan_reconcile",0xc72530,0xc83600,4082,4082,"d41a4af12925a10bf442be45cda2352ac15d06c118e80dcb2c0e118cd44271a5","1acd7f2ba464ec5a5fb3bf5c0e7664a975f278adb1d1287cdcede89e5d6746b9"},
- {"bonds_today",0x3d83c0,0x3da930,690,690,"cf600cf2bffefa176b4a76c1d810a2cddadefb72f3c60d518c9d1af66f6a6305","213f7d8c2e82ad75c4874e046b514f67b44c512243146498843cf4e7280e4c0c"},
- {"bonds_day_of",0x3d80f0,0x3da660,710,710,"5d06ce8fb367118a508252c21e848487fe89a3b5e0cb88fa5993b73611697ef1","63bd5894448d44be4b0f8ac2454eedf1b28043214836809e7044de237920d354"},
- {"bonds_days_from_civil",0x3d5e40,0x3d83b0,3862,3862,"d6d23e22dd1b7c655cb5f998702ab17e228f00aac1cd7912111b9176832e4d73","89d077086d8449584b4c42bf52e82159adf8348ea8fc7d0da9f0cfd5177bf957"},
- {"bonds_civil_from_days",0x3d6d60,0x3d92d0,5006,5006,"477017286d0c788e0e6f567c648b8a8eeda7d855709588d17479184d68e78262","fbf9de6827f45422db700eed441d8ba5cfff0fd183d36cafefe4b3cf186421df"},
- {"bonds_num",0x3d8680,0x3dabf0,1134,1134,"2506825938b63d68c74bf963326ef22a9cef0b220fadd824a3cb090931051c9c","5e74a8277453ab5953fb94c3b2f02946ad7817dfe04555938fce6414e3e9c880"},
- {"is_finite_real",0xbf3ad0,0xc02fb0,686,686,"a1b444d61fe82a02243acc065149c5ee354df8ed24f652106aa11b08e0d4eebd","c4b0100a418490784b9a1fe06a79c23e6214e35abe3b11453dcd07737e621038"},
- {"loan_month_key",0xc60590,0xc71660,1048,1048,"addc7b0a59e59cbcb9d6af4d12ed6dfb82419409944c6bf391d86a941511d685","7d2b77e195411b9529a219aa0853774ee00e6f2f703c850ec0e3e31735b9fa39"},
- {"loan_accrue",0xc62f70,0xc74040,1257,1257,"f0a3fdb9d3c93f58eddacf809d34dd856dafa6c8ec11890177365f79be97c4c9","a4ad49a830bb04e08e8b3c24341dcb8855582f192707d29fecddfd2ee5c805be"},
- {"loan_days_in_month",0xc609b0,0xc71a80,2385,2385,"fd9c53a05df0ad4139b1af327a5425b2a607a669b40b68f0f34fc39c58114eba","b998308ad2ecd84c43b77c0a789d70aace02f9a9db55375d8427ea6765da40ea"},
- {"loan_sync_dolg",0xc66660,0xc77730,1392,1392,"b7847814877fea004fdf7abc082286ff1890ebeebd039ee276431b620d3bf7a5","9005555ecbcdcf1893af8712a28ca79bc2b42efddb321ef3559aa92f9d8af461"}
+ {"loan_daily_tick",0xc8dcd0,0xc8d950,3549,3549,"27ddfe1237cb51bb886c31f22ccd11b01d6f332bd3faefa752e9ff548d14c206","daf13380f516f16aeaea88ffe9f9ffdd09b93080d89b472fe21b2f407099dff0"},
+ {"loan_reconcile",0xc94860,0xc944e0,4082,4082,"ad45cd5f90b97935e1501bccf7b97c2e84a9f47a225fbf4bf3c4c7a415918d91","0557f3ad53da328dd2e0bc4a7fb305a43a3074bfa4158a820ea42be9e976cee2"},
+ {"bonds_today",0x3dd380,0x3dca60,690,690,"b42e0fe15ddfcb73d1d16d69f2c465922f3d7eb0a8aa208c50d2758f17fd064e","1e8d5937567576287bf5aa74c72e8bf4da9ce6bf5791427c0b09786f96c4fc46"},
+ {"bonds_day_of",0x3dd0b0,0x3dc790,710,710,"839adf2a2fb10bcef98861cfee9715facdeb71886422a15965ec1020a2dca008","f0dbfed401b0c117cc15aa6a148de1ffc78db342152e66861cc501d7b982dfe3"},
+ {"bonds_days_from_civil",0x3dae00,0x3da4e0,3862,3862,"253a41f5e0ff049c906c54f63a76e983c2580bd7e2c84177b43303d2e9352293","2c10eabbb40d9034f25f6830652657c862a4e94fb516803a56e5dc6e9d97413c"},
+ {"bonds_civil_from_days",0x3dbd20,0x3db400,5006,5006,"dfd495e53f42c785173cd456010d77b3b9423b8d17a42dc6c441b2d0e3921ea0","6d8c69901cbb2dd8688cfb289652ad80cd9003c96a89ef6c4888c0610532d976"},
+ {"bonds_num",0x3dd640,0x3dcd20,1134,1134,"7d37b295e30364cdfaa5dc7f52e99eef35ff191015104a65558c68dfca689ad5","3b36fd2500115ffbf5815f932fb27f3969e1aef38509d1232f2b08b035837294"},
+ {"is_finite_real",0xc14210,0xc13e90,686,686,"885d4637439f4fedab96db79276acb41d5b6ca2064a236b72eb4f6309580aff5","446c2ed91ab414f08b864c6e00e884be60ec4f784be47a83f335422fb87dab81"},
+ {"loan_month_key",0xc828c0,0xc82540,1048,1048,"da89aca90a1c4f280090c15e4809c1ccb96ec689ef6fc54b91f5dcca148bd45b","72fed85c9fd6732cb1e3838120be4d2904d462bf7354d6d1669265cb2a875e38"},
+ {"loan_accrue",0xc852a0,0xc84f20,1257,1257,"02c66a7fa22139d8164d5fc5a2aa1116e9331a9924cab099e1163af10abc865d","a7e23dbd9592abac42caf894dce4a4438de200702d1b28ae73ed4d6677462534"},
+ {"loan_days_in_month",0xc82ce0,0xc82960,2385,2385,"7c22afd80af85d22a147320e387a56e03a3969ed4a203fb956af20199b2c4ec4","75d7514f7a8407c5044615e9c34565f0f755aba9263da1aa88bb2e70e9dc9327"},
+ {"loan_sync_dolg",0xc88990,0xc88610,1392,1392,"810cf0b9ba8789da37a3d06d5a323ce86846582223aa2f1b074a17b0be7aaed4","110ad0f9cf6051c64f05787d09fcf326ad2cad158e85f9d7c7007c4cfbedabb6"}
 };
 constexpr const char* Globals[]{"money","dolg","bankprocentvzyal","loan_accr_day","loan_close_key","loan_mpaid","loan_mint"};
 constexpr const char* LoanNames[]{"p0","p","r","n","left","inst","ppaid","acc","iss","bills","od"};
@@ -69,9 +69,9 @@ struct NativeCharacterLoanDay::Impl {
     void Identity(CInstance* actual,YYObjectBase* owned,std::int64_t expected,const GenerationIdentity& identity){
         Need(thread&&GetCurrentThreadId()==thread,Code::WrongThread);Need(engine&&actual&&owned&&expected>=100000&&expected<=INT32_MAX&&hostopening::detail::CreationCustody::Valid(identity),Code::WrongBinding);
         if(bound)Need(actual==controller&&owned==global&&expected==id&&identity==key,Code::WrongBinding);
-        auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(Memory(actual,0x80)&&*reinterpret_cast<void* const*>(actual)==base+(steam?0x2be3c50:0x2bab510),Code::WrongBinding);
+        auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(Memory(actual,0x80)&&*reinterpret_cast<void* const*>(actual)==base+(steam?0x2c60470:0x2c634f0),Code::WrongBinding);
         CInstance* observed=nullptr;Need(AurieSuccess(engine->GetGlobalInstance(&observed))&&reinterpret_cast<void*>(observed)==owned,Code::WrongBinding);
-        for(const auto offset:{steam?0x359e980u:0x355a900u,steam?0x359e870u:0x355a7f0u}){void* value=nullptr;Need(Memory(base+offset,8));std::memcpy(&value,base+offset,8);Need(value==owned,Code::WrongBinding);}
+        for(const auto offset:{steam?0x3630e50u:0x3634ca0u,steam?0x3630d40u:0x3634b90u}){void* value=nullptr;Need(Memory(base+offset,8));std::memcpy(&value,base+offset,8);Need(value==owned,Code::WrongBinding);}
         RValue observedId,type;Need(AurieSuccess(engine->GetBuiltin("id",actual,NULL_INDEX,observedId))&&observedId.ToInt64()==expected
             &&AurieSuccess(engine->GetBuiltin("object_index",actual,NULL_INDEX,type)),Code::WrongBinding);
         // Call context becomes trusted only after the genuine instance check.

@@ -23,11 +23,11 @@ using namespace YYTK;using namespace Aurie;
 void Need(bool value){if(!value)throw 1;}
 struct Pin {const char* name;unsigned gog,steam,size;const char* gh;const char* sh;};
 constexpr std::array<Pin,5> Pins{{
- {"inflation_month_tick",0x1975110,0x19a6ea0,0x1767,"ba4667c014a1fd814ad9a2100327a1d5097a6fdc780c3a53014ad089fae46b8c","2b1693ae2237828a625f9ecf96344d77725f0c418c48d4e2a15c3f4f0b4f84b4"},
- {"inflation_ensure",0x19732c0,0x19a5050,0xfc4,"9023a3c4dddda704edb3076dbc65cd714901990bc25496d47e28f04457e77868","450e4e8b9b471305d147ed26e2c20ceb3b62979d48469267b38f710125a77986"},
- {"inflation_target_rate",0x19743a0,0x19a6130,0x7a8,"02feeca569986c6bb7ed11fe85486e67ea7d6bb690c76bcbdc437ae8f49c6fbe","98876707906018efdb8adfb04adc18ffa2b5bbc0c3a74c7eb77e817e30f742af"},
- {"inflation_month_index",0x1974b50,0x19a68e0,0x2b8,"4d4c5ae159a46503de9f1a9373dbe50b9d57946d95cc45d92aa159d89b28c1ba","7a6aac6721c9dc3874bb15cbb1f0e2ce6850bd3642a65579d94ab3226b55881f"},
- {"inflation_history_rate",0x1972d10,0x19a4aa0,0x5a8,"6fb0c78920852c43e2157dc2845ffe9560365777cb6aa1474a75cd2b80aaec96","97b19b6f949e98065e7d76f098560dd915547613b39c6da39b049757ab8991bc"}
+ {"inflation_month_tick",0x1a12410,0x1a12090,0x1767,"991e820bd574da41b87a1786b279cbfce0fb1d1982a0fb5af39f5a96b0531d18","681753549abc82169512bea4698f8530946c9996d6b3ca2c2e7121bb09c6e02e"},
+ {"inflation_ensure",0x1a105c0,0x1a10240,0xfc4,"87218816bb08e289b036d9dacd05d3ad3c1dd1497dce45755f575290be6c8468","6c16938da7ee378741662401f849615328081f75bee2abf92ca55f34d1aff312"},
+ {"inflation_target_rate",0x1a116a0,0x1a11320,0x7a8,"437ec21364467c5757350a3cbe6759d1cb2860db2e2d71594d1284e9e8aad017","42becd0edcde2cddb9cd11e7e3d14201445a71d4ab75bdf87300deb31619f0f2"},
+ {"inflation_month_index",0x1a11e50,0x1a11ad0,0x2b8,"c6d6499b8007173632b6898f2b7c34c88a1086177cc5950de3c5f0d64c70c219","e8c4a1e4f0b21406b938bc22c5537953e5f420430b455f8f02f13d1d6ccf9eec"},
+ {"inflation_history_rate",0x1a10010,0x1a0fc90,0x5a8,"5fb31724a5e5d2dee702d814ab9073328dfc3e2a60df8163220614008546ca31","94a33f131c6a21514de7ae06a88f1fbec1de89c369bfa01d35bedc752e252879"}
 }};
 constexpr std::array<const char*,6> CpiNames{{"cpi_month","cpi_rate","cpi","cpi_year_start","cpi_year_month","cpi_last_year_growth"}};
 constexpr std::array<const char*,6> PrivateNames{{"money","dolg","dohod","rashod","totalbankrupt","cpi_idle_month"}};

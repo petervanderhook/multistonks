@@ -82,8 +82,8 @@ struct NativeDimPolicy::Impl {
     unsigned depth=0;
     void* expectedReturn=nullptr;
     DimCounters counters{};
-    std::uint32_t Entry() const noexcept {return edition==DimEdition::Steam?0x5eb0a0:0x5e7b10;}
-    std::uint32_t Call() const noexcept {return edition==DimEdition::Steam?0x1f919da:0x1f5effa;}
+    std::uint32_t Entry() const noexcept {return edition==DimEdition::Steam?0x5ed700:0x5ee020;}
+    std::uint32_t Call() const noexcept {return edition==DimEdition::Steam?0x20025aa:0x200292a;}
     void Say(const char* label) {if(log) log(std::string("legacy_news_dim ")+label);}
     PFUNC_YYGMLScript Resolve() {
         void* pointer=nullptr;

@@ -32,8 +32,8 @@ struct ModsLease {ModsLease(){++modsDepth;}~ModsLease(){--modsDepth;}};
 namespace loadpost {
 struct Identity {CInstance* self=nullptr;std::int64_t id=-1,object=-1;bool operator==(const Identity&)const=default;};
 struct Lease {Identity cursor,controller;std::uint64_t returnRva=0;bool diagnostic=false;};
-bool Site(bool steam,std::uint64_t rva)noexcept{return steam?(rva==0x99bc20||rva==0x99bd1c):(rva==0x98e310||rva==0x98e40c);}
-bool ControllerSite(bool steam,std::uint64_t rva)noexcept{return rva==(steam?0x99bc20u:0x98e310u);}
+bool Site(bool steam,std::uint64_t rva)noexcept{return steam?(rva==0x99f6f0||rva==0x99f7ec):(rva==0x9a0010||rva==0x9a010c);}
+bool ControllerSite(bool steam,std::uint64_t rva)noexcept{return rva==(steam?0x99f6f0u:0x9a0010u);}
 bool Bindable(DWORD bound,DWORD requested,DWORD actual,unsigned active,unsigned depth,bool gostart,bool callback,bool engine,bool module)noexcept{
     return requested&&requested==actual&&(!bound||bound==requested)&&!active&&!depth&&!gostart&&callback&&engine&&module;
 }
@@ -96,22 +96,22 @@ Digest Hash(const std::string& bytes){Digest out{};
 enum class DisposableScript:unsigned {SetSelected,IsSelected,GetDefinition,GetTraits,ApplyEffects,CountSelected,UnlockEvaluator,AchievementPredicate,AchievementRead};
 struct DisposableScriptPin {const char* name;std::uint32_t gog,steam,size;const char* gogHash;const char* steamHash;};
 constexpr std::array<DisposableScriptPin,9> disposableScripts{{
-    {"trait_set_selected",0x84b770,0x858d50,1247,"ea899db12e193cb58bb1381392b2e0887f26b7f6dd294739b14e7f1e11f74a76","d10e2f640800b47efab670a73f10168eef4bdb30fcafb91f14f0eac849a5299a"},
-    {"trait_is_selected",0x84bc50,0x859230,1390,"73fcdf1f8fae52cb40469698aecd5a88ed8d50eee8d4417f7e96366bb91e8376","445573c7532be6824032b64d91dde0bc97777a94b39010f02b9c9b78bee69f9a"},
-    {"trait_get_definition",0x84a0c0,0x8576a0,1187,"36b0cfc5af2689162b6d8c9dc59438e924fd6bce7e71aa2d538920ffb6353014","bc46a9ecabd5ce15204c48cf9ddf76b002009f5898942f5dcc5bc96f3c4421c0"},
-    {"get_traits",0x84f480,0x85ca60,982,"ebc18cebdf17a53c96bb2803a2f1313dbef2cd386dbf453219a63df6bc41e7d9","39e3e2adda98d617561b6c7f64add8eda43ed7604034306926e0e23221d5b2eb"},
-    {"trait_apply_effects",0x83a070,0x847650,6417,"2f905425d9f136cf5e987b0cd3e955f719dea34ddd564f399faacac68f0c2566","733bb8c0ddd38686aca4fd9a9191c9c40f97e438d2cfae74655da6d5e1dd952c"},
-    {"trait_count_selected",0x84c1c0,0x8597a0,2022,"190ec62fd905c27923cfc508099f3a6ab9859378f09adad1fe49d657928789f1","58b5817a93ef90b4257e3aaa242da502eba5e538d06d5e77b4f22b05889c6f6a"},
-    {"trait_evaluate_callable",0x837c80,0x845260,512,"7fbd84a97bef1ab25b050cdf722998449be1f4b39765748176a179e2ebec5082","1ee054d6ad4f694e92361e546f9fecad08a73e24e26bb8143eed8b00129636bd"},
-    {"anon@1291@trait_lock_by_achievement@get_traits",0x838ae0,0x8460c0,351,"6fde2644a494f439add3c22b3c8d0da3c12bb19201aa4ee9a6d3886beed25a3e","3639cd79c68b97f299764e3b3622dc4f14eebcc23aff3d1a195735dc4d7fc7bb"},
-    {"get_global_achivka_level",0x33b880,0x33e410,395,"737ba2fdbef9474ec740b37d9cc4f0ad1cd1f89ca89b27fbea11a0e7b8508429","d86609d271205a870ec681f70ebda9c6e85778f98475c81998ff090499244a31"}
+    {"trait_set_selected",0x85c540,0x85bc20,1247,"e1bddeb97926350fe5ece3b2d1b6f17df94c182344678bbba2df45b2659cb4b5","5aaeedb104cfbcccb2209a38c8a2bf8ede3ac836108986c5c7c109b4f964c66e"},
+    {"trait_is_selected",0x85ca20,0x85c100,1390,"f3a8da99746c0e132702f89e27331ffa92dc9dab347da78ccf6e2dd49b8ab919","a7085bb28a2f41052831af64162e2f868e43dbe353015a2d1282a68035823921"},
+    {"trait_get_definition",0x85ae90,0x85a570,1187,"cea336aa3eac3059cdf789c1988d8249988d361534be7fc1ea3cd2b3f0fd25b1","fe27745831cea4b6a2bcc93ac31b765faecb7941e5a407268e48dc3ed3d1cd5e"},
+    {"get_traits",0x860250,0x85f930,982,"66b5ecd6ff37d025e51c52cae5d0eddc339101cf75b2e9e534efb4f155e0cf33","b457c25e5537c56569f30cca17accb26ee49971ca3db573fe21dda89fb79e376"},
+    {"trait_apply_effects",0x84ae40,0x84a520,6417,"4576bbc58abdff4eabfd446aff346bc0a7233a8b08adc47e41c27fe66077f86e","e76b1293aeda0391d8d3c7ed92d8297656a91ed453ac064ddd08b210e8822690"},
+    {"trait_count_selected",0x85cf90,0x85c670,2022,"ac57a83d8f8f9244971046b1fceca590a560c459a52b8815f806fccb3cc7463f","9f7b1c214bb93d8fb492b5dbd2893fef24d68750e87abdc61c1106f1e01079da"},
+    {"trait_evaluate_callable",0x848a50,0x848130,512,"72280a23f19a30f5d7c073253e1a3449010d8fe8e9f20770da0000347cfcecbf","4c72be6a0158bf6b10e3792bf3cc50d36194e349ba473b99517bc44f5ba64c3c"},
+    {"anon@1291@trait_lock_by_achievement@get_traits",0x8498b0,0x848f90,351,"022b08ee809db6efd0f4c6d3f6db578ee592c0522f874eb8db80b13f7a665cee","5c0ea6374fcc01e5c3f26d613ab83ecfab08110fd1563dac3a40814e6d78da0d"},
+    {"get_global_achivka_level",0x340840,0x340540,395,"e86fb02edc8be2d72c7951a5f9caa9f64febf39de3957194919272260cedfc3b","865c7b179982db7b228abd1884b761371807f6be49997ed612bee3c3290af0df"}
 }};
 // Complete selected-handler RESET region (not the renderer): two empty text
 // fields, REAL0 money totals and seven REAL0 reputation accumulators. This
 // source pin qualifies the fixed lowering below; the region is never executed.
 constexpr std::array<DisposableScriptPin,2> disposableUiSetup{{
-    {"SelectionUiSetup",0x1e94f56,0x1ec7936,490,"9962dd4eb33bd3f9f2515a75acec9c43d1016449381158d45380e877e3734e88","b05c05b94690f3a76ff6a91c25f86e380fa70dc07ecd81d6b700d2e0aa1d6ff8"},
-    {"NativeAssignIntAsReal",0xfcfa0,0xffb20,77,"bc75e1da362474e079a9b6f5fd35a8a97ea0bafb028117a60841b5e5e0ceb3fc","bc75e1da362474e079a9b6f5fd35a8a97ea0bafb028117a60841b5e5e0ceb3fc"}
+    {"SelectionUiSetup",0x1f38886,0x1f38506,490,"7d26e73aa113b16812f82dbab99a2a09db047e75ced0ac34608ea145bb7ed450","91e3770ffe212a9185dc3f9bf0c7c0b8161a1f8175eca77b12edeae50e6d97e4"},
+    {"NativeAssignIntAsReal",0x102eb0,0x102bb0,77,"bc75e1da362474e079a9b6f5fd35a8a97ea0bafb028117a60841b5e5e0ceb3fc","bc75e1da362474e079a9b6f5fd35a8a97ea0bafb028117a60841b5e5e0ceb3fc"}
 }};
 bool DisposableHashMatches(void* code,std::size_t bytes,const char* expected){
     if(!Text(code)||!Readable(code,bytes))return false;
@@ -216,12 +216,12 @@ struct NativeHostOpening::Impl {
     bool retainedExecutionActive=false,retainedExecutionFailed=false;
     bool assetPreparationAttempted=false;
     Provenance provenance;Value::Object selection;
-    std::uint64_t Entry()const{return steam?0x876910:0x869330;}
-    std::uint64_t EventCall()const{return steam?0x87abc3:0x86d5e3;}
-    std::uint64_t ModsEntry()const{return steam?0x9dc770:0x9ce220;}
-    std::uint64_t SaveCall()const{return steam?0x87ac67:0x86d687;}
-    std::uint64_t SaveEntry()const{return steam?0xcdd430:0xccc360;}
-    void VerifyLoadCalls(){auto target=Resolve("mods_call_event",ModsEntry());for(const auto rva:steam?std::array<std::uint64_t,2>{0x99bc20,0x99bd1c}:std::array<std::uint64_t,2>{0x98e310,0x98e40c})VerifyCall(rva-5,target);}
+    std::uint64_t Entry()const{return steam?0x8797e0:0x87a100;}
+    std::uint64_t EventCall()const{return steam?0x87da93:0x87e3b3;}
+    std::uint64_t ModsEntry()const{return steam?0x9e0bf0:0x9e0f70;}
+    std::uint64_t SaveCall()const{return steam?0x87db37:0x87e457;}
+    std::uint64_t SaveEntry()const{return steam?0xceef60:0xcef2e0;}
+    void VerifyLoadCalls(){auto target=Resolve("mods_call_event",ModsEntry());for(const auto rva:steam?std::array<std::uint64_t,2>{0x99f6f0,0x99f7ec}:std::array<std::uint64_t,2>{0x9a0010,0x9a010c})VerifyCall(rva-5,target);}
     static std::int64_t NativeObjectId(const RValue& v){
         if(v.m_Kind==VALUE_REF){const auto n=v.ToInt64();if(n<0||n>INT32_MAX)throw 1;return n;}
         if(v.m_Kind!=VALUE_REAL&&v.m_Kind!=VALUE_INT32&&v.m_Kind!=VALUE_INT64)throw 1;
@@ -820,7 +820,7 @@ DisposableGostartResult NativeHostOpening::RunFixedGostart(CInstance* controller
             functions[i]=s.Resolve(pin.name,s.steam?pin.steam:pin.gog);
             if(!DisposableHashMatches(reinterpret_cast<void*>(functions[i]),pin.size,s.steam?pin.steamHash:pin.gogHash))throw 1;
         }
-        s.VerifyCall(s.steam?0x8461a5:0x838bc5,functions[static_cast<unsigned>(DisposableScript::AchievementRead)]);
+        s.VerifyCall(s.steam?0x849075:0x849995,functions[static_cast<unsigned>(DisposableScript::AchievementRead)]);
         const auto* image=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
         for(const auto& pin:disposableUiSetup)if(!DisposableHashMatches(const_cast<unsigned char*>(image)+(s.steam?pin.steam:pin.gog),pin.size,s.steam?pin.steamHash:pin.gogHash))throw 1;
         out.stage="disposable_save_scope";out.save=s.saveEvidence->BeginDisposableOpeningSave(controller,global,id,retained?&retained->identity:nullptr,retained&&retained->deferUntilWarmup);

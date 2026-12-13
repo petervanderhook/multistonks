@@ -12,7 +12,7 @@ constexpr int CommodityTab=4;
 using CommodityPrices=std::array<double,CommoditySlots>;
 using CommodityQuantities=std::array<std::int64_t,CommoditySlots>;
 constexpr std::int64_t MaxHostStockQuantity=9007199254740991LL;
-constexpr std::uint64_t SteamHostStockEntry=0x1b16680,GogHostStockEntry=0x1ae3560;
+constexpr std::uint64_t SteamHostStockEntry=0x1b86940,GogHostStockEntry=0x1b86cc0;
 inline constexpr char HostStockEventName[]="gml_Object_o_birza_Other_10";
 using NativeStockPredicate=std::function<bool(unsigned slot,std::int64_t signedDelta)>;
 enum class HostStockCode { PassThrough,Approved,WrongThread,AlreadyHandled,WrongBoundary,

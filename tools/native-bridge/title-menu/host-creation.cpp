@@ -136,7 +136,7 @@ bool NativeHostCreation::BeginWithAuthority(const HostCreationRequest& request,b
         for(std::size_t i=0;i<4;++i){RValue* entry=nullptr;if(!AurieSuccess(engine_->GetArrayEntry(cash,i,entry))||!entry||!EqualNumber(*entry,nativeCash[i]))throw 1;}
         // Named script identity and independently mapped edition address.
         void* pointer=nullptr;if(!AurieSuccess(engine_->GetNamedRoutinePointer("gml_Script_start_dem",&pointer))||!pointer)throw 1;
-        auto* script=static_cast<CScript*>(pointer);const auto expected=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+(steam_?0x18b5d50:0x1883fc0);
+        auto* script=static_cast<CScript*>(pointer);const auto expected=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+(steam_?0x1920f40:0x19212c0);
         if(!Readable(script,sizeof(*script))||!ScriptName(script->m_Name,"start_dem")
             ||!Readable(script->m_Functions,sizeof(YYGMLFuncs))||!ScriptName(script->m_Functions->m_Name,"start_dem")
             ||reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction)!=expected)throw 1;

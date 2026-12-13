@@ -88,8 +88,8 @@ Code Readback(const std::wstring& path,const std::wstring& expected,std::uint64_
 }
 }
 std::optional<Pins> NativePins(hostopening::Edition e)noexcept{
-    if(e==hostopening::Edition::Gog)return Pins{0x2458cf0,0x22fa312,0x24593e0,0x2458d2f,0xc9f752};
-    if(e==hostopening::Edition::Steam)return Pins{0x2489400,0x232aa22,0x2489af0,0x248943f,0xcb0822};return {};
+    if(e==hostopening::Edition::Gog)return Pins{0x24faec0,0x239c4e2,0x24fb5b0,0x24faeff,0xcc2642};
+    if(e==hostopening::Edition::Steam)return Pins{0x24f8870,0x2399e92,0x24f8f60,0x24f88af,0xcc22c2};return {};
 }
 NativeSaveWitness::NativeSaveWitness(std::uint32_t thread)noexcept:thread_(thread){}
 NativeSaveWitness::~NativeSaveWitness(){if(rootHandle_)CloseHandle(static_cast<HANDLE>(rootHandle_));}

@@ -1,28 +1,28 @@
 // Separate complete source bodies: the two editions have different lengths.
 // Disposable full-constructor observation only; no production factory grant.
 constexpr Pin FullCreateGog{
- "gml_Object_o_control_Create_0",0x1bc75c0,0x1bc75c0,135160,
- "66ab6e67c10b549e904fef3840de24902f9c94a06e5adfb8628449ed1a4ff9b3",
- "66ab6e67c10b549e904fef3840de24902f9c94a06e5adfb8628449ed1a4ff9b3"};
+ "gml_Object_o_control_Create_0",0x1c6b330,0x1c6b330,135288,
+ "f65fd8c466ffc7876d50d97d84505c4d63744772b738c758102d15b1566d572e",
+ "f65fd8c466ffc7876d50d97d84505c4d63744772b738c758102d15b1566d572e"};
 constexpr Pin FullCreateSteam{
- "gml_Object_o_control_Create_0",0x1bfa6e0,0x1bfa6e0,135288,
- "11f2f43db738356b530ac629ea92fc0dd96752d2e9dd59c0ec1688f2045a37db",
- "11f2f43db738356b530ac629ea92fc0dd96752d2e9dd59c0ec1688f2045a37db"};
+ "gml_Object_o_control_Create_0",0x1c6afb0,0x1c6afb0,135288,
+ "3f278c554bcc72e228644f1b3767336fbd7b137de69a70d89dccd884fe58d262",
+ "3f278c554bcc72e228644f1b3767336fbd7b137de69a70d89dccd884fe58d262"};
 
 // Exact internal metadata field installation from the native Global bootstrap.
 // Bootstrap is a 61-byte source prefix, not a claimed complete function.
 constexpr Pin FullCreateObjectBootstrapPins[]{
- {"object_add",0x22b7680,0x22e7d90,145,"ab168424d1cb713724a13bf9972f2e094cbc76fe3c8a711f5c6e849a91d99dd1","9a6275da8989c3c7ca1a08eae94fc9083557b0381271d6c7bcc11045b0b9da9b"},
- {"object_container_bootstrap",0x22f16a1,0x2321db1,61,"1ef59890620c922a418e1e4eaa646072fa24395ca9ba367f687c0a2dc949ca71","114e2fc463f68c891043de546a8924b2f5ff7e7f9ffed404c59a27b21c41cd4d"},
+ {"object_add",0x2359850,0x2357200,145,"0ab9893860aefdd41ac5bb4b89ee85dec3f7a77ced48a99e8d7c41290b0dafa1","57087266cc0790a0abba5da37365e1aaf11a3fdf3d5517b5bcc0e16a060ca076"},
+ {"object_container_bootstrap",0x2393871,0x2391221,61,"fef5319b3d1d7f73390e83776f1812e6c3e13ab24921811a0c5c003a4a690461","fe9e57ae015b8922ef57dcd7d224650818d3e9b254912eabc6efc0d62d029302"},
 };
 // Layout/correspondence anchors for the read-only cold ScriptRef census.
 constexpr Pin ColdObjectPins[]{
- {"compiled_script_ref_create",0x22d85e0,0x2308cf0,220,"eba5d578ffad26f63fa6fbeba65588142c411bb7e988190f52fcd698b1a13990","c7e6f0d30c0e00919b84b653ed52001f36c1525fb36de42ad712a7138a8ca416"},
- {"static_from_script_index",0x22d7ae0,0x23081f0,513,"bc711990a17353373274b48bc1cf1f9c70a9edbb21a7a9aed133ad01c56aa737","31acdddafadf319b23e2df68c0a5197e9d88f929f3a62b056eeb690818a37705"},
+ {"compiled_script_ref_create",0x237a7b0,0x2378160,220,"5a11e97095313a0405d462223b8f344c1eb893b281d6b0135c998c19ae7ba5ab","a8a6f96234eb42ad130c50472096ffe125ae13df3bc8f0f2494dafd01c11519b"},
+ {"static_from_script_index",0x2379cb0,0x2377660,513,"0843b1ff521eaf0e069f194d3a22def52f95f683e636f481e3c05f675c6b1464","763b5c58c7b54e37fa8dad88ea74f812d16e95e8f19d91f74791477d07daa044"},
 };
 
 // Native lifecycle initialization precedes the main Create body.
 constexpr Pin FullPreCreate{
- "gml_Object_o_control_PreCreate_0",0x1f75310,0x1fa7cf0,178,
- "a8c004a77a0a176a0fe1ac115c4fd8541121125d9b5125502a640006444f4675",
- "c34959aaeb3f186cff4ccd215680b483895e69e076a1e489b2084aa0f7a8dd2f"};
+ "gml_Object_o_control_PreCreate_0",0x2018e70,0x2018af0,178,
+ "652cf953487a00c6ee2f6486daa59102c988ad221bc27faab6cd9207fb20478c",
+ "c8d1364ef9964f468dc89e646b00f2ad09fd01901abb87492cf0e34c2e4f4c5e"};

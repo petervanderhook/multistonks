@@ -54,7 +54,7 @@ bool HostCreationSlotGuards::Install(){
         ||(slotGuardOwner&&slotGuardOwner!=this))return false;
     try{
         constexpr const char* names[]{"savedb_assign_slot_for_new_game","_slot_picker_start_game"};
-        constexpr std::uintptr_t steamRva[]{0xcce810,0xccee10},gogRva[]{0xcbd740,0xcbdd40};
+        constexpr std::uintptr_t steamRva[]{0xce02b0,0xce08b0},gogRva[]{0xce0630,0xce0c30};
         const auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
         for(std::size_t i=0;i<hooks.size();++i){auto& hook=hooks[i];
             if(MmHookExists(s.module,hook.id)!=AURIE_OBJECT_NOT_FOUND)throw 1;

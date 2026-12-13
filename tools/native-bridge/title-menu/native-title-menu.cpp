@@ -130,7 +130,7 @@ bool NativeTitleMenu::Install(DWORD thread){
         // Resolve each edition by its actual native script identity, never by
         // assuming a fixed Steam/GOG address delta.
         if(!RunnerText(hooks[0].source))throw 1;
-        if(s.steam&&hooks[0].source!=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+0x1718dc0)throw 1;
+        if(s.steam&&hooks[0].source!=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+0x1773f00)throw 1;
         if(!AurieSuccess(s.engine->GetNamedRoutinePointer("draw_roundrect_color",&hooks[1].source))||!RunnerText(hooks[1].source))throw 1;
         pointer=nullptr;
         if(!AurieSuccess(s.engine->GetNamedRoutinePointer("gml_Script_menu_handle_select",&pointer))||!Memory(pointer,sizeof(CScript)))throw 1;
@@ -139,7 +139,7 @@ bool NativeTitleMenu::Install(DWORD thread){
             ||!ScriptName(script->m_Functions->m_Name,"menu_handle_select"))throw 1;
         hooks[2].source=reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction);
         if(!RunnerText(hooks[2].source))throw 1;
-        if(s.steam&&hooks[2].source!=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+0x171d110)throw 1;
+        if(s.steam&&hooks[2].source!=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+0x1778250)throw 1;
         pointer=nullptr;
         if(!AurieSuccess(s.engine->GetNamedRoutinePointer("gml_Script_draw_button_my",&pointer))||!Memory(pointer,sizeof(CScript)))throw 1;
         script=static_cast<CScript*>(pointer);
@@ -147,8 +147,8 @@ bool NativeTitleMenu::Install(DWORD thread){
             ||!ScriptName(script->m_Functions->m_Name,"draw_button_my"))throw 1;
         hooks[3].source=reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction);
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
-        if(!RunnerText(hooks[3].source)||hooks[3].source!=base+(s.steam?0x5c3a40:0x5c0520))throw 1;
-        auto* communityCall=base+(s.steam?0x21106c3:0x20dffb3);
+        if(!RunnerText(hooks[3].source)||hooks[3].source!=base+(s.steam?0x5c60a0:0x5c69c0))throw 1;
+        auto* communityCall=base+(s.steam?0x21817f3:0x2183e43);
         if(!RunnerText(communityCall)||!Memory(communityCall,5)||communityCall[0]!=0xe8)throw 1;
         std::int32_t displacement=0;std::memcpy(&displacement,communityCall+1,4);
         if(communityCall+5+displacement!=hooks[3].source)throw 1;

@@ -19,25 +19,25 @@ struct Boundary {
 };
 inline constexpr Boundary Pin(bool steam,Operation op)noexcept{
  if(op==Operation::Split)return steam
-  ?Boundary{"gml_Script_split_company","split_company",0x18ae510,0x57ed,"eaf49487f8263ff308af1b4e4e01df55170a28ba018cd38abcd3bd2c5d1cbc6f",{0x1c92b48,0x1c93e3c}}
-  :Boundary{"gml_Script_split_company","split_company",0x187c780,0x57ed,"9ab33ae560581e9d12739cd1b8845514b895950b5cca5a3693843f56e5d33b8b",{0x1c5f9bf,0x1c60cb3}};
+  ?Boundary{"gml_Script_split_company","split_company",0x1919700,0x57ed,"1dce3ee9c4e8a57039ec48635ceac24c164ffc350f0c3484b0e6c722d8800064",{0x1d03418,0x1d0470c}}
+  :Boundary{"gml_Script_split_company","split_company",0x1919a80,0x57ed,"3baef8c2a60d0fbe7d5d35f3e7718b5757955c37c6338c15a60e9290a3afda16",{0x1d03798,0x1d04a8c}};
  if(op==Operation::Merger)return steam
-  ?Boundary{"gml_Script_company_merge","company_merge",0x521ce0,0x2ea5,"c2b950120851e7bd8ebcd50340106e600c4b52d5bc38f78a9f41e9ebebb76843",{0x5a68d4,0}}
-  :Boundary{"gml_Script_company_merge","company_merge",0x51f770,0x2ea5,"1c6c453c4c4db62a3c2000d2738d4f1b18028e1ec090d4ab50777d8806a6a182",{0x5a33b4,0}};
+  ?Boundary{"gml_Script_company_merge","company_merge",0x523e10,0x2ea5,"7618e4803c7a3db11b9dafce17abb4d55e930bacb1ace58b0d12ba28bced44c6",{0x5a8f34,0}}
+  :Boundary{"gml_Script_company_merge","company_merge",0x524730,0x2ea5,"b35d88b3154f10805b7e25edd8058ee130e74b6a3c7f689c143fcb8dbe04eaa3",{0x5a9854,0}};
  if(op==Operation::Bankruptcy)return steam
-  ?Boundary{"gml_Script_company_banrupt","company_banrupt",0x5a59d0,0x2a60,"959f19b67e7b1f649daa8785bbeacfda623ee570624ab03fbbf8916d66d7350e",{0x5a573a,0}}
-  :Boundary{"gml_Script_company_banrupt","company_banrupt",0x5a24b0,0x2a60,"7e5c419aa0b9cc6c3e316059a6961b939eeb7075c5f90d1cba1f5b6b38488c70",{0x5a221a,0}};
+  ?Boundary{"gml_Script_company_banrupt","company_banrupt",0x5a8030,0x2a60,"79ca312bf706574665927e2ab336e68155cfbcecc380b5a13cec1087c0122532",{0x5a7d9a,0}}
+  :Boundary{"gml_Script_company_banrupt","company_banrupt",0x5a8950,0x2a60,"d7ad8aa96af66916265d8939d0df825ab2f700893c2d030c327aaee4213f9029",{0x5a86ba,0}};
  return steam
-  ?Boundary{"gml_Script_delete_company","delete_company",0x5a20e0,0x1ca6,"07663dc784c979c97fed95dd117233a34d22353ef8a3ba122b4a84cdbecc698e",{0x1ce0ab5,0x1de0666}}
-  :Boundary{"gml_Script_delete_company","delete_company",0x59ebc0,0x1ca6,"d1e1f4de47f68f2e6eed1cfbe5fa3cc41c13e9fe1c67e1122508c2ddd2a28e81",{0x1cada52,0x1dadc23}};
+  ?Boundary{"gml_Script_delete_company","delete_company",0x5a4740,0x1ca6,"32f039c0f843b63274aa692151f1650059583d9bc3902000f43a9fc6605edbed",{0x1d51385,0x1e5123f}}
+  :Boundary{"gml_Script_delete_company","delete_company",0x5a5060,0x1ca6,"2d42629ff3ca5c01003b1fffef9b9a580c1c01d77a2a22fdc6415461d972e04e",{0x1d51705,0x1e515bf}};
 }
 inline bool KnownCaller(bool steam,Operation op,std::uint64_t returnRva)noexcept{
  for(const auto call:Pin(steam,op).calls)if(call&&returnRva==static_cast<std::uint64_t>(call)+5)return true;
  return false;
 }
 inline constexpr Boundary BankruptcyCaller(bool steam)noexcept{
- return steam?Boundary{"gml_Script_company_banrupt_or_not","company_banrupt_or_not",0x5a5560,0x23e,"1f3b470ca2dec316e8830f5ee65528f3f60bcef5be5fd7f7062133e42ede30ee",{0,0}}
-  :Boundary{"gml_Script_company_banrupt_or_not","company_banrupt_or_not",0x5a2040,0x23e,"0e48c31a29afc339161c81f7352b1cc89171af1da396349d99a996612532c79e",{0,0}};
+ return steam?Boundary{"gml_Script_company_banrupt_or_not","company_banrupt_or_not",0x5a7bc0,0x23e,"c005a500f5e314d33b6b8d5d48e41425db43f8a427fc2d445aab43d0c1b2cadb",{0,0}}
+  :Boundary{"gml_Script_company_banrupt_or_not","company_banrupt_or_not",0x5a84e0,0x23e,"50f79028771d4d8a3c71c90e43dad54e971029688291ecae1794a51da44eaa51",{0,0}};
 }
 inline Decision Decide(bool thread,bool guestDay,bool caller,bool owner,bool arguments)noexcept{
  if(!thread||!guestDay)return Decision::Forward;
@@ -58,7 +58,7 @@ inline bool BankruptcyDefault(int count,bool undefined)noexcept{
 inline bool MergerSlots(int count,double acquirer,double target)noexcept{
  return count==3&&Slot(5,acquirer)&&Slot(5,target)&&acquirer!=target;
 }
-inline constexpr std::uint64_t MergerDeleteReturn(bool steam)noexcept{return steam?0x524606ULL:0x522096ULL;}
+inline constexpr std::uint64_t MergerDeleteReturn(bool steam)noexcept{return steam?0x526736ULL:0x527056ULL;}
 }
 }
 #ifndef STONKS_COMPANY_DELETE_DATA_ONLY

@@ -47,8 +47,8 @@ Code FreshInitializer::Capture(const Completion& event,const NativeSnapshot& sna
     if(!armed_||snapshot_)return Code::NotArmed;
     if(event.creationNonce!=nonce_||event.configurationRevision!=selection_.configurationRevision)return Code::WrongCreation;
     if(event.hostTick>MaxExact||event.controllerId<0||static_cast<std::uint64_t>(event.controllerId)>MaxExact)return Code::InvalidSnapshot;
-    const bool steam=event.edition==Edition::Steam&&event.scriptEntryRva==0x876910&&event.eventCallRva==0x87abc3;
-    const bool gog=event.edition==Edition::Gog&&event.scriptEntryRva==0x869330&&event.eventCallRva==0x86d5e3;
+    const bool steam=event.edition==Edition::Steam&&event.scriptEntryRva==0x8797e0&&event.eventCallRva==0x87da93;
+    const bool gog=event.edition==Edition::Gog&&event.scriptEntryRva==0x87a100&&event.eventCallRva==0x87e3b3;
     if(!steam&&!gog)return Code::WrongBoundary;
     auto result=Validate(selection_,snapshot);if(result!=Code::Captured)return result;
     snapshot_=snapshot;tick_=event.hostTick;armed_=false;return Code::Captured;

@@ -22,7 +22,7 @@ std::string Text(YYTKInterface& e,const RValue& value,std::size_t maximum){Need(
 void PinTxt(YYTKInterface& e,bool steam){void* pointer=nullptr;Need(AurieSuccess(e.GetNamedRoutinePointer("gml_Script_txt",&pointer))&&Memory(pointer,sizeof(CScript)));
     const auto* script=static_cast<CScript*>(pointer);Need(Name(script->m_Name,"txt")||Name(script->m_Name,"gml_Script_txt"));Need(Memory(script->m_Functions,sizeof(YYGMLFuncs)));
     Need(Name(script->m_Functions->m_Name,"txt")||Name(script->m_Functions->m_Name,"gml_Script_txt"));
-    const auto* expected=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+(steam?0x18fbb70:0x18c9de0);
+    const auto* expected=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+(steam?0x1966d60:0x19670e0);
     Need(reinterpret_cast<const void*>(script->m_Functions->m_ScriptFunction)==expected);
 }
 std::string Localized(YYTKInterface& e,CInstance* global,const RValue& key,std::size_t maximum){Need(Numeric(key)||key.m_Kind==VALUE_STRING);

@@ -187,8 +187,8 @@ struct NativeSaveEvidence::Impl {
             AurieModule* next=nullptr;if(!AurieSuccess(Internal::MdpGetNextModule(current,next))||!next||next==g_ArInitialImage)return nullptr;current=next;}return nullptr;}
     std::uint64_t Rva(const void* p)const{return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p)-reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)));}
     std::array<std::uint64_t,7> Entries()const{
-        if(edition==hostopening::Edition::Gog)return {0xccc360,0xca7aa0,0xca9300,0xc9e940,0xc9d400,0x2458cf0,0x24593e0};
-        return {0xcdd430,0xcb8b70,0xcba3d0,0xcafa10,0xcae4d0,0x2489400,0x2489af0};
+        if(edition==hostopening::Edition::Gog)return {0xcef2e0,0xcca990,0xccc1f0,0xcc1830,0xcc02f0,0x24faec0,0x24fb5b0};
+        return {0xceef60,0xcca610,0xccbe70,0xcc14b0,0xcbff70,0x24f8870,0x24f8f60};
     }
     static void* Original(unsigned i)noexcept{
         // Pre-entrypoint-only installation is the publication barrier. The gate
@@ -220,7 +220,7 @@ struct NativeSaveEvidence::Impl {
         CInstance* actualGlobal=nullptr;if(!AurieSuccess(engine->GetGlobalInstance(&actualGlobal))||reinterpret_cast<void*>(actualGlobal)!=global)throw 1;
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));const bool steam=edition==hostopening::Edition::Steam;
         YYObjectBase* primary=nullptr;YYObjectBase* exposed=nullptr;
-        if(!Copy(&primary,base+(steam?0x359e980:0x355a900),sizeof(primary))||!Copy(&exposed,base+(steam?0x359e870:0x355a7f0),sizeof(exposed))
+        if(!Copy(&primary,base+(steam?0x3630e50:0x3634ca0),sizeof(primary))||!Copy(&exposed,base+(steam?0x3630d40:0x3634b90),sizeof(exposed))
             ||primary!=global||exposed!=global)throw 1;
         RValue id,type;if(!AurieSuccess(engine->GetBuiltin("id",controller,NULL_INDEX,id))||InstanceId(id)!=expectedId
             ||!AurieSuccess(engine->GetBuiltin("object_index",controller,NULL_INDEX,type)))throw 1;
@@ -250,7 +250,7 @@ struct NativeSaveEvidence::Impl {
         ++scope.result.calls;scope.result.stage="fixed_save_call";
         try{
             if(scope.result.calls!=1||self!=scope.controller||other!=scope.controller
-                ||caller!=(edition==hostopening::Edition::Gog?0x86d68cu:0x87ac6cu)||!OwnSaveHook())throw 1;
+                ||caller!=(edition==hostopening::Edition::Gog?0x87e45cu:0x87db3cu)||!OwnSaveHook())throw 1;
             RequireDisposableIdentity(scope.controller,scope.global,scope.id,!scope.deferredConstruction);
             if(argc!=3||!Readable(args,3*sizeof(*args)))throw 1;
             for(unsigned i=0;i<3;++i)if(!Readable(args[i],sizeof(RValue)))throw 1;
@@ -378,7 +378,7 @@ struct NativeSaveEvidence::Impl {
     bool BeforeClientScript(unsigned which,ClientState& s,std::uint64_t caller){
         if(!EngineThread()||s.observer.Evidence().failed||s.Complete())return false;
         if(which==0){if(!CodePointer(reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))+caller))||!ClientCurrent(s))return false;if(!s.observer.BeforeSave(s.pins.saveEntry,caller))return false;s.save=true;return true;}
-        if(which==8)return s.save&&caller==(edition==hostopening::Edition::Gog?0xccdc1a:0xcdecea);
+        if(which==8)return s.save&&caller==(edition==hostopening::Edition::Gog?0xcf0b9a:0xcf081a);
         if(which==1){if(!s.async||!s.observer.WorldJob()||s.asyncFields.id!=*s.observer.WorldJob())return false;if(!s.observer.BeforeCommit(s.pins.worldCommitEntry,caller))return false;s.commit=true;if(!s.row)throw 1;s.pendingBeforeCommit=ClientPending(s,s.row->relativeMainPath);if(*s.pendingBeforeCommit!=*s.row)throw 1;return true;}
         if(which==2){if(s.async&&s.observer.WorldJob()&&s.asyncFields.id==*s.observer.WorldJob())s.Fail(savewitness::Code::NativeWriteFailure);return false;}
         if(which==3){if(!s.commit)return false;if(!s.observer.BeforeIndex(s.pins.indexEntry,caller,GlobalId("savedb_saveid")))return false;s.index=true;s.indexGroup.reset();if(!s.pendingBeforeCommit)throw 1;s.committedBeforeIndex=CommittedRow(*s.pendingBeforeCommit);return true;}
@@ -435,7 +435,7 @@ struct NativeSaveEvidence::Impl {
     }
     bool BeforeScript(unsigned which,State& s,std::uint64_t caller){
         if(!EngineThread()||s.invalidated)return false;
-        if(which==8)return worldEnabled&&s.worldWitness&&s.save&&caller==(edition==hostopening::Edition::Gog?0xccdc1a:0xcdecea);
+        if(which==8)return worldEnabled&&s.worldWitness&&s.save&&caller==(edition==hostopening::Edition::Gog?0xcf0b9a:0xcf081a);
         if(which==0){if(caller!=s.pins.creationSaveReturn||!s.sealed||!s.gostart||!ControllerMatches(s))return false;
             auto invocation=s.Next();auto code=s.observer.BeforeNativeSave(s.stamp,invocation,s.pins.saveEntry,caller);if(code!=checkpoint::Code::Accepted)return false;s.save=invocation;return true;}
         if(which==1||which==2){auto commit=which==1;if(!s.async||!s.worldJob||s.asyncFields.id!=*s.worldJob||caller!=(commit?s.pins.worldCommitReturn:s.pins.worldDiscardReturn))return false;
@@ -514,7 +514,7 @@ struct NativeSaveEvidence::Impl {
         // settlement through this same hook, with a different caller.
         if constexpr(Which==0){
             if(current&&current->EngineThread()&&(current->queueMonthly||current->queueClientMonthly)&&active.load()==1
-                &&current->Rva(caller)==(current->edition==hostopening::Edition::Steam?0x1c7316du:0x1c3fe16u)){
+                &&current->Rva(caller)==(current->edition==hostopening::Edition::Steam?0x1ce3a3du:0x1ce3dbdu)){
                 bool queued=false;
                 try{
                     if(current->queueClientMonthly)queued=current->queueClientMonthly(self,other,argc,args);
@@ -626,7 +626,7 @@ bool NativeSaveEvidence::Install(bool opted,bool buildVerified,bool worldOpted){
         for(unsigned i=0;i<7;++i){auto& hook=Impl::hooks[i];hook.source=base+entries[i];hook.name="StonksMP.NativeSaveEvidence."+std::to_string(i);
             if(!Text(hook.source)||!Prefix(hook.source,prefixes[i])||MmHookExists(s.hookOwner,hook.name)!=AURIE_OBJECT_NOT_FOUND)throw 1;
             hook.ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);if(!hook.ready)throw 1;}
-        if(s.worldEnabled){auto& hook=Impl::hooks[8];hook.source=base+(s.edition==hostopening::Edition::Gog?0xca98f0:0xcba9c0);hook.name="StonksMP.NativeSaveEvidence.8";
+        if(s.worldEnabled){auto& hook=Impl::hooks[8];hook.source=base+(s.edition==hostopening::Edition::Gog?0xccc7e0:0xccc460);hook.name="StonksMP.NativeSaveEvidence.8";
             if(!Text(hook.source)||!Prefix(hook.source,"488bc44c894018488950104889480855")||MmHookExists(s.hookOwner,hook.name)!=AURIE_OBJECT_NOT_FOUND)throw 1;
             hook.ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);if(!hook.ready)throw 1;}
         auto* core=reinterpret_cast<unsigned char*>(s.coreImage);auto& unload=Impl::hooks[7];

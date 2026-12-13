@@ -16,18 +16,18 @@ constexpr std::array<unsigned char,16> ConsoleBuiltinPrologue{
 constexpr std::array<unsigned char,16> ConsoleMethodPrologue{
     0x48,0x89,0x54,0x24,0x10,0x4c,0x89,0x44,0x24,0x18,0x4c,0x89,0x4c,0x24,0x20,0x53};
 constexpr std::array<std::uint32_t, DailyMarkerCount> steamCalls{
-    0x1c72b77,0x1c91f66,0x1ca7f31,0x1ca8298,0x1cbd5e7,
-    0x1cbd94e,0x1ce3844,0x1ce4163,0x1ce43cc,0x1d7d24b};
+    0x1ce3447,0x1d02836,0x1d18801,0x1d18b68,0x1d2deb7,
+    0x1d2e21e,0x1d54114,0x1d54a33,0x1d54c9c,0x1dede24};
 constexpr std::array<std::uint32_t, DailyMarkerCount> gogCalls{
-    0x1c3f820,0x1c5eddd,0x1c74da8,0x1c7510f,0x1c8a4c0,
-    0x1c8a827,0x1cb07e1,0x1cb1100,0x1cb1369,0x1d4a4f8};
+    0x1ce37c7,0x1d02bb6,0x1d18b81,0x1d18ee8,0x1d2e237,
+    0x1d2e59e,0x1d54494,0x1d54db3,0x1d5501c,0x1dee1a4};
 constexpr std::array<std::uint32_t,CompanyTraceSiteCount> steamCompanyTraceCalls{
-    0x1c9ef03,0x1c9f35e,0x1c9faa4,0x1ca158b,0x1ca1c09,0x1ca3973,0x1ca4b1e,0x1ca735e};
+    0x1d0f7d3,0x1d0fc2e,0x1d10374,0x1d11e5b,0x1d124d9,0x1d14243,0x1d153ee,0x1d17c2e};
 constexpr std::array<std::uint32_t,CompanyTraceSiteCount> gogCompanyTraceCalls{
-    0x1c6bd7a,0x1c6c1d5,0x1c6c91b,0x1c6e402,0x1c6ea80,0x1c707ea,0x1c71995,0x1c741d5};
+    0x1d0fb53,0x1d0ffae,0x1d106f4,0x1d121db,0x1d12859,0x1d145c3,0x1d1576e,0x1d17fae};
 constexpr std::size_t InvestmentArrayTraceSite=11;
-static_assert(SteamQuietTraceCalls[InvestmentArrayTraceSite]==0x1ca9275
-    && GogQuietTraceCalls[InvestmentArrayTraceSite]==0x1c760ec);
+static_assert(SteamQuietTraceCalls[InvestmentArrayTraceSite]==0x1d19b45
+    && GogQuietTraceCalls[InvestmentArrayTraceSite]==0x1d19ec5);
 static_assert(VALUE_STRING==1 && VALUE_ARRAY==2 && VALUE_UNDEFINED==5);
 NativeDailyStages* owner = nullptr;
 PFUNC_YYGMLScript original = nullptr;
@@ -126,17 +126,17 @@ struct NativeDailyStages::Impl {
     std::array<void*,CompanyTraceSiteCount> companyTraceReturns{};
     std::array<void*,QuietTraceSiteCount> quietTraceReturns{};
     const auto& Calls() const noexcept { return edition==Edition::Steam?steamCalls:gogCalls; }
-    std::uint32_t Entry() const noexcept { return edition==Edition::Steam?0xbc5170:0xbb5c90; }
-    std::uint32_t DiagnosticEntry() const noexcept {return edition==Edition::Steam?0x9ad650:0x99fd20;}
-    std::uint32_t DiagnosticCall() const noexcept {return edition==Edition::Steam?0x9ad78e:0x99fe5e;}
-    std::uint32_t TraceEntry() const noexcept {return edition==Edition::Steam?0x9ac360:0x99ea30;}
-    std::uint32_t TraceCall() const noexcept {return edition==Edition::Steam?0x9addc1:0x9a0491;}
-    std::uint32_t ConsoleEntry() const noexcept {return edition==Edition::Steam?0x232fe30:0x22ff720;}
-    std::uint32_t ConsoleObjectGlobal() const noexcept {return edition==Edition::Steam?0x340eaa0:0x33cbaa0;}
-    std::uint32_t ConsoleObject() const noexcept {return edition==Edition::Steam?0x340eac0:0x33cbac0;}
-    std::uint32_t ConsoleVtable() const noexcept {return edition==Edition::Steam?0x2c69498:0x2c30d58;}
-    std::uint32_t ConsoleMethod() const noexcept {return edition==Edition::Steam?0x23aad40:0x237a630;}
-    std::uint32_t ConsoleCallback() const noexcept {return edition==Edition::Steam?0x38bb3c0:0x3877340;}
+    std::uint32_t Entry() const noexcept { return edition==Edition::Steam?0xbc9d70:0xbca0f0; }
+    std::uint32_t DiagnosticEntry() const noexcept {return edition==Edition::Steam?0x9b1ad0:0x9b23f0;}
+    std::uint32_t DiagnosticCall() const noexcept {return edition==Edition::Steam?0x9b1c0e:0x9b252e;}
+    std::uint32_t TraceEntry() const noexcept {return edition==Edition::Steam?0x9b07e0:0x9b1100;}
+    std::uint32_t TraceCall() const noexcept {return edition==Edition::Steam?0x9b2241:0x9b2b61;}
+    std::uint32_t ConsoleEntry() const noexcept {return edition==Edition::Steam?0x239f2a0:0x23a18f0;}
+    std::uint32_t ConsoleObjectGlobal() const noexcept {return edition==Edition::Steam?0x349eaa0:0x34a2aa0;}
+    std::uint32_t ConsoleObject() const noexcept {return edition==Edition::Steam?0x349eac0:0x34a2ac0;}
+    std::uint32_t ConsoleVtable() const noexcept {return edition==Edition::Steam?0x2ce5cb8:0x2ce8d38;}
+    std::uint32_t ConsoleMethod() const noexcept {return edition==Edition::Steam?0x241a1b0:0x241c800;}
+    std::uint32_t ConsoleCallback() const noexcept {return edition==Edition::Steam?0x394d890:0x39516e0;}
     TRoutine ResolveConsole() {
         int index=-1;void* pointer=nullptr;
         if(!AurieSuccess(engine->GetNamedRoutineIndex("show_debug_message",&index))||index<0||index>=100000

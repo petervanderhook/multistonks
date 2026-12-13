@@ -62,9 +62,9 @@ struct NativeCharacterCarDay::Impl {
     void Identity(CInstance* actual,YYObjectBase* owned,std::int64_t expected,const GenerationIdentity& identity){
         Need(thread&&GetCurrentThreadId()==thread,Code::WrongThread);Need(engine&&actual&&owned&&expected>=100000&&expected<=INT32_MAX&&hostopening::detail::CreationCustody::Valid(identity),Code::WrongBinding);
         if(bound)Need(actual==controller&&owned==global&&expected==id&&identity==key,Code::WrongBinding);
-        auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(Memory(actual,0x80)&&*reinterpret_cast<void* const*>(actual)==base+(steam?0x2be3c50:0x2bab510),Code::WrongBinding);
+        auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(Memory(actual,0x80)&&*reinterpret_cast<void* const*>(actual)==base+(steam?0x2c60470:0x2c634f0),Code::WrongBinding);
         CInstance* observed=nullptr;Need(AurieSuccess(engine->GetGlobalInstance(&observed))&&reinterpret_cast<void*>(observed)==owned,Code::WrongBinding);
-        for(const auto offset:{steam?0x359e980u:0x355a900u,steam?0x359e870u:0x355a7f0u}){void* value=nullptr;Need(Memory(base+offset,8));std::memcpy(&value,base+offset,8);Need(value==owned,Code::WrongBinding);}
+        for(const auto offset:{steam?0x3630e50u:0x3634ca0u,steam?0x3630d40u:0x3634b90u}){void* value=nullptr;Need(Memory(base+offset,8));std::memcpy(&value,base+offset,8);Need(value==owned,Code::WrongBinding);}
         RValue observedId,type;Need(AurieSuccess(engine->GetBuiltin("id",actual,NULL_INDEX,observedId))&&observedId.ToInt64()==expected&&AurieSuccess(engine->GetBuiltin("object_index",actual,NULL_INDEX,type)),Code::WrongBinding);
         controller=actual;global=owned;id=expected;const auto object=Call("asset_get_index",{RValue("o_control")});Need(type.ToInt64()==object.ToInt64()&&Call("instance_number",{object}).ToDouble()==1
             &&Call("instance_find",{object,RValue(0.0)}).ToInt64()==id,Code::WrongBinding);

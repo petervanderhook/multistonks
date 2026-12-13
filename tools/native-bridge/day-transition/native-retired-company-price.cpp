@@ -67,11 +67,11 @@ using namespace YYTK;using namespace Aurie;
 void Need(bool v){if(!v)throw 1;}
 struct Pin {const char* name;unsigned gog,steam,size;const char* gh;const char* sh;};
 constexpr std::array<Pin,5> Pins{{
- {"stockprice_daily_tick",0x1928430,0x195a1c0,0x2b3,"f991ec0f6c0e5898fc6fc013510f8798b02fb8d8161e7e371a7c9aef18f0f291","18c654cc4fec78fe533aa35685271b1edac62a5e49cd11117ad6cebc37b80de9"},
- {"stockprice_from_state",0x1926c00,0x1958990,0x2b8,"26ed35ab9186fbfa245420da665c8c570200474390fb95143b28f50231587971","aaa1b756b4d7f84d1c031c330ed943c07621e962390a725f130c507316b840b1"},
- {"stockprice_raw_with_hype",0x1926ec0,0x1958c50,0xb07,"5e83671754d2ad7290241d13bea9a5d458ee20c71c46d5babb64155ba001e435","a36b52bceec55a176a457781a11b395e3398daa92343d633f2594707fbb2db01"},
- {"stockprice_hype_sync",0x19279d0,0x1959760,0x5fe,"82adbe1a1bf4003963823eb86196d750fdf4a7ad43510e8a47e9e6fb40b613bf","baaef23301a1a1c67350d9065fd61d64dd63fb45a413baaa889eb7202319723e"},
- {"smooth_to_one",0x186c860,0x189e5f0,0x232,"bce47a99b3ca81f98f8cf6123e972ec5f1606c8c751fbe94e30ea21227cc34a0","ba743be83636b86d2c4c0f64d2040a1d42ea69b3b41e921ff1440b8cb3468329"}
+ {"stockprice_daily_tick",0x19c5730,0x19c53b0,0x2b3,"fcaafb2e313c441178af5844bcb938e500be9f249eb1ba17e1de87e04fd921dd","3e17593b0316ee3a95fb8796447edfd638adf8e59d74e692b0a443d10896fe8c"},
+ {"stockprice_from_state",0x19c3f00,0x19c3b80,0x2b8,"76b29677d9fa3d731bd1fb0da083d3b47f531ea1308a8a6380a7d3daf8749506","3f80b06d36c48e2e32e1e17becdba93153f4c379f1bcdfeaa5f17ce6b2971793"},
+ {"stockprice_raw_with_hype",0x19c41c0,0x19c3e40,0xb07,"cf5ec4deda93845bf252da5b956b80afc1e2f694f5eee787bc8f4a11363cfaf3","849f87ecab2d201ec3b33bafa309e3b8afa8a21fd20f92e1959919c1aa26275c"},
+ {"stockprice_hype_sync",0x19c4cd0,0x19c4950,0x5fe,"9d49b2d8c7ab1735f7f5798729d4c48ba5c5039bb6634aa5152f93046edadf4c","b22c5b50b29e833217712e1d8fad116c19a12ec2194a33e530c7f7067ac1a182"},
+ {"smooth_to_one",0x1901cf0,0x1901970,0x232,"b1eab83912f5513ad1905592e6c1f69170880ff40b155d1e15fc07b50cca4803","aab104792fba9d471e6c0b3add8236bee3dce00bea17cf594a362741041eef8c"}
 }};
 bool Memory(const void* pointer,std::size_t length,bool code=false){auto at=reinterpret_cast<std::uintptr_t>(pointer);if(!at||length>UINTPTR_MAX-at)return false;const auto end=at+length;while(at<end){MEMORY_BASIC_INFORMATION m{};if(!VirtualQuery(reinterpret_cast<void*>(at),&m,sizeof(m))||m.State!=MEM_COMMIT||(m.Protect&(PAGE_NOACCESS|PAGE_GUARD)))return false;const auto access=m.Protect&255;const bool executable=access==PAGE_EXECUTE_READ||access==PAGE_EXECUTE_READWRITE||access==PAGE_EXECUTE_WRITECOPY;
  if(code?(!executable||m.Type!=MEM_IMAGE||m.AllocationBase!=GetModuleHandleW(nullptr)):(!executable&&access!=PAGE_READONLY&&access!=PAGE_READWRITE&&access!=PAGE_WRITECOPY))return false;

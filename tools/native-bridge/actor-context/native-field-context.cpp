@@ -234,15 +234,15 @@ struct NativeFieldContext::Impl {
      ||!keeper||!controller||!global||owner->ObservedId(keeper)!=keeperId||owner->ObservedId(controller)!=id)return false;
    const auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
    int count=0;void* table=nullptr;void* head=nullptr;
-   std::memcpy(&count,base+(owner->steam?0x35a7310u:0x3563290u),4);
-   std::memcpy(&table,base+(owner->steam?0x35a7330u:0x35632b0u),8);
-   std::memcpy(&head,base+(owner->steam?0x3593550u:0x354f4d0u),8);
+   std::memcpy(&count,base+(owner->steam?0x36397e0u:0x363d630u),4);
+   std::memcpy(&table,base+(owner->steam?0x3639800u:0x363d650u),8);
+   std::memcpy(&head,base+(owner->steam?0x3625a20u:0x3629870u),8);
    return registryCount>0&&count==registryCount&&table==registryTable&&head==registryCodeHead;
   }
   void RecordRegistry(){const auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
-   std::memcpy(&registryCount,base+(owner->steam?0x35a7310u:0x3563290u),4);
-   std::memcpy(&registryTable,base+(owner->steam?0x35a7330u:0x35632b0u),8);
-   std::memcpy(&registryCodeHead,base+(owner->steam?0x3593550u:0x354f4d0u),8);
+   std::memcpy(&registryCount,base+(owner->steam?0x36397e0u:0x363d630u),4);
+   std::memcpy(&registryTable,base+(owner->steam?0x3639800u:0x363d650u),8);
+   std::memcpy(&registryCodeHead,base+(owner->steam?0x3625a20u:0x3629870u),8);
   }
   void RefreshRoots(const std::vector<YYObjectBase*>& targets){
    Timer elapsed(timing.roots,measuring);if(measuring)++timing.publications;
@@ -445,9 +445,9 @@ struct NativeFieldContext::Impl {
  __declspec(noinline) static RValue* Find(YYObjectBase* self,int field){return Dispatch(2,self,field,_ReturnAddress());}
  void Pins(bool originalHooks){auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(base,Code::WrongBuild);if(originalHooks){Need(Hash(base,Hooks[0],steam)&&Hash(base,Hooks[1],steam)&&Hash(base,Hooks[2],steam),Code::WrongBuild);}for(const auto& p:Scripts){Need(Hash(base,p,steam),Code::WrongBuild);void* raw=nullptr;Need(AurieSuccess(engine->GetNamedRoutinePointer(p.name,&raw)),Code::WrongBuild);const auto* script=static_cast<const CScript*>(raw);Need(Memory(script,sizeof(*script))&&ExactName(script->m_Name,p.name)&&Memory(script->m_Functions,sizeof(YYGMLFuncs))&&ExactName(script->m_Functions->m_Name,p.name)&&reinterpret_cast<const void*>(script->m_Functions->m_ScriptFunction)==base+Rva(p,steam),Code::WrongBuild);}
   for(const auto& p:Runtime)Need(Hash(base,p,steam),Code::WrongBuild);for(const auto& p:Builtins){Need(Hash(base,p,steam),Code::WrongBuild);void* actual=nullptr;Need(AurieSuccess(engine->GetNamedRoutinePointer(p.name,&actual))&&actual==base+Rva(p,steam),Code::WrongBuild);}}
- CInstance* Global(){CInstance* global=nullptr;Need(AurieSuccess(engine->GetGlobalInstance(&global))&&Memory(global,sizeof(void*)));const auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));const auto* location=base+(steam?0x359e980:0x355a900);Need(Memory(location,sizeof(void*)));void* expected=nullptr;std::memcpy(&expected,location,sizeof(expected));Need(expected==global);void** table=nullptr;std::memcpy(&table,global,sizeof(table));Need(Memory(table,3*sizeof(*table))&&Memory(table[0],1,true)&&table[0]!=table[1]&&table[0]!=table[2]);Need(table[1]==base+Rva(Hooks[0],steam)&&table[2]==base+Rva(Hooks[1],steam),Code::WrongBuild);return global;}
+ CInstance* Global(){CInstance* global=nullptr;Need(AurieSuccess(engine->GetGlobalInstance(&global))&&Memory(global,sizeof(void*)));const auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));const auto* location=base+(steam?0x3630e50:0x3634ca0);Need(Memory(location,sizeof(void*)));void* expected=nullptr;std::memcpy(&expected,location,sizeof(expected));Need(expected==global);void** table=nullptr;std::memcpy(&table,global,sizeof(table));Need(Memory(table,3*sizeof(*table))&&Memory(table[0],1,true)&&table[0]!=table[1]&&table[0]!=table[2]);Need(table[1]==base+Rva(Hooks[0],steam)&&table[2]==base+Rva(Hooks[1],steam),Code::WrongBuild);return global;}
  RValue Member(const RValue& key,const char* name){Need(Flag(engine->CallBuiltin("variable_instance_exists",{key,RValue(name)})));return engine->CallBuiltin("variable_instance_get",{key,RValue(name)});}
- std::int64_t ObservedId(CInstance* actual){Need(actual&&Memory(actual,sizeof(void*)));void** table=nullptr;std::memcpy(&table,actual,sizeof(table));auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(reinterpret_cast<const void*>(table)==base+(steam?0x2be3c50:0x2bab510)&&Memory(table,3*sizeof(void*))&&table[1]==base+Rva(Hooks[0],steam)&&table[2]==base+Rva(Hooks[1],steam),Code::WrongBuild);RValue id;Need(AurieSuccess(engine->GetBuiltin("id",actual,NULL_INDEX,id)));return Identity(id);}
+ std::int64_t ObservedId(CInstance* actual){Need(actual&&Memory(actual,sizeof(void*)));void** table=nullptr;std::memcpy(&table,actual,sizeof(table));auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));Need(reinterpret_cast<const void*>(table)==base+(steam?0x2c60470:0x2c634f0)&&Memory(table,3*sizeof(void*))&&table[1]==base+Rva(Hooks[0],steam)&&table[2]==base+Rva(Hooks[1],steam),Code::WrongBuild);RValue id;Need(AurieSuccess(engine->GetBuiltin("id",actual,NULL_INDEX,id)));return Identity(id);}
  CInstance* Control(std::int64_t expected,CInstance* observed){RValue key(expected);Need(Flag(engine->CallBuiltin("instance_exists",{key}))&&Identity(Member(key,"id"))==expected);auto type=engine->CallBuiltin("asset_get_index",{RValue("o_control")});auto count=engine->CallBuiltin("instance_number",{type});Need(Numeric(count)&&count.ToDouble()==1);auto found=engine->CallBuiltin("instance_find",{type,RValue(0.0)});Need(Identity(Member(found,"id"))==expected&&Identity(Member(key,"object_index"))==Identity(type));auto onlyload=Member(key,"onlyload");Need(Numeric(onlyload)&&onlyload.ToDouble()<0);Need(ObservedId(observed)==expected);return observed;}
  CInstance* Title(std::int64_t expected,CInstance* observed){
   Need(!Character()&&!Saved());auto actor=engine->CallBuiltin("asset_get_index",{RValue("o_control")});auto count=engine->CallBuiltin("instance_number",{actor});Need(Numeric(count)&&count.ToDouble()==0);
@@ -566,10 +566,10 @@ RngProbeResult NativeFieldContext::ProbeRngAtTitle(CInstance* observed)noexcept 
   const auto* base=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
   for(const auto& pin:RngPins)Need(Hash(base,pin,s.steam),Code::WrongBuild);
   const auto address=[&](const char* name){for(const auto& pin:RngPins)if(!std::strcmp(pin.name,name))return base+Rva(pin,s.steam);throw Failure{Code::WrongBuild};};
-  const auto coefficient=[&](){const auto* at=base+(s.steam?0x3415ec8:0x33d2ec8);Need(Memory(at,4));std::uint32_t value=0;std::memcpy(&value,at,4);return value;};
+  const auto coefficient=[&](){const auto* at=base+(s.steam?0x34a5ec8:0x34a9ec8);Need(Memory(at,4));std::uint32_t value=0;std::memcpy(&value,at,4);return value;};
   const auto constant=[&](unsigned rva,double expected){double value=0;Need(Memory(base+rva,8));std::memcpy(&value,base+rva,8);Need(value==expected,Code::WrongBuild);};
   Need(coefficient()==0xda442d24u,Code::WrongBuild);
-  constant(s.steam?0x2fac680:0x2f70148,1.0);constant(s.steam?0x2c781a0:0x2c3fa60,0x1p-32);
+  constant(s.steam?0x3030738:0x3033620,1.0);constant(s.steam?0x2cf49c0:0x2cf7a40,0x1p-32);
   copy=reinterpret_cast<Copy>(const_cast<unsigned char*>(address("state_copy")));
   restore=reinterpret_cast<Copy>(const_cast<unsigned char*>(address("state_restore")));
   const auto seed=reinterpret_cast<Seed>(const_cast<unsigned char*>(address("seed_current")));
@@ -633,8 +633,8 @@ GlobalBindingProbeResult NativeFieldContext::ProbeGlobalBindingAtTitle(
    if(!std::strcmp(pin.name,name))return base+Rva(pin,s.steam);throw Failure{Code::WrongBuild};};
   for(const char* name:{"@@GlobalScope@@","variable_global_set"}){void* actual=nullptr;
    Need(AurieSuccess(engine.GetNamedRoutinePointer(name,&actual))&&actual==address(name),Code::WrongBuild);}
-  primary=reinterpret_cast<void* volatile*>(base+(s.steam?0x359e980:0x355a900));
-  exposed=reinterpret_cast<void* volatile*>(base+(s.steam?0x359e870:0x355a7f0));
+  primary=reinterpret_cast<void* volatile*>(base+(s.steam?0x3630e50:0x3634ca0));
+  exposed=reinterpret_cast<void* volatile*>(base+(s.steam?0x3630d40:0x3634b90));
   Need(Writable(const_cast<void**>(primary),sizeof(void*))&&Writable(const_cast<void**>(exposed),sizeof(void*))&&*primary==real&&*exposed==real);
   Need(title&&controllers[0]&&controllers[1]&&controllers[0]!=controllers[1]);
   titleId=s.ObservedId(title);RValue titleKey(titleId);
@@ -783,8 +783,8 @@ FullCreateProbeResult NativeFieldContext::ProbeCreateAtTitle(
        &&Memory(observedCreate->m_Functions,sizeof(YYGMLFuncs))
        &&ExactName(observedCreate->m_Functions->m_Name,constructor.name)
        &&reinterpret_cast<void*>(observedCreate->m_Functions->m_CodeFunction)==base+Rva(constructor,s.steam),Code::WrongBuild);
-  primary=reinterpret_cast<void* volatile*>(base+(s.steam?0x359e980:0x355a900));
-  exposed=reinterpret_cast<void* volatile*>(base+(s.steam?0x359e870:0x355a7f0));
+  primary=reinterpret_cast<void* volatile*>(base+(s.steam?0x3630e50:0x3634ca0));
+  exposed=reinterpret_cast<void* volatile*>(base+(s.steam?0x3630d40:0x3634b90));
   Need(Writable(const_cast<void**>(primary),sizeof(void*))&&Writable(const_cast<void**>(exposed),sizeof(void*))
        &&*primary==real&&*exposed==real);
   Need(title&&roots[0]&&roots[1]&&roots[0]!=roots[1]);titleId=s.ObservedId(title);
@@ -836,7 +836,7 @@ FullCreateProbeResult NativeFieldContext::ProbeCreateAtTitle(
   out.staticContext.rootResourceSummary=compiledStatics->Summary();
   for(const auto& pin:RngPins){if(!std::strcmp(pin.name,"state_copy"))copy=reinterpret_cast<StateCopy>(base+Rva(pin,s.steam));
    if(!std::strcmp(pin.name,"state_restore"))restore=reinterpret_cast<StateCopy>(base+Rva(pin,s.steam));}
-  Need(copy&&restore);coefficient=base+(s.steam?0x3415ec8:0x33d2ec8);Need(Writable(coefficient,4));
+  Need(copy&&restore);coefficient=base+(s.steam?0x34a5ec8:0x34a9ec8);Need(Writable(coefficient,4));
   std::memcpy(&coefficientBefore,coefficient,4);Need(coefficientBefore==0xda442d24u,Code::WrongBuild);
   copy(rngBefore.data());Need(rngBefore[16]<16);rngCaptured=true;
   const auto address=[&](const char* name){for(const auto& pin:GlobalBindingPins)if(!std::strcmp(pin.name,name))return base+Rva(pin,s.steam);throw Failure{Code::WrongBuild};};
@@ -884,7 +884,7 @@ FullCreateProbeResult NativeFieldContext::ProbeCreateAtTitle(
   auto [sourceNames,sourceCount]=names(Object(real));Need(sourceCount>0);std::unordered_set<std::string> unique;
   coldobjects::Census coldBefore(&engine,real,owned,[](const void* p,std::size_t n){return Memory(p,n);});
   void* staticIndexCacheBefore=nullptr;
-  const auto* staticIndexCacheSlot=base+(s.steam?0x3599d78:0x3555cf8);
+  const auto* staticIndexCacheSlot=base+(s.steam?0x362c248:0x3630098);
   Need(Memory(staticIndexCacheSlot,sizeof(void*)));
   std::memcpy(&staticIndexCacheBefore,staticIndexCacheSlot,sizeof(void*));
   for(std::size_t i=0;i<sourceCount;++i){out.fieldIndex=static_cast<unsigned>(i);out.fieldName.clear();out.nativeKind=-1;out.sourceCellKind=-1;out.stage="cold_fields_entry";
@@ -911,14 +911,14 @@ FullCreateProbeResult NativeFieldContext::ProbeCreateAtTitle(
    ++out.copiedFields;
   }
   out.stage="cold_static_context_prepare";
-  YYObjectBase* container=nullptr;const auto* singleton=base+(s.steam?0x359e988:0x355a908);
+  YYObjectBase* container=nullptr;const auto* singleton=base+(s.steam?0x3630e58:0x3634ca8);
   Need(Memory(singleton,sizeof(container)));std::memcpy(&container,singleton,sizeof(container));Need(container&&Memory(container,0x88));
   const auto native=[&](const char* name){for(const auto& pin:ColdStaticPins)if(!std::strcmp(pin.name,name))return base+Rva(pin,s.steam);for(const auto& pin:ColdPoolPins)if(!std::strcmp(pin.name,name))return base+Rva(pin,s.steam);throw Failure{Code::WrongBuild};};
   const auto readPointer=[&](const void* at){void* value=nullptr;Need(Memory(at,sizeof(value)));std::memcpy(&value,at,sizeof(value));return value;};
   const auto rip=[&](const unsigned char* instruction){Need(Memory(instruction,7,true));std::int32_t displacement=0;std::memcpy(&displacement,instruction+3,4);return const_cast<unsigned char*>(instruction)+7+displacement;};
   // The pinned native Global bootstrap and struct factory name these exact
   // process prototypes. No arbitrary nativekind29 object is made shareable.
-  auto* structPrototype=readPointer(rip(base+(s.steam?0x2321d78:0x22f1668)));
+  auto* structPrototype=readPointer(rip(base+(s.steam?0x23911e8:0x2393838)));
   auto* functionPrototype=readPointer(rip(native("structPrototypeFactory")+0xbf));
   auto* scriptPrototype=readPointer(rip(native("functionPrototypeGetter")+4));
   // WeakRef's pinned native initializer installs this exact engine Object
@@ -1002,8 +1002,8 @@ FullCreateProbeResult NativeFieldContext::ProbeCreateAtTitle(
   // The main audio bus is a readonly engine-managed process singleton. Its
   // exact canonical identity is shared; no other AudioBus object is admitted.
   RValue mainAudioBus;Need(AurieSuccess(engine.GetBuiltin("audio_bus_main",nullptr,NULL_INDEX,mainAudioBus)),Code::WrongBuild);
-  const auto audioSingletonSlot=base+(s.steam?0x38edd80u:0x38a9d00u);
-  const auto audioVtable=base+(s.steam?0x2cd3098u:0x2c9a958u);
+  const auto audioSingletonSlot=base+(s.steam?0x3980250u:0x39840a0u);
+  const auto audioVtable=base+(s.steam?0x2d4f8b8u:0x2d52938u);
   const auto isMainAudioBus=[&](const RValue& value){
    if(value.m_Kind!=VALUE_OBJECT||!value.m_Pointer||!Memory(value.m_Pointer,0x84))return false;
    unsigned nativeClass=0;int busId=-1;std::memcpy(&nativeClass,static_cast<unsigned char*>(value.m_Pointer)+0x74,4);std::memcpy(&busId,static_cast<unsigned char*>(value.m_Pointer)+0x80,4);
@@ -1077,7 +1077,7 @@ FullCreateProbeResult NativeFieldContext::ProbeCreateAtTitle(
   void* aliveRoutine=nullptr;Need(AurieSuccess(engine.GetNamedRoutinePointer("weak_ref_alive",&aliveRoutine))&&aliveRoutine==native("weakRefAlive"),Code::WrongBuild);
   auto pool=own(Object(real),"__catspeakAllocPool");const auto poolSize=copies.ArraySize(pool);Need(poolSize<=16384);
   std::array<unsigned,4> types{};unsigned live=0,dead=0,unknown=0,shown=0;std::map<int,unsigned> dsKinds;std::string shapes;
-  const auto weakVtable=base+(s.steam?0x2be3d58u:0x2bab618u);
+  const auto weakVtable=base+(s.steam?0x2c60578u:0x2c635f8u);
   const auto weakAccessor=[&](const RValue& weak){Need(objectKind(weak)==6&&Memory(weak.m_Pointer,0x88)&&readPointer(weak.m_Pointer)==weakVtable
      &&readPointer(static_cast<unsigned char*>(weak.m_Pointer)+0x20)==weakPrototype);
    const auto property=own(weak,"ref");Need(objectKind(property)==4&&readPointer(property.m_Pointer)==expectedVtable&&readPointer(static_cast<unsigned char*>(property.m_Pointer)+8));

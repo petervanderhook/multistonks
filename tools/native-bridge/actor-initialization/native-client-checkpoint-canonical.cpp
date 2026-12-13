@@ -29,16 +29,16 @@ void CodePin(const void* pointer,std::uint64_t rva,std::size_t size,const char* 
  if(digest){const auto actual=Hash({reinterpret_cast<const char*>(code),size});constexpr char hex[]="0123456789abcdef";for(std::size_t i=0;i<actual.size();++i)Need(digest[i*2]==hex[actual[i]>>4]&&digest[i*2+1]==hex[actual[i]&15],Code::NativePinRejected);}}
 void ScriptPin(YYTKInterface& e,const char* name,std::uint64_t rva,std::size_t size,const char* hash){void* ptr=nullptr;Need(AurieSuccess(e.GetNamedRoutinePointer(name,&ptr))&&detail::ScriptMetadataMatches(static_cast<const CScript*>(ptr),name),Code::NativePinRejected);const auto* script=static_cast<const CScript*>(ptr);CodePin(reinterpret_cast<const void*>(script->m_Functions->m_ScriptFunction),rva,size,hash);}
 void BuiltinPin(YYTKInterface& e,const char* name,std::uint64_t rva,std::size_t size=0,const char* hash=nullptr){void* p=nullptr;Need(AurieSuccess(e.GetNamedRoutinePointer(name,&p)),Code::NativePinRejected);CodePin(p,rva,size,hash);}
-void Pins(YYTKInterface& e,bool steam){const auto d=steam?0x30710u:0u;
- ScriptPin(e,"gml_Script_file_ini_std_Std_stringify",steam?0x777e40:0x7748b0,0x1a19,steam?"6106b554e97439562261d94d863d8e2ff8db205135b8be335c6968e3b82f2223":"f6fe83d99e412869bb8d77fea4635ae08026ece03679876dd1f2036e582f8a77");
- ScriptPin(e,"gml_Script_file_ini_std_Std_parseFloat",steam?0x779860:0x7762d0,0x13a4,steam?"4ac46fe953f8ee8f48b6eaeca147b7e42cad0f0b6fe653ccb57f6e382fbe8351":"b51deb9e459f07ff3729482524167dfb55e30188df8262c7e277bfeef6e8689d");
- BuiltinPin(e,"real",0x230ee10+d,0x3b,"2277179a22b0a6813bcb6b66855abc612101681530dab82f4f4bb7ed5236792c");
- BuiltinPin(e,"is_real",0x230d740+d,0x21,"aa8217704555566b1ed6df5a7b56c422ff256741819035f674f1fbb7ce1ecfbe");
- BuiltinPin(e,"string_format",0x23105b0+d,0x109,steam?"6b0b975c05eb702abf37452a88a9309960532bb2db3b6321c504bf23922fcf40":"b76027374543b5aeea246210432262493bc1224e686ae7d73403b9f28ab419af");
- BuiltinPin(e,"json_parse",0x23526c0+d,0x2b4,steam?"15f427b55b3b1b10fb56db17c3dc41d81b2dde0cf3f91cdf5ba9dc91920c2cc9":"4a1478ba1882c537c2fb0c2e38f5838e540f5539cd22294b7db71691bbba872c");
+void Pins(YYTKInterface& e,bool steam){const auto d=steam?0x2650u:0u;
+ ScriptPin(e,"gml_Script_file_ini_std_Std_stringify",steam?0x77ad10:0x77b630,0x1a19,steam?"7bc06c19a66677c5a535d07d254894bbc1f685e017164ea6fdab829543fb9926":"d1bb1ae41dabea6b85bd3ac955a90e3c591a80ffa643f14081f1e0419be0a425");
+ ScriptPin(e,"gml_Script_file_ini_std_Std_parseFloat",steam?0x77c730:0x77d050,0x13a4,steam?"11452720a80a3cf52692e0b5c76b381b4ee325046186a7b4c1d2d05865785507":"65604eacccf385bde8bebd779d50ce63e298d604ec0b1d77c7d024d28d2f6895");
+ BuiltinPin(e,"real",0x23b0fe0-d,0x3b,"2277179a22b0a6813bcb6b66855abc612101681530dab82f4f4bb7ed5236792c");
+ BuiltinPin(e,"is_real",0x23af910-d,0x21,"aa8217704555566b1ed6df5a7b56c422ff256741819035f674f1fbb7ce1ecfbe");
+ BuiltinPin(e,"string_format",0x23b2780-d,0x109,steam?"4f6cdd5ce048b8e57a5f21e95ef70d5e901c79ca25ef744d24835eff389d5158":"19641924d627813ed76c9334d330c4da91d0e9f8a2cd0d6c0e2b531b786d89a7");
+ BuiltinPin(e,"json_parse",0x23f4890-d,0x2b4,steam?"d2cf0007dd446d7413be1b0ebb2f8c2b3a9ce96c8c661934ef48d9629fe69bed":"992246b3fcbac38cca44d5bdad50f62538e3f30cf453bb22dddfed737361a857");
  // Full wrapper (including its final tail jump), not a truncated prefix.
- BuiltinPin(e,"json_stringify",0x2352980+d,0xc3,steam?"e08a66364a3cb3596851581a0ab68727dc6535d65e7bb6ba78ac2fe7b7cda497":"19eae6a733c7aba8ac095174faad9b8bcd1d01b1ac3106c4d994f19df8d7c00e");
- BuiltinPin(e,"string",0x230f010+d);BuiltinPin(e,"string_byte_length",0x230f0a0+d);BuiltinPin(e,"array_create",0x2307940+d);
+ BuiltinPin(e,"json_stringify",0x23f4b50-d,0xc3,steam?"64a3cf2a2604af2268422398449b5dd29affcc082a7eb7f267b1cc8d5c36d2c6":"c9573a2c1380e52009e69dc9d5b4184cddcb1c5bed3bc9aea09f6b7553ec5a83");
+ BuiltinPin(e,"string",0x23b11e0-d);BuiltinPin(e,"string_byte_length",0x23b1270-d);BuiltinPin(e,"array_create",0x23a9b10-d);
 }
 cc::Number Ini(YYTKInterface& e,CInstance* global,const cc::Number& number){const auto owned=Owned(number);RValue text;Need(AurieSuccess(e.CallGameScriptEx(text,"gml_Script_file_ini_std_Std_stringify",global,global,{owned})),Code::NativeConversionFailed);Text(e,text);
  RValue parsed;Need(AurieSuccess(e.CallGameScriptEx(parsed,"gml_Script_file_ini_std_Std_parseFloat",global,global,{text})),Code::NativeConversionFailed);Need(parsed.m_Kind==VALUE_REAL,Code::NativeConversionFailed);return Detached(parsed);}

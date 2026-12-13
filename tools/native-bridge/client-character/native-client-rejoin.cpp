@@ -30,21 +30,21 @@ bool Same(const clientcharacter::JoinWorld& a,const game::JoinBootstrap& b){cons
 bool Memory(const void* p,std::size_t size){auto at=reinterpret_cast<std::uintptr_t>(p);if(!at||size>std::numeric_limits<std::uintptr_t>::max()-at)return false;const auto end=at+size;while(at<end){MEMORY_BASIC_INFORMATION m{};if(!VirtualQuery(reinterpret_cast<const void*>(at),&m,sizeof(m))||m.State!=MEM_COMMIT||(m.Protect&(PAGE_NOACCESS|PAGE_GUARD)))return false;const auto start=reinterpret_cast<std::uintptr_t>(m.BaseAddress);if(start>at||m.RegionSize>std::numeric_limits<std::uintptr_t>::max()-start||start+m.RegionSize<=at)return false;at=std::min(start+m.RegionSize,end);}return true;}
 bool ScriptName(const char* p,const char* shortName){const auto full="gml_Script_"+std::string(shortName);return (Memory(p,std::strlen(shortName)+1)&&!std::strcmp(p,shortName))||(Memory(p,full.size()+1)&&!std::strcmp(p,full.c_str()));}
 struct Pin {const char* name;unsigned gog,steam,size;const char* gh;const char* sh;};
-constexpr Pin Get{"savedb_get",0xc9d8a0,0xcae970,0x27d,"a35276d06c0babaa35448b8c63eb1f0ff850d053745d3c8a042d23fd702fa5c5","420785b4417b14e197bd0ecfbb6cbb9a80e0263f18c2c9ade6ae4eab09de7bfa"};
-constexpr Pin Latest{"savedb_slot_get_latest_info",0xcb0320,0xcc13f0,0x257,"a19655add162756b25ae340819abcd6cbf4c3a93d286219852b94e3bed644dd2","cfc0c154692549fdc7b5ee3a5949268c3d7509d8242d2c4e56099704de55e8e0"};
-constexpr Pin GetAll{"savedb_slot_get_all_subsaves",0xcb1720,0xcc27f0,0x4b32,"25e0de22ce681d3bc7a49d43ea90649dc40ba28e3f094cf1efb9e2f0cc4129d8","25a1e68ffead101625cead02ee50b74534a975cc27e962bc56881b75526fc680"};
-constexpr Pin Target{"savedb_slot_click_load_target",0xcb6260,0xcc7330,0x358,"81d5da3912f87c6a9ac8c38f5a7d95000bc6dbad6042745fe1d8ae6f8bd75091","51df0a82d358c80871f91f3510de68d21906a3e72e8161cb7b1cf4fb710d330f"};
-constexpr Pin Filepath{"savedb_slot_get_filepath",0xca02a0,0xcb1370,0x776,"abd5af5e73a9f5bdc4f430dfbe94c5c9f8c20f54ca3f8a89ef9ea4956d689d37","a4303ee49aea397f1421d14a7636d1ace018d5c072b2c35bb871226916d668b1"};
-constexpr Pin Launch{"loadstart",0x973640,0x980c20,0x40e,"b285c6fd4fea43ea347b895ee41090e7d698947f042d3c7e8280313b16666044","294f18f5af2da43c2b56b83952aa526f5940b7107570ee2358d8ceca7cec142a"};
-constexpr Pin Create{"instance_create",0x9034f0,0x910ad0,0x2f0,"b8e3b4f7270c939f5630c1048e2115030fc76e71ebe4a42ab174a2f0c85ffc45","ecb445eee5657818743cdbfd86e8cb2007634076a524987e3979842db9736c9e"};
+constexpr Pin Get{"savedb_get",0xcc0790,0xcc0410,0x27d,"0fc0c7ca7f46e649774bf0872f6c52479bdd4f4bd99444c7b8b6f4145659dc13","87c5aabf2f9dd9c9e018c81691e229bdee9c207bd00a011bf588cb9342dd7f50"};
+constexpr Pin Latest{"savedb_slot_get_latest_info",0xcd3210,0xcd2e90,0x257,"45933ac3c9fa5bce01cc5dddee4a791fb876de055da184017ab3de823330098c","a3f454455e4027f6246e29303efdaaa012d6a6be0da3d64a3aa1471852ba7afa"};
+constexpr Pin GetAll{"savedb_slot_get_all_subsaves",0xcd4610,0xcd4290,0x4b32,"c3be817eb33d9b19fa607fb75be49212809b6f6aecdd8c9cb2123d37a869e580","75acbc98a54efac19ade809c4866abf8d1cec57bedde068df423e5c46a84c811"};
+constexpr Pin Target{"savedb_slot_click_load_target",0xcd9150,0xcd8dd0,0x358,"dd8f40d0be2714ef5895db4191a1b4073880b1a7f6545aab35aa263baaef83ad","06050eef9fd054a4421dda3bdcc17470fdaffef39f183f65545ec4f1020b5718"};
+constexpr Pin Filepath{"savedb_slot_get_filepath",0xcc3190,0xcc2e10,0x776,"936c9360708583e69fda3139c9fc9d7d8c7471905f54c1ab0d1b609f288b93b7","700ca4105aecd78cf02d07ca21e0bb3d706a72c4de0209e02147689a2c295773"};
+constexpr Pin Launch{"loadstart",0x984ee0,0x9845c0,0x40e,"4ec98718e21617e83e8dd7c2b80ae86ddc71c16ba3862f61a658e04aa36418a0","45674274501b71d1461b974c5f5581c718fa8f9599172474645fea303b047458"};
+constexpr Pin Create{"instance_create",0x9142c0,0x9139a0,0x2f0,"a910e1684f46b18ee6b51f76deb632a9b101a02c3d579592678f6e91ae34040e","6685f38151ded951ccc785a1d5464ac1335c222acc90d001fb3236cd24735159"};
 using ReconstructionEvent=detail::ReconstructionEvent;
 bool ReconstructionBoundary(CCode* code,bool steam,ReconstructionEvent which){
  const char* name=which==ReconstructionEvent::Step?"gml_Object_o_control_Step_0":which==ReconstructionEvent::Settlement?"gml_Object_o_control_Other_10":"gml_Object_o_control_Alarm_1";
- const auto rva=which==ReconstructionEvent::Step?(steam?0x1c36c60:0x1c03ac0):which==ReconstructionEvent::Settlement?(steam?0x1c50a80:0x1c1d8e0):(steam?0x1c1c940:0x1be97a0);
- const std::size_t size=which==ReconstructionEvent::Step?0x6976:which==ReconstructionEvent::Settlement?(steam?0x1a9344:0x1a9b04):76432;
- const char* expected=which==ReconstructionEvent::Step?(steam?"31fff14ee9b9cdec65258b99779df54e3caec41082207950b864969d6b162663":"da1d32436704a36a1c2095bca840ecd89660b299cf1c90bf8e39256ea225955e")
-  :which==ReconstructionEvent::Settlement?(steam?"baadb50a38c2e633564473352c48782774badf40329866f72cacc6a6a6e20168":"85cbea458f4544e330fbe32a5ab6c2c6b80a16d2e0a883c2f75afb6cd6805fc5")
-  :(steam?"75dab6595bb22173d19fa0b82a57697f8e2eb6db1e43cc1f93a6c343acf2de8b":"f2dd6f20dcccd8bcab0b51f059adf0791f39026be89a24f42124adf35684a717");
+ const auto rva=which==ReconstructionEvent::Step?(steam?0x1ca7530:0x1ca78b0):which==ReconstructionEvent::Settlement?(steam?0x1cc1350:0x1cc16d0):(steam?0x1c8d210:0x1c8d590);
+ const std::size_t size=which==ReconstructionEvent::Step?0x6976:which==ReconstructionEvent::Settlement?(steam?0x1a9650:0x1a9650):76432;
+ const char* expected=which==ReconstructionEvent::Step?(steam?"b2a8fe0a19ba0c26aa49f55e360ad4fb055aef00629480fc0c63833d37ac2e7d":"8c534e1581be12c6a60b3db34b683d9694ea87452a2fc1c2de8a43767c1357d8")
+  :which==ReconstructionEvent::Settlement?(steam?"7445bbd72b49c106d9b12a28644300199c7f88f4e08d5ec8ccd3d7cd7a73b40c":"c363bd23202ccdf0e2ad8757b30bf4e462841e81dd1dc502b5f3255a660dae0f")
+  :(steam?"1f698fa7f828adfad52eff9e5eabcdd6470923a05a4f827b74470ad2c4e86db1":"f335ed2308108a1df03be7212af18ab0529e30a466b6fb1241f82745a6fe9a4a");
  if(!Memory(code,sizeof(*code))||!Memory(code->m_Functions,sizeof(YYGMLFuncs)))return false;
  const auto text=code->GetName();auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));auto* entry=base+rva;MEMORY_BASIC_INFORMATION m{};
  if(!base||!Memory(text,std::strlen(name)+1)||std::strcmp(text,name)||reinterpret_cast<void*>(code->m_Functions->m_CodeFunction)!=entry||!Memory(entry,size)
@@ -229,7 +229,7 @@ struct NativeClientRejoin::Impl {
   if(!Thread()||phase!=Phase::Loading||loadConsumed||!Affinity()||!local||actual!=path)return false;
   At("checkpoint_load_generation_and_inventory");Need(loaded&&GenerationMatches()&&InventoryMatches()&&Text(Global("current_save_slot"))==local->context.slotKey);
   std::int64_t id=-1;Need(Control(&id).has_value());
-  Need(loaded->ObserveNativeLoad(loadLease,steam?0x97ee00u:0x971820u,actual,id)==clientcheckpointload::Code::LoadBound);
+  Need(loaded->ObserveNativeLoad(loadLease,steam?0x9827a0u:0x9830c0u,actual,id)==clientcheckpointload::Code::LoadBound);
   controller=id;loadConsumed=true;return true;
  }catch(...){Reject();return false;}}
  void ObserveTradedAfterSaveLoad(std::int64_t actual){try{

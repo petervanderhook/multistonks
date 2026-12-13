@@ -92,11 +92,11 @@ struct Build {
     std::size_t speedPolicyCount;
 };
 constexpr Build builds[] = {
-    {"Steam", "0.11.0.4", "7eb6fddcf9d39e18863faeff617a17cbfb50c6550e6080f9f818ea657cba90f8",
-     "e2a4a9eca706c5894617b744917ac27d9edbeb25137beda3491b93a3fc1ff634", 0x1c395ef, 0x8cbdd9,
+    {"Steam", "0.11.0.5", "4b14f420f830496721ad0917dca1ec4b93643e78f46f997d6678162feeebf212",
+     "c49e7e5ca96d6f7331489cccd64b5a2468c37d0e9587b550cf599d333438b534", 0x1ca9ebf, 0x8ceca9,
      stonks::native_patches::steamSpeed.data(),stonks::native_patches::steamSpeed.size()},
-    {"GOG", "0.11.0.3", "c5801386e0d75292227396e667cba3cf4bf93e079eaa835558452ce7315e2159",
-     "c1b71a7c06cb69a9d6ebaf586264e4158a46f9290c630ed5460c143f1c058580", 0x1c0644f, 0x8be7f9,
+    {"GOG", "0.11.0.5", "e41f8261a3edc5821703112879ceb0bcead339c55761c5a71b290dabc9bb8dd0",
+     "98d933535152646252cf89a884b5763862ad5afc98b113b1cd69b072bf7d5df0", 0x1caa23f, 0x8cf5c9,
      stonks::native_patches::gogSpeed.data(),stonks::native_patches::gogSpeed.size()}
 };
 YYTKInterface* engine = nullptr;
@@ -996,7 +996,7 @@ bool HandleControllerLifecycleGate(EngineCodeEvent& event) noexcept {try{
                 ++gate.retainedGuestDaysDenied;gate.failed=true;event.Override(true);
                 Log("retained_guest_world_day_denied original_calls=0 whole_actor_ready=0");return true;
             }
-            const auto expected=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+(currentBuild==&builds[0]?0x1c50a80u:0x1c1d8e0u);
+            const auto expected=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+(currentBuild==&builds[0]?0x1cc1350u:0x1cc16d0u);
             if(!code->m_Functions||reinterpret_cast<void*>(code->m_Functions->m_CodeFunction)!=expected){gate.failed=true;if(!event.CalledOriginal())event.Override(true);return true;}}
         try{if(!event.CalledOriginal())event.Call();
             if(name&&std::strcmp(name,"gml_Object_o_control_Other_10")==0){++gate.retainedWorldSettlements;
@@ -1207,7 +1207,7 @@ bool HandleControllerLifecycleGate(EngineCodeEvent& event) noexcept {try{
         &&actual!=gate.ids[0]&&actual!=gate.ids[1]
         &&observedName&&std::strcmp(observedName,"gml_Object_o_control_PreCreate_0")==0){
         const auto expected=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))
-            +(currentBuild==&builds[0]?0x1fa7cf0u:0x1f75310u);
+            +(currentBuild==&builds[0]?0x2018af0u:0x2018e70u);
         if(event.CalledOriginal()||gate.Current().fullPreCreateCalls||gate.Current().fullCreateId>=0||!observed->m_Functions
             ||reinterpret_cast<std::uintptr_t>(observed->m_Functions->m_CodeFunction)!=expected)throw 1;
         gate.Current().fullCreateId=actual;anchor();gate.fullCreateOnStack=true;
@@ -2677,7 +2677,7 @@ void ObserveCapturedHostSettlement(CInstance* self,CCode* code) {
     if(!activeHostCaptureStep||!activeHostCaptureStep->armed)return;
     auto& step=*activeHostCaptureStep;
     const auto expected=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))
-        +(currentBuild==&builds[0]?0x1c50a80u:0x1c1d8e0u);
+        +(currentBuild==&builds[0]?0x1cc1350u:0x1cc16d0u);
     if(self!=step.self||!code||!code->m_Functions
         ||reinterpret_cast<std::uintptr_t>(code->m_Functions->m_CodeFunction)!=expected
         ||step.normalSettlements==UINT64_MAX){step.normalSettlements=UINT64_MAX;return;}
@@ -3544,8 +3544,8 @@ bool HandleNativeClientDayEvent(EngineCodeEvent& event) {
     auto* self=std::get<0>(event.Arguments());const auto local=CurrentLocalCharacter();
     if(!nativeSession||nativeSession->Hosting()||!local||local->controller!=LocalControllerId(self))return false;
     const auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
-    const auto expected=base+(step?(currentBuild==&builds[0]?0x1c36c60u:0x1c03ac0u)
-        :(currentBuild==&builds[0]?0x1c50a80u:0x1c1d8e0u));
+    const auto expected=base+(step?(currentBuild==&builds[0]?0x1ca7530u:0x1ca78b0u)
+        :(currentBuild==&builds[0]?0x1cc1350u:0x1cc16d0u));
     const bool pinned=code->m_Functions&&reinterpret_cast<const void*>(code->m_Functions->m_CodeFunction)==expected;
     if(!day.active){
         if(step&&pinned&&!event.CalledOriginal()){
@@ -4755,7 +4755,7 @@ bool ObserveDisposableMenuRules(EngineCodeEvent& event) noexcept {try{
     auto* code=std::get<2>(event.Arguments());const auto* name=code?code->GetName():nullptr;
     if(!name||std::strcmp(name,"gml_Object_o_pc_menu_Step_2")!=0)return false;
     const auto expected=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))
-        +(currentBuild==&builds[0]?0x21058b0u:0x20d51a0u);
+        +(currentBuild==&builds[0]?0x21769e0u:0x2179030u);
     if(event.CalledOriginal()||!code->m_Functions
         ||reinterpret_cast<std::uintptr_t>(code->m_Functions->m_CodeFunction)!=expected
         ||CurrentLocalCharacter()||(nativeHostOrigin&&nativeHostOrigin->CurrentBinding()))throw 1;

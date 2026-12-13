@@ -23,12 +23,12 @@ bool Bad(const AsyncFields& f){return (f.status&&std::isfinite(*f.status)&&*f.st
 bool Terminal(Code c){return c==Code::Failed||c==Code::Invalidated;}
 }
 std::optional<Pins> NativePins(hostopening::Edition edition)noexcept{
-    if(edition==hostopening::Edition::Steam)return Pins{0x876910,0xcdd430,0x87ac6c,0x87abc8,
-        0x1fd0dd0,0xcb8b70,0x1fd1de2,0xcba3d0,0x1fd1d96,
-        0xcafa10,0xcba100,0x1fd3ab4,0xcb0822,0x1c1c940,0xce77d9};
-    if(edition==hostopening::Edition::Gog)return Pins{0x869330,0xccc360,0x86d68c,0x86d5e8,
-        0x1f9f550,0xca7aa0,0x1fa0562,0xca9300,0x1fa0516,
-        0xc9e940,0xca9030,0x1fa2234,0xc9f752,0x1be97a0,0xcd6709};return {};
+    if(edition==hostopening::Edition::Steam)return Pins{0x8797e0,0xceef60,0x87db3c,0x87da98,
+        0x2041cd0,0xcca610,0x2042ce2,0xccbe70,0x2042c96,
+        0xcc14b0,0xccbba0,0x20449b4,0xcc22c2,0x1c8d210,0xcf9309};
+    if(edition==hostopening::Edition::Gog)return Pins{0x87a100,0xcef2e0,0x87e45c,0x87e3b8,
+        0x20431b0,0xcca990,0x20441c2,0xccc1f0,0x2044176,
+        0xcc1830,0xccbf20,0x2045e94,0xcc2642,0x1c8d590,0xcf9689};return {};
 }
 NativeSaveCheckpoint::NativeSaveCheckpoint(std::uint32_t thread)noexcept:thread_(thread){}
 Code NativeSaveCheckpoint::Accepted()noexcept{Count(facts_.acceptedEvents);return Code::Accepted;}
