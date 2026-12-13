@@ -290,16 +290,54 @@ public static partial class App {
   Need((string)metadata["executable"]==Exe(root)&&(string)metadata["executableSha256"]==state.executableSha256&&(string)metadata["localAppData"]==Path.Combine(profile,"l")&&(string)metadata["appData"]==Path.Combine(profile,"r"),"World save metadata does not match this installation.");
   // Only remember an existing, validated profile. The preference is never a path.
   if(state.selectedProfile!=world.id){state.selectedProfile=world.id; ReplaceState(root,state);}
-  var start=new ProcessStartInfo(Exe(root),"-inawindow") {UseShellExecute=false,WorkingDirectory=Game(root),CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-  start.EnvironmentVariables["LOCALAPPDATA"]=Path.Combine(profile,"l"); start.EnvironmentVariables["APPDATA"]=Path.Combine(profile,"r"); start.EnvironmentVariables.Remove("STONKS_DEV_TEST_NAMESPACE");
-  start.EnvironmentVariables["MULTISTONKS_PROFILE_NAME"]=world.name;
-  start.EnvironmentVariables["MULTISTONKS_HOST_CHANNEL"]=channel;
-  if(state.edition=="Steam") { start.EnvironmentVariables["SteamAppId"]="1539140"; start.EnvironmentVariables["SteamGameId"]="1539140"; }
-  using(var process=Process.Start(start)) {
-   // Drain immediately and stay alive. A pipe that nobody drains can block the
-   // native game's synchronous output during character creation/loading.
-   var stdout=process.StandardOutput.BaseStream.CopyToAsync(Stream.Null); var stderr=process.StandardError.BaseStream.CopyToAsync(Stream.Null); started(process.Id); process.WaitForExit(); Task.WaitAll(stdout,stderr); return process.ExitCode;
-  }
+  var env=new System.Collections.SortedList(Environment.GetEnvironmentVariables(),StringComparer.OrdinalIgnoreCase);
+  env["LOCALAPPDATA"]=Path.Combine(profile,"l"); env["APPDATA"]=Path.Combine(profile,"r"); env.Remove("STONKS_DEV_TEST_NAMESPACE");
+  env["MULTISTONKS_PROFILE_NAME"]=world.name;
+  env["MULTISTONKS_HOST_CHANNEL"]=channel;
+  if(state.edition=="Steam") { env["SteamAppId"]="1539140"; env["SteamGameId"]="1539140"; }
+  return StartGame(Exe(root),Game(root),env,started);
+ }
+
+ [StructLayout(LayoutKind.Sequential)]
+ struct StartupInfo {
+  public int size;
+  public IntPtr reserved,desktop,title;
+  public int x,y,width,height,columns,rows,fill,flags;
+  public short showWindow,reservedSize;
+  public IntPtr reservedData,input,output,error;
+ }
+ [StructLayout(LayoutKind.Sequential)]
+ struct ProcessInfo { public IntPtr process,thread; public int pid,tid; }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern bool CreateProcessW(string image,StringBuilder command,IntPtr processSecurity,IntPtr threadSecurity,
+  bool inheritHandles,uint flags,byte[] environment,string directory,ref StartupInfo startup,out ProcessInfo child);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr handle,out int code);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ static int StartGame(string image,string directory,System.Collections.SortedList env,Action<int> started) {
+  // Aurie calls AllocConsole after launch. .NET Framework ignores WindowStyle
+  // with UseShellExecute=false, so pass its initial visibility to Windows here.
+  const int STARTF_USESHOWWINDOW=1;
+  const short SW_HIDE=0;
+  const uint CREATE_UNICODE_ENVIRONMENT=0x400;
+  var startup=new StartupInfo{size=Marshal.SizeOf(typeof(StartupInfo))};
+  if((string)env["MULTISTONKS_DEBUG_CONSOLE"]!="1"){startup.flags=STARTF_USESHOWWINDOW; startup.showWindow=SW_HIDE;}
+  var block=new StringBuilder();
+  foreach(string key in env.Keys)
+   block.Append(key).Append('=').Append(env[key]).Append('\0');
+  var bytes=Encoding.Unicode.GetBytes(block.Append('\0').ToString());
+  var command=new StringBuilder("\""+image+"\" -inawindow");
+  ProcessInfo child;
+  if(!CreateProcessW(image,command,IntPtr.Zero,IntPtr.Zero,false,CREATE_UNICODE_ENVIRONMENT,bytes,directory,ref startup,out child))
+   throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+  CloseHandle(child.thread);
+  try {
+   started(child.pid);
+   int code;
+   if(WaitForSingleObject(child.process,uint.MaxValue)!=0||!GetExitCodeProcess(child.process,out code))
+    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   return code;
+  } finally { CloseHandle(child.process); }
  }
  static string DefaultRoot {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-01105");}}
  static bool SamePath(string a,string b){return String.Equals(Full(a),Full(b),StringComparison.OrdinalIgnoreCase);}
