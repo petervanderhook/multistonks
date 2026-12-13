@@ -2475,11 +2475,12 @@ open_vacation_fishing = fun () {
   if (is_undefined(notice)) { return false }
   multiplayer.irc_open = false
   multiplayer.players_open = false
+  multiplayer.forum_open = false
   multiplayer.decisions_open = false
   multiplayer.events_open = true
   multiplayer.events_category = notice.category
   multiplayer.events_selected = notice
-  multiplayer.events_page = 0
+  multiplayer.mail_start = undefined
   return true
 }
 
@@ -3071,7 +3072,7 @@ replace_host_information_notices = fun () {
         title: title,
         category: category,
         invitation: activity_offer or personal_invitation,
-        native_navigation: native_navigation,
+        native_navigation: native_navigation or activity_offer,
         acknowledgement: acknowledgement,
         amy: title == txt(218),
         stamp: news_timestamp(),
@@ -3144,17 +3145,24 @@ replace_host_information_notices = fun () {
       multiplayer.news_sequence = notice.id
       news_insert_history(notice)
       multiplayer.news_dirty = true
-      -- Navigation confirmations need visible choices immediately. Keep their
-      -- native companion/vehicle handler and deadline, with no world pause.
-      if (outing_confirmation) {
-        multiplayer.irc_open = false
-        multiplayer.players_open = false
-        multiplayer.decisions_open = false
+      -- Follow the phone handler's actual new question, even when it is
+      -- initialized several frames later. Never steal an unrelated headline.
+      let follow = false
+      if (!is_undefined(multiplayer.call_follow)) {
+        let call = multiplayer.call_follow
+        if (get_timer() > call.until_time) { multiplayer.call_follow = undefined }
+        else if (!phone_offer and (popup == call.popup or category == "Phone Calls"
+            or (is_struct(answer_bind) and variable_struct_exists(answer_bind, "caller")))) {
+          follow = true
+          multiplayer.call_follow = undefined
+        }
+      }
+      if (outing_confirmation or follow) {
+        if (follow) { notice.category = "Phone Calls" }
+        mail_open_inbox()
         multiplayer.events_open = true
-        multiplayer.events_category = "Events"
+        multiplayer.events_category = notice.category
         multiplayer.events_selected = notice
-        multiplayer.events_page = 0
-        write_probe("outing confirmation opened with visible choices")
       }
       write_probe("host information notice moved to live overlay: " + title)
       if (choice_offer) {
@@ -3559,6 +3567,84 @@ filtered_news = fun () {
     index -= 1
   }
   return items
+}
+
+mail_open_inbox = fun () {
+  multiplayer.decisions_open = false
+  multiplayer.players_open = false
+  multiplayer.irc_open = false
+  multiplayer.forum_open = false
+  multiplayer.events_category = "All"
+  multiplayer.call_follow = undefined
+  multiplayer.folder_start = 0
+  multiplayer.events_selected = undefined
+  multiplayer.mail_start = undefined
+}
+
+-- Folder rows are newest first. Keep a manual selection visible as rows
+-- arrive or expire. Without one, start at the oldest pending message.
+mail_select_current = fun (items) {
+  let count = array_length(items)
+  if (count == 0) {
+    multiplayer.events_selected = undefined
+    multiplayer.mail_start = 0
+    return
+  }
+  let index = count - 1
+  let explicit = false
+  if (multiplayer.events_category == "Expired") { index = 0 }
+  if (!is_undefined(multiplayer.events_selected)) {
+    let i = 0
+    while (i < count and items[i] != multiplayer.events_selected) { i += 1 }
+    if (i < count) {
+      explicit = true
+      index = i
+    }
+  }
+  multiplayer.events_selected = items[index]
+  if (!explicit or is_undefined(multiplayer.mail_start)) { multiplayer.mail_start = index }
+  multiplayer.mail_start = clamp(multiplayer.mail_start, 0, max(0, count - 6))
+}
+
+mail_pick_up = fun (notice) {
+  let object = asset_get_index("o_window_q")
+  let before = instance_number(object)
+  resolve_news_choice(notice, true)
+  if (notice.state != "answered") { return }
+  let popup = undefined
+  if (instance_number(object) > before) { popup = instance_find(object, before) }
+  mail_open_inbox()
+  multiplayer.events_open = true
+  multiplayer.events_category = "Phone Calls"
+  multiplayer.call_follow = { popup: popup, until_time: get_timer() + 3000000 }
+}
+
+-- Resolve the next decision by identity before the handler can change the
+-- inbox. New announcements must not take the reader away from the queue.
+mail_answer = fun (notice, yes) {
+  if (yes and notice.phone) {
+    mail_pick_up(notice)
+    return
+  }
+  let rows = mail_decisions()
+  let i = 0
+  while (i < array_length(rows) and rows[i] != notice) { i += 1 }
+  if (i >= array_length(rows)) { return }
+  resolve_news_choice(notice, yes)
+  if (!multiplayer.events_open or news_pending(notice)) { return }
+  let offset = 1
+  while (offset < array_length(rows)) {
+    let candidate = rows[(i + offset) % array_length(rows)]
+    if (news_pending(candidate)) {
+      multiplayer.decisions_open = false
+      multiplayer.events_category = "All"
+      multiplayer.folder_start = 0
+      multiplayer.events_selected = candidate
+      multiplayer.mail_start = undefined
+      return
+    }
+    offset += 1
+  }
 }
 
 news_ticker_excerpt = fun (text) {
@@ -4245,7 +4331,7 @@ news_restore_archive = fun (state) {
   multiplayer.event_history = []
   multiplayer.events_open = false
   multiplayer.events_selected = undefined
-  multiplayer.events_page = 0
+  multiplayer.mail_start = undefined
   multiplayer.events_category = "All"
   multiplayer.news_sequence = 0
   multiplayer.news_dirty = true
@@ -4418,6 +4504,9 @@ report_unconverted_news_choice = fun (popup) {
 }
 
 native_question_owns_input = fun () {
+  -- The meeting owns the floor through its speaking minigame and replies.
+  -- Keep the normal controller Step and host settlement running underneath.
+  if (instance_number(asset_get_index("o_meeting")) > 0) { return true }
   -- Preserve the no-flash initialization path for recognized notices. Only
   -- an initialized, unconverted question owns native input/presentation.
   -- This shared classifier reads metadata; it never executes callbacks.
@@ -4580,6 +4669,12 @@ mail_panel = fun (left, top, right, bottom, header) {
   draw_set_color(0)
 }
 
+mail_hover = fun (left, top, right, bottom) {
+  let desk = multiplayer.mail_layout
+  return !is_undefined(desk) and variable_struct_exists(desk, "mx")
+      and desk.mx >= left and desk.mx <= right and desk.my >= top and desk.my <= bottom
+}
+
 mail_button = fun (left, top, right, bottom, label, active, blue, ink) {
   let face = make_color_rgb(210, 210, 210)
   let color = ink
@@ -4587,7 +4682,14 @@ mail_button = fun (left, top, right, bottom, label, active, blue, ink) {
     face = blue
     color = 16777215
   }
+  let hover = mail_hover(left, top, right, bottom)
+  if (hover and !active) { face = make_color_rgb(245, 245, 255) }
   mail_box(left, top, right, bottom, face, active)
+  if (hover) {
+    draw_set_color(blue)
+    if (active) { draw_set_color(16777215) }
+    mail_rectangle(left + 1, top + 1, right - 1, bottom - 1, true)
+  }
   draw_set_color(color)
   let text = mail_fit(label, right - left - 4)
   mail_text(floor((left + right - string_width(text)) / 2), floor((top + bottom - 12) / 2), text)
@@ -4638,6 +4740,8 @@ mail_tab = fun (x, y, width, label, icon, active, hover, blue, ink) {
 irc_reset = fun () {
   multiplayer.irc_open = false
   multiplayer.irc_rows = []
+  multiplayer.irc_cache = undefined
+  multiplayer.irc_limit = 0
   multiplayer.irc_after = 0
   multiplayer.irc_draft = ""
   multiplayer.irc_sending = false
@@ -4655,11 +4759,13 @@ irc_receive = fun (lines) {
         or !is_real(line.minute) or line.minute < 0 or line.minute >= 1440 or floor(line.minute) != line.minute
         or !is_string(line.name) or string_byte_length(line.name) > 96
         or !is_string(line.text) or string_byte_length(line.text) > 72) { return }
+    if (variable_struct_exists(line, "year") and (!mp_setup_index_valid(line.year, 9999)
+        or !mp_setup_index_valid(line.month, 12) or line.month == 0
+        or !mp_setup_index_valid(line.day, 31) or line.day == 0)) { return }
     if (line.id > multiplayer.irc_after) {
       array_push(multiplayer.irc_rows, line)
       multiplayer.irc_after = line.id
       if (array_length(multiplayer.irc_rows) > 32) { array_delete(multiplayer.irc_rows, 0, 1) }
-      if (multiplayer.irc_scroll > 0) { multiplayer.irc_scroll += 1 }
     }
     i += 1
   }
@@ -4678,7 +4784,7 @@ irc_keyboard = fun () {
   if (!multiplayer.events_open or !multiplayer.irc_open or native_question_owns_input()) { return }
   if (keyboard_check_pressed(vk_escape)) {
     keyboard_clear(vk_escape)
-    multiplayer.irc_open = false
+    mail_open_inbox()
     return
   }
   if (keyboard_check_pressed(vk_enter)) {
@@ -4713,10 +4819,12 @@ irc_keyboard = fun () {
 
 irc_click = fun (x, y) {
   if (x >= 432 and x <= 493 and y >= 225 and y <= 242) { irc_send() }
-  if (y >= 65 and y <= 79) {
-    if (x >= 433 and x <= 459) { multiplayer.irc_scroll += 5 }
-    if (x >= 465 and x <= 492) { multiplayer.irc_scroll = max(0, multiplayer.irc_scroll - 5) }
-  }
+}
+
+irc_year_color = fun (year) {
+  let colors = [make_color_rgb(169, 25, 37), make_color_rgb(172, 71, 0), make_color_rgb(128, 102, 0),
+      make_color_rgb(0, 111, 44), make_color_rgb(0, 76, 179), make_color_rgb(62, 40, 152), make_color_rgb(140, 26, 144)]
+  return colors[((year - 1980) % 7 + 7) % 7]
 }
 
 irc_color = fun (slot) {
@@ -4726,72 +4834,388 @@ irc_color = fun (slot) {
   return colors[(slot - 1) % 8]
 }
 
+-- Measure and draw in the same native pixels. Scaling a bitmap font by
+-- fractional desktop factors dropped strokes on some display sizes.
+mail_text_y = fun (top, bottom) {
+  let first = mail_y(top)
+  return first + floor((mail_y(bottom) - first + 1 - string_height("Ag")) / 2)
+}
+
+irc_wrap = fun (text, first_width, width) {
+  let parts = []
+  let available = first_width
+  while (string_length(text) > 0) {
+    let count = string_length(text)
+    if (string_width(text) > available) {
+      let low = 0
+      let high = count
+      while (low < high) {
+        let mid = ceil((low + high) / 2)
+        if (string_width(string_copy(text, 1, mid)) <= available) {
+          low = mid
+        } else {
+          high = mid - 1
+        }
+      }
+      count = low
+      let space = count
+      while (space > 0 and string_char_at(text, space) != " ") { space -= 1 }
+      if (space > 0) {
+        count = space
+      } else if (available < width and string_width(string_split(text, " ")[0]) <= width) {
+        -- A word fits the continuation line intact. Leave it off the header.
+        count = 0
+      }
+      if (available == width) { count = max(1, count) }
+    }
+    array_push(parts, string_copy(text, 1, count))
+    text = string_copy(text, count + 1, string_length(text) - count)
+    available = width
+  }
+  return parts
+}
+
+irc_transcript = fun (width) {
+  let cache = multiplayer.irc_cache
+  let font = draw_get_font()
+  if (!is_undefined(cache) and cache.width == width and cache.font == font
+      and cache.after == multiplayer.irc_after) { return cache.lines }
+  let lines = []
+  let i = 0
+  while (i < array_length(multiplayer.irc_rows)) {
+    let row = multiplayer.irc_rows[i]
+    let stamp = "--/--"
+    let year = 1980
+    if (variable_struct_exists(row, "year")) {
+      year = row.year
+      let dd = string(row.day)
+      let mm = string(row.month)
+      if (row.day < 10) { dd = "0" + dd }
+      if (row.month < 10) { mm = "0" + mm }
+      stamp = dd + "/" + mm
+    }
+    let name_x = string_width(stamp) + 17
+    let prefix = "<" + string(row.slot) + " "
+    let tag = prefix + mail_fit(row.name, width - name_x - string_width(prefix + ">") - 6) + ">"
+    let body_x = name_x + string_width(tag) + 6
+    let parts = irc_wrap(row.text, width - body_x, width - name_x)
+    let j = 0
+    while (j < array_length(parts)) {
+      array_push(lines, { first: j == 0, stamp: stamp, year: year, slot: row.slot, tag: tag,
+          name_x: name_x, body_x: body_x, text: parts[j] })
+      body_x = name_x
+      j += 1
+    }
+    if (multiplayer.irc_scroll > 0 and !is_undefined(cache) and row.id > cache.after) {
+      multiplayer.irc_scroll += array_length(parts)
+    }
+    i += 1
+  }
+  multiplayer.irc_cache = { width: width, font: font, after: multiplayer.irc_after, lines: lines }
+  return lines
+}
+
+-- One window of eight rows, keyed by real player slots. Moving the
+-- viewport never reassigns actions until new rows have arrived.
+mail_scroll = fun (x, y, delta) {
+  if (y < 63 or y > 245 or x < 15 or x > 497) { return }
+  if (!multiplayer.players_open and !multiplayer.irc_open and !multiplayer.forum_open) {
+    if (multiplayer.decisions_open) {
+      let last = max(0, ceil(array_length(mail_decisions()) / 5) - 1)
+      multiplayer.decision_page = clamp(multiplayer.decision_page + delta, 0, last)
+      multiplayer.decision_rows = []
+    } else if (x <= 160 and y <= 137) {
+      multiplayer.folder_start = clamp(multiplayer.folder_start + delta, 0, array_length(news_categories()) - 5)
+    } else if (x <= 160 and y >= 140) {
+      let items = filtered_news()
+      let last = max(0, array_length(items) - 6)
+      multiplayer.mail_start = clamp(multiplayer.mail_start + delta, 0, last)
+    } else if (x >= 164 and !is_undefined(multiplayer.events_selected)) {
+      let notice = multiplayer.events_selected
+      if (variable_struct_exists(notice, "page_count")) {
+        notice.page = clamp(notice.page + delta, 0, max(0, notice.page_count - 1))
+      }
+    }
+    return
+  }
+  if (multiplayer.irc_open and x >= 121) {
+    multiplayer.irc_scroll = clamp(multiplayer.irc_scroll - delta * 2, 0, multiplayer.irc_limit)
+    return
+  }
+  if (multiplayer.player_busy) { return }
+  if (multiplayer.players_open or multiplayer.irc_open) {
+    let last = max(0, multiplayer.player_total - 8)
+    multiplayer.player_start = clamp(multiplayer.player_start + delta, 0, last)
+  } else { return }
+  multiplayer.player_next = 0
+}
+
+mail_scroll_track = fun (x, top, bottom, offset, total, blue, visible) {
+  if (total <= visible) { return }
+  let size = max(7, floor((bottom - top) * visible / total))
+  let y = top + round((bottom - top - size) * offset / (total - visible))
+  draw_set_color(make_color_rgb(199, 199, 199))
+  mail_rectangle(x, top, x + 3, bottom, false)
+  draw_set_color(blue)
+  mail_rectangle(x, y, x + 3, y + size, false)
+}
+
+player_medal = fun (slot) {
+  let best = 4
+  let i = 0
+  while (i < array_length(multiplayer.medals)) {
+    if (multiplayer.medals[i] == slot) { best = min(best, 1 + i % 3) }
+    i += 1
+  }
+  return best
+}
+
+-- A ribbon and stepped metal disk at native resolution, independent of
+-- bitmap-font coverage. Leave one consistent gutter in the chat transcript.
+draw_medal = fun (x, y, place) {
+  if (place < 1 or place > 3) { return }
+  let metal = make_color_rgb(243, 190, 33)
+  if (place == 2) { metal = make_color_rgb(189, 202, 218) }
+  if (place == 3) { metal = make_color_rgb(202, 115, 65) }
+  draw_set_color(make_color_rgb(154, 32, 48))
+  draw_rectangle(x, y, x + 2, y + 3, false)
+  draw_rectangle(x + 5, y, x + 7, y + 3, false)
+  draw_set_color(make_color_rgb(46, 37, 52))
+  draw_rectangle(x + 1, y + 3, x + 6, y + 10, false)
+  draw_rectangle(x, y + 4, x + 7, y + 9, false)
+  draw_set_color(metal)
+  draw_rectangle(x + 2, y + 4, x + 5, y + 9, false)
+  draw_rectangle(x + 1, y + 5, x + 6, y + 8, false)
+  draw_set_color(16777215)
+  draw_line(x + 2, y + 5, x + 3, y + 5)
+}
+
+forum_reset = fun () {
+  multiplayer.leaders = []
+  multiplayer.focus_slot = 0
+  multiplayer.worth_age = 0
+  multiplayer.worth_series = undefined
+}
+
+forum_click = fun (x, y) {
+  if (x < 19 or x >= 494) { return }
+  if (y >= 65 and y <= 79) {
+    let board = 1 + floor((x - 19) / 95)
+    if (multiplayer.board == board) { return }
+    multiplayer.board = board
+    forum_reset()
+  } else if (multiplayer.board == 5 and y >= 83 and y < 143) {
+    let index = floor((y - 83) / 20)
+    if (index >= array_length(multiplayer.leaders)) { return }
+    multiplayer.focus_slot = multiplayer.leaders[index].slot
+    multiplayer.worth_age = 0
+    multiplayer.worth_series = undefined
+  } else { return }
+  if (!multiplayer.player_busy) { multiplayer.player_next = 0 }
+}
+
+-- Store by absolute day so a rollover while paging never shifts an old
+-- quote into a new day. Non-reporting days are gaps, never zero balances.
+forum_history = fun (reply) {
+  if (!mp_setup_index_valid(reply.day, 4000000) or !mp_setup_index_valid(reply.age, 364)
+      or !is_array(reply.history) or array_length(reply.history) > min(96, 365 - reply.age)) { return }
+  let target = undefined
+  let i = 0
+  while (i < array_length(reply.leaders)) {
+    if (reply.leaders[i].slot == reply.focus) { target = reply.leaders[i] }
+    i += 1
+  }
+  if (is_undefined(target)) { return }
+  if (multiplayer.focus_slot != 0 and multiplayer.focus_slot != reply.focus) {
+    i = 0
+    while (i < array_length(reply.leaders)) {
+      if (reply.leaders[i].slot == multiplayer.focus_slot) { return }
+      i += 1
+    }
+  }
+  let series = multiplayer.worth_series
+  if (is_undefined(series) or series.slot != reply.focus or series.name != target.name or reply.day < series.day) {
+    series = { slot: reply.focus, name: target.name, day: reply.day, data: array_create(365, undefined), points: [] }
+    multiplayer.worth_age = 0
+  }
+  series.day = reply.day
+  i = 0
+  while (i < array_length(reply.history)) {
+    let value = reply.history[i]
+    let day = reply.day - reply.age - i
+    if (day >= 0 and journey_number(value)) { series.data[day % 365] = { day: day, amount: value } }
+    i += 1
+  }
+  let points = []
+  i = 364
+  while (i >= 0) {
+    let day = reply.day - i
+    if (day >= 0) {
+      let sample = series.data[day % 365]
+      if (!is_undefined(sample) and sample.day == day) {
+        if (array_length(points) == 0) {
+          series.low = sample.amount
+          series.high = sample.amount
+        }
+        series.low = min(series.low, sample.amount)
+        series.high = max(series.high, sample.amount)
+        array_push(points, sample)
+      }
+    }
+    i -= 1
+  }
+  series.points = points
+  multiplayer.worth_series = series
+  multiplayer.focus_slot = reply.focus
+  if (reply.age == multiplayer.worth_age and multiplayer.worth_age < 365) {
+    multiplayer.worth_age = min(365, reply.age + 96)
+    if (multiplayer.worth_age < 365 and !multiplayer.player_busy) { multiplayer.player_next = 0 }
+  }
+}
+
+forum_plot = fun (ox, oy, blue, ink) {
+  let series = multiplayer.worth_series
+  if (is_undefined(series) or array_length(series.points) == 0) { return }
+  draw_set_color(ink)
+  mail_text(ox + 24, oy + 146, mail_fit(series.name, 194))
+  mail_text(ox + 290, oy + 146, "Net worth / Last 365 days")
+  mail_text(ox + 24, oy + 161, mail_fit(player_yen(series.high), 101))
+  mail_text(ox + 24, oy + 209, mail_fit(player_yen(series.low), 101))
+  draw_set_color(make_color_rgb(209, 209, 213))
+  mail_line(ox + 126, oy + 164, ox + 490, oy + 164)
+  mail_line(ox + 126, oy + 192, ox + 490, oy + 192)
+  mail_line(ox + 126, oy + 220, ox + 490, oy + 220)
+  draw_set_color(blue)
+  let i = 0
+  let last_x = -1
+  let last_y = -1
+  while (i < array_length(series.points)) {
+    let point = series.points[i]
+    let x = ox + 490 - (series.day - point.day)
+    let y = oy + 192
+    if (series.high > series.low) {
+      y = oy + 220 - round(56 * (point.amount - series.low) / (series.high - series.low))
+    }
+    if (last_x == x - 1) { mail_line(last_x, last_y, x, y) }
+    else { mail_rectangle(x - 1, y - 1, x + 1, y + 1, false) }
+    last_x = x
+    last_y = y
+    i += 1
+  }
+  mail_text(ox + 126, oy + 225, "364d ago")
+  mail_text(ox + 450, oy + 225, "Today")
+}
+
+draw_forum = fun (ox, oy, blue, ink) {
+  mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 17)
+  let titles = ["Real estate", "Cars", "Art", "Cash", "Net worth"]
+  let i = 0
+  while (i < 5) {
+    let left = ox + 19 + 95 * i
+    mail_button(left, oy + 65, left + 93, oy + 79, titles[i], multiplayer.board == i + 1, blue, ink)
+    i += 1
+  }
+  let worth = multiplayer.board == 5
+  let units = [" properties", " cars", " artworks"]
+  i = 0
+  while (i < array_length(multiplayer.leaders)) {
+    let leader = multiplayer.leaders[i]
+    let top = oy + 83 + i * 20
+    if (!worth) { top = oy + 101 + i * 39 }
+    let selected = worth and leader.slot == multiplayer.focus_slot
+    draw_set_color(make_color_rgb(233, 233, 239))
+    if (worth and mail_hover(ox + 19, top, ox + 492, top + 17)) { draw_set_color(make_color_rgb(207, 224, 255)) }
+    if (selected) { draw_set_color(blue) }
+    mail_rectangle(ox + 19, top, ox + 492, top + 17, false)
+    let y = mail_text_y(top, top + 17)
+    draw_medal(mail_x(ox + 24), y, i + 1)
+    draw_set_color(ink)
+    if (selected) { draw_set_color(16777215) }
+    let label = player_yen(leader.count)
+    if (multiplayer.board <= 3) { label = string(leader.count) + units[multiplayer.board - 1] }
+    let amount_x = mail_x(ox + 484) - string_width(label)
+    draw_text(mail_x(ox + 45), y, mail_fit(leader.name, amount_x - mail_x(ox + 52)))
+    draw_text(amount_x, y, label)
+    i += 1
+  }
+  if (worth) { forum_plot(ox, oy, blue, ink) }
+  draw_set_color(ink)
+  let note = "Top 3 online / Includes starter items"
+  if (multiplayer.board == 4) { note = "Top 3 online / Cash on hand" }
+  if (worth) { note = "Select a player to view their net worth history." }
+  if (i == 0) { note = "No rankings yet." }
+  if (!multiplayer.directory) { note = "Update the host to enable rankings." }
+  mail_text(ox + 20, oy + 249, note)
+}
+
 draw_irc = fun (ox, oy, ink, blue) {
   mail_panel(ox + 15, oy + 63, ox + 118, oy + 245, 17)
   mail_panel(ox + 121, oy + 63, ox + 497, oy + 245, 17)
   let i = 0
   let online = 0
+  let roster_x = mail_x(ox + 31)
   while (i < array_length(multiplayer.player_rows)) {
     let player = multiplayer.player_rows[i]
     if (variable_struct_exists(player, "name")) {
-      let y = oy + 86 + online * 17
+      let y = oy + 85 + online * 19
       draw_set_color(irc_color(player_slot(i)))
-      mail_rectangle(ox + 21, y + 2, ox + 27, y + 8, false)
+      mail_rectangle(ox + 21, y + 4, ox + 27, y + 10, false)
       draw_set_color(ink)
-      mail_text(ox + 31, y, mail_fit(string(player_slot(i)) + " " + string_split(player.name, " ")[0], 83))
+      let label = string(player_slot(i)) + " " + string_split(player.name, " ")[0]
+      draw_text(roster_x, mail_text_y(y, y + 15), mail_fit(label, mail_x(ox + 115) - roster_x))
       online += 1
     }
     i += 1
   }
   draw_set_color(ink)
-  mail_text(ox + 20, oy + 67, "Online (" + string(online) + ")")
-  mail_text(ox + 128, oy + 67, "#market")
-  mail_button(ox + 433, oy + 65, ox + 459, oy + 79, "<", false, blue, ink)
-  mail_button(ox + 465, oy + 65, ox + 492, oy + 79, ">", false, blue, ink)
-  let total = array_length(multiplayer.irc_rows)
-  multiplayer.irc_scroll = min(multiplayer.irc_scroll, max(0, total - 5))
-  let top = max(0, total - multiplayer.irc_scroll - 5)
-  i = top
-  while (i < min(total, top + 5)) {
-    let row = multiplayer.irc_rows[i]
-    let y = oy + 85 + (i - top) * 27
-    let hour = floor(row.minute / 60)
-    let minute = row.minute - hour * 60
-    let hh = string(hour)
-    let mm = string(minute)
-    if (hour < 10) { hh = "0" + hh }
-    if (minute < 10) { mm = "0" + mm }
-    draw_set_color(make_color_rgb(93, 93, 99))
-    mail_text(ox + 128, y, hh + ":" + mm)
-    draw_set_color(irc_color(row.slot))
-    let tag = "<" + string(row.slot) + " " + mail_fit(string_split(row.name, " ")[0], 60) + ">"
-    mail_text(ox + 163, y, tag)
+  let header_y = mail_text_y(oy + 65, oy + 78)
+  if (multiplayer.directory) {
+    online = multiplayer.player_total
+    mail_scroll_track(ox + 112, oy + 83, oy + 240, multiplayer.player_offset, online, blue, 8)
     draw_set_color(ink)
-    let x = 170 + string_width(tag)
-    let split = string_length(row.text)
-    while (split > 0 and string_width(string_copy(row.text, 1, split)) > 491 - x) { split -= 1 }
-    if (split < string_length(row.text)) {
-      let space = split
-      while (space > 0 and string_char_at(row.text, space) != " ") { space -= 1 }
-      if (space > 0 and string_width(string_copy(row.text, space + 1, 72)) <= 328) { split = space }
+  }
+  draw_text(mail_x(ox + 20), header_y, "Online (" + string(online) + ")")
+  let left = mail_x(ox + 128)
+  draw_text(left, header_y, "#market")
+  let lines = irc_transcript(mail_x(ox + 491) - left)
+  let total = array_length(lines)
+  let top = mail_y(oy + 84)
+  let pitch = max(14, string_height("Ag") + 2)
+  let visible_lines = max(1, floor((mail_y(oy + 223) - top) / pitch))
+  multiplayer.irc_limit = max(0, total - visible_lines)
+  multiplayer.irc_scroll = min(multiplayer.irc_scroll, max(0, total - visible_lines))
+  let first = max(0, total - multiplayer.irc_scroll - visible_lines)
+  i = first
+  while (i < min(total, first + visible_lines)) {
+    let line = lines[i]
+    let y = top + (i - first) * pitch
+    if (line.first) {
+      draw_set_color(irc_year_color(line.year))
+      draw_text(left, y, line.stamp)
+      draw_medal(left + line.name_x - 11, y, player_medal(line.slot))
+      draw_set_color(irc_color(line.slot))
+      draw_text(left + line.name_x, y, line.tag)
     }
-    mail_text(ox + x, y, string_copy(row.text, 1, split))
-    mail_text(ox + 163, y + 11, string_copy(row.text, split + 1, 72))
+    draw_set_color(0)
+    draw_text(left + line.body_x, y, line.text)
     i += 1
   }
   mail_box(ox + 125, oy + 225, ox + 427, oy + 242, 16777215, true)
-  let draft = multiplayer.irc_draft
-  while (string_width(draft) > 285) { draft = string_copy(draft, 2, 72) }
-  draw_set_color(ink)
-  mail_text(ox + 130, oy + 228, draft + "|")
+  let draft = multiplayer.irc_draft + "|"
+  let draft_x = mail_x(ox + 130)
+  let draft_width = mail_x(ox + 423) - draft_x
+  while (string_length(draft) > 1 and string_width(draft) > draft_width) { draft = string_copy(draft, 2, 73) }
+  draw_set_color(0)
+  draw_text(draft_x, mail_text_y(oy + 226, oy + 241), draft)
   mail_button(ox + 432, oy + 225, ox + 493, oy + 242, "Send", multiplayer.irc_sending, blue, ink)
   let status = "Connected to #market"
   if (online == 0) { status = "Waiting for players..." }
   if (multiplayer.player_note != "") { status = multiplayer.player_note }
   if (multiplayer.irc_sending) { status = "Sending..." }
   draw_set_color(ink)
-  mail_text(ox + 20, oy + 249, status)
-  mail_text(ox + 440, oy + 249, string(string_length(multiplayer.irc_draft)) + "/72")
+  let footer = mail_text_y(oy + 248, oy + 260)
+  draw_text(mail_x(ox + 20), footer, mail_fit(status, mail_x(ox + 434) - mail_x(ox + 20)))
+  draw_text(mail_x(ox + 440), footer, string(string_length(multiplayer.irc_draft)) + "/72")
 }
 
 -- Keep the displayed references until the next draw. Incoming messages
@@ -4827,10 +5251,7 @@ mail_decision_click = fun (x, y) {
     multiplayer.decisions_open = false
     multiplayer.events_category = notice.category
     multiplayer.events_selected = notice
-    let items = filtered_news()
-    let index = 0
-    while (index < array_length(items) and items[index] != notice) { index += 1 }
-    multiplayer.events_page = floor(index / 4)
+    multiplayer.mail_start = undefined
     return
   }
   let top = 84 + row * 28
@@ -4839,7 +5260,7 @@ mail_decision_click = fun (x, y) {
   if (!yes and (x < 428 or x > 491)) { return }
   multiplayer.decision_next = get_timer() + 400000
   multiplayer.decision_rows = []
-  resolve_news_choice(notice, yes)
+  mail_answer(notice, yes)
   multiplayer.decision_result = notice.title + " - " + notice.state
   if (notice.result_note != "") { multiplayer.decision_result = notice.result_note }
 }
@@ -4967,6 +5388,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   if (multiplayer.decisions_open) { tab = "Decisions" }
   if (multiplayer.players_open) { tab = "Contacts" }
   if (multiplayer.irc_open) { tab = "IRC" }
+  if (multiplayer.forum_open) { tab = "Stonk Forum" }
   draw_set_color(make_color_rgb(0, 102, 105))
   let desktop = multiplayer.mail_layout
   draw_rectangle(desktop.left, desktop.top, desktop.right, desktop.bottom, false)
@@ -4975,7 +5397,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   mail_rectangle(ox + 13, oy + 22, ox + 499, oy + 37, false)
   mail_icon(ox + 19, oy + 26, "mail")
   draw_set_color(16777215)
-  mail_text(ox + 38, oy + 25, "STONKS MAIL  -  " + tab)
+  draw_text(mail_x(ox + 38), mail_text_y(oy + 22, oy + 37), "STONKS MAIL  -  " + tab)
   mail_button(ox + 480, oy + 23, ox + 496, oy + 36, "X", false, blue, ink)
   let hover = my >= 41 and my <= 58
   if (multiplayer.native_mode and multiplayer.session_ready and multiplayer.session_role == "guest") {
@@ -4983,12 +5405,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     if (multiplayer.player_incoming > 0) { contacts += " !" }
     mail_tab(ox + 16, oy + 41, 86, contacts, "book", multiplayer.players_open, hover and mx >= 16 and mx <= 102, blue, ink)
     mail_tab(ox + 184, oy + 41, 58, "IRC", "chat", multiplayer.irc_open, hover and mx >= 184 and mx <= 242, blue, ink)
-  }
-  if ((multiplayer.players_open or multiplayer.irc_open) and multiplayer.player_total > 8) {
-    mail_button(ox + 246, oy + 41, ox + 264, oy + 58, "<", hover and mx >= 246 and mx <= 264, blue, ink)
-    draw_set_color(ink)
-    mail_text(ox + 269, oy + 45, string(1 + floor(multiplayer.player_offset / 8)) + "/" + string(ceil(multiplayer.player_total / 8)))
-    mail_button(ox + 316, oy + 41, ox + 335, oy + 58, ">", hover and mx >= 316 and mx <= 335, blue, ink)
+    mail_tab(ox + 246, oy + 41, 90, "Stonk Forum", "book", multiplayer.forum_open, hover and mx >= 246 and mx <= 336, blue, ink)
   }
   mail_tab(ox + 108, oy + 41, 70, "Inbox", "folder", tab == "Inbox", hover and mx >= 108 and mx <= 178, blue, ink)
   let decisions = mail_decisions()
@@ -4999,26 +5416,31 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     draw_irc(ox, oy, ink, blue)
     return
   }
+  if (multiplayer.forum_open) {
+    draw_forum(ox, oy, blue, ink)
+    return
+  }
   if (multiplayer.players_open) {
     draw_players(ox, oy, accent, ink, mx, my)
+    mail_scroll_track(ox + 492, oy + 82, oy + 241, multiplayer.player_offset, multiplayer.player_total, blue, 8)
     return
   }
   if (multiplayer.decisions_open) {
     draw_mail_decisions(ox, oy, mx, my, decisions, blue, ink)
     return
   }
-  mail_panel(ox + 15, oy + 63, ox + 160, oy + 161, 12)
-  mail_panel(ox + 15, oy + 164, ox + 160, oy + 245, 13)
+  mail_panel(ox + 15, oy + 63, ox + 160, oy + 137, 12)
+  mail_panel(ox + 15, oy + 140, ox + 160, oy + 245, 13)
   mail_panel(ox + 164, oy + 63, ox + 497, oy + 245, 46)
   draw_set_color(ink)
   mail_text(ox + 20, oy + 63, "Folders")
-  mail_text(ox + 35, oy + 164, "Date")
-  mail_text(ox + 73, oy + 164, "Subject")
+  mail_text(ox + 35, oy + 140, "Date")
+  mail_text(ox + 73, oy + 140, "Subject")
   let categories = news_categories()
-  let i = 0
-  while (i < array_length(categories)) {
+  let i = multiplayer.folder_start
+  while (i < min(array_length(categories), multiplayer.folder_start + 5)) {
     let category = categories[i]
-    let top = 76 + i * 12
+    let top = 76 + (i - multiplayer.folder_start) * 12
     let selected = multiplayer.events_category == category
     if (selected or (mx >= 17 and mx <= 158 and my >= top and my < top + 12)) {
       draw_set_color(accent)
@@ -5039,15 +5461,13 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   }
   let items = filtered_news()
   let total = array_length(items)
-  let pages = max(1, ceil(total / 4))
-  multiplayer.events_page = min(multiplayer.events_page, pages - 1)
-  if (total > 0 and is_undefined(multiplayer.events_selected)) {
-    multiplayer.events_selected = items[multiplayer.events_page * 4]
-  }
+  mail_select_current(items)
+  mail_scroll_track(ox + 155, oy + 76, oy + 135, multiplayer.folder_start, array_length(categories), blue, 5)
+  mail_scroll_track(ox + 155, oy + 154, oy + 231, multiplayer.mail_start, total, blue, 6)
   let row = 0
-  while (row < 4 and multiplayer.events_page * 4 + row < total) {
-    let event = items[multiplayer.events_page * 4 + row]
-    let top = 178 + row * 13
+  while (row < 6 and multiplayer.mail_start + row < total) {
+    let event = items[multiplayer.mail_start + row]
+    let top = 154 + row * 13
     let selected = event == multiplayer.events_selected
     if (selected or (mx >= 17 and mx <= 158 and my >= top and my < top + 13)) {
       draw_set_color(accent)
@@ -5061,10 +5481,10 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     mail_text(ox + 73, oy + top, mail_fit(event.title, 82))
     row += 1
   }
-  mail_button(ox + 27, oy + 231, ox + 48, oy + 244, "<", false, blue, ink)
-  mail_button(ox + 127, oy + 231, ox + 148, oy + 244, ">", false, blue, ink)
   draw_set_color(ink)
-  mail_text(ox + 60, oy + 231, string(multiplayer.events_page + 1) + " / " + string(pages))
+  if (total > 6) {
+    mail_text(ox + 24, oy + 232, string(multiplayer.mail_start + 1) + "-" + string(min(total, multiplayer.mail_start + 6)) + " / " + string(total))
+  }
   mail_text(ox + 20, oy + 249, string(total) + " messages")
   if (is_undefined(multiplayer.events_selected)) {
     mail_text(ox + 174, oy + 77, "No messages in this folder.")
@@ -5075,7 +5495,8 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
 
 draw_host_notice = fun (origin_x, origin_y) {
   if (!multiplayer_toolbar_visible() or !host_world_active() or !multiplayer.events_open
-      or multiplayer.players_open or multiplayer.irc_open or multiplayer.decisions_open or is_undefined(multiplayer.events_selected)) {
+      or multiplayer.players_open or multiplayer.irc_open or multiplayer.decisions_open
+      or multiplayer.forum_open or is_undefined(multiplayer.events_selected)) {
     return
   }
   let notice = multiplayer.events_selected
@@ -5159,8 +5580,29 @@ draw_news_panel = fun (left, top, right, bottom) {
 -- Social requests share the encrypted session. Only the host assigns a
 -- player's slot. Action buttons refer to the revision that was displayed.
 player_slot = fun (i) {
-  if (multiplayer.player_offset > 0) { return multiplayer.player_offset + i + 1 }
-  return i + 1
+  return multiplayer.player_rows[i].slot
+}
+
+player_directory_reset = fun () {
+  multiplayer.player_rows = []
+  multiplayer.player_call = undefined
+  multiplayer.player_start = 0
+  multiplayer.player_offset = 0
+  multiplayer.player_total = 0
+  multiplayer.player_share = false
+  multiplayer.player_incoming = 0
+  multiplayer.directory = false
+  multiplayer.medals = []
+  forum_reset()
+}
+
+player_owned_count = fun (key) {
+  if (!variable_global_exists(key)) { return undefined }
+  let list = variable_global_get(key)
+  if (!is_real(list) or !ds_exists(list, ds_type_list)) { return undefined }
+  let size = ds_list_size(list)
+  if (mp_setup_index_valid(size, 10000)) { return size }
+  return undefined
 }
 
 player_report = fun () {
@@ -5172,19 +5614,40 @@ player_report = fun () {
       or !variable_global_exists("myname") or !is_string(global.myname)
       or global.myname == "" or journey_pending()) { return report }
   report.name = string_copy(global.myname, 1, 24)
-  if (multiplayer.player_page > 0) { report.page = multiplayer.player_page }
-  if (multiplayer.irc_open) { report.after = multiplayer.irc_after }
-  let i = 0
-  while (i < array_length(multiplayer.player_rows)) {
-    if ((multiplayer.player_rows[i].state == "friend" or multiplayer.player_share)
-        and variable_global_exists("fortune") and journey_number(global.fortune)) {
-      let amount = round(global.fortune)
-      report.amount = abs(amount)
-      report.negative = 0
-      if (amount < 0) { report.negative = 1 }
-      return report
+  if (multiplayer.directory) {
+    report.start = multiplayer.player_start
+    if (multiplayer.forum_open) {
+      report.board = multiplayer.board
+      report.start = 0
+      if (report.board == 5 and multiplayer.focus_slot > 0) {
+        report.focus = multiplayer.focus_slot
+        report.age = multiplayer.worth_age
+        if (report.age >= 365) { report.age = 0 }
+      }
     }
-    i += 1
+    let art = player_owned_count("art_collection")
+    if (!is_undefined(art)) { report.art = art }
+    if (variable_global_exists("money") and journey_number(global.money)) {
+      report.cash = abs(round(global.money))
+      report.cashNeg = 0
+      if (global.money < 0) { report.cashNeg = 1 }
+    }
+    if (variable_global_exists("fortune") and journey_number(global.fortune)) {
+      report.worth = abs(round(global.fortune))
+      report.worthNeg = 0
+      if (global.fortune < 0) { report.worthNeg = 1 }
+    }
+    let homes = player_owned_count("houses")
+    let cars = player_owned_count("cars")
+    if (!is_undefined(homes)) { report.homes = homes }
+    if (!is_undefined(cars)) { report.cars = cars }
+  }
+  if (multiplayer.irc_open) { report.after = multiplayer.irc_after }
+  if (multiplayer.player_share and variable_global_exists("fortune") and journey_number(global.fortune)) {
+    let amount = round(global.fortune)
+    report.amount = abs(amount)
+    report.negative = 0
+    if (amount < 0) { report.negative = 1 }
   }
   return report
 }
@@ -5197,32 +5660,24 @@ player_phone_action = fun (slot, ticket, op) {
 }
 
 player_phone_notice = fun () {
-  let i = 0
-  while (i < array_length(multiplayer.player_rows)) {
-    let item = multiplayer.player_rows[i]
-    if (variable_struct_exists(item, "phone") and item.phone != "ready") {
-      let expires = item.answerBy
-      if (item.phone != "connected" and news_game_seconds() >= expires) { return undefined }
-      return { player_call: item.phone, slot: player_slot(i), ticket: item.ticket,
-          title: item.name, call_id: item.callId, game_timed: true, expires: expires, duration: 172800 }
-    }
-    i += 1
-  }
-  return undefined
+  let item = multiplayer.player_call
+  if (is_undefined(item)) { return undefined }
+  if (item.phone != "connected" and news_game_seconds() >= item.answerBy) { return undefined }
+  return { player_call: item.phone, slot: item.slot, ticket: item.ticket,
+      title: item.name, call_id: item.callId, game_timed: true, expires: item.answerBy, duration: 172800 }
 }
 
 players_refresh = fun () {
-  if (multiplayer.irc_session != multiplayer.native_session_id) { irc_reset() }
+  if (multiplayer.irc_session != multiplayer.native_session_id) {
+    irc_reset()
+    player_directory_reset()
+  }
   if (!multiplayer.native_mode or !multiplayer.session_ready or multiplayer.session_role != "guest"
       or !host_world_active()) {
     if (multiplayer.irc_open or multiplayer.irc_after > 0 or multiplayer.irc_draft != "") { irc_reset() }
     multiplayer.players_open = false
-    multiplayer.player_rows = []
-    multiplayer.player_offset = 0
-    multiplayer.player_page = 0
-    multiplayer.player_total = 0
-    multiplayer.player_share = false
-    multiplayer.player_incoming = 0
+    multiplayer.forum_open = false
+    player_directory_reset()
     multiplayer.player_next = 0
     multiplayer.player_busy = false
     return
@@ -5230,15 +5685,11 @@ players_refresh = fun () {
   if (!multiplayer.events_open) {
     multiplayer.irc_open = false
     multiplayer.players_open = false
+    multiplayer.forum_open = false
   }
   let now = get_timer()
   if (now - multiplayer.player_received >= 10000000) {
-    multiplayer.player_rows = []
-    multiplayer.player_offset = 0
-    multiplayer.player_page = 0
-    multiplayer.player_total = 0
-    multiplayer.player_share = false
-    multiplayer.player_incoming = 0
+    player_directory_reset()
   }
   if (variable_global_exists("stonks_mp_friends_reply")) {
     let text = variable_global_get("stonks_mp_friends_reply")
@@ -5250,8 +5701,35 @@ players_refresh = fun () {
           let i = 0
           let incoming = 0
           let on_phone = false
-          while (i < array_length(reply.rows)) {
-            let item = reply.rows[i]
+          let compact = variable_struct_exists(reply, "compact") and reply.compact == true
+          let ranking = compact and variable_struct_exists(reply, "board")
+          let count = array_length(reply.rows)
+          let first = 0
+          let total = count
+          let share = false
+          if (compact or variable_struct_exists(reply, "offset")) {
+            if (!mp_setup_index_valid(reply.offset, 192) or !mp_setup_index_valid(reply.total, 200)
+                or !mp_setup_index_valid(reply.incoming, 200)) { return }
+            first = reply.offset
+            total = reply.total
+            if (compact) {
+              if (first > max(0, total - 8) or (!ranking and count != min(8, total))
+                  or (ranking and count != 0)) { return }
+            } else if (first % 8 != 0 or total <= 8 or first >= total or count != min(8, total - first)) { return }
+            incoming = reply.incoming
+            share = reply.share == true
+          }
+          let rows = []
+          let call = undefined
+          let checks = count
+          if (compact and variable_struct_exists(reply, "call")) { checks += 1 }
+          while (i < checks) {
+            let item = undefined
+            if (i == count) { item = reply.call } else { item = reply.rows[i] }
+            if (!is_struct(item)) { return }
+            if (compact) {
+              if (!mp_setup_index_valid(item.slot, 200) or item.slot < 1) { return }
+            } else { item.slot = first + i + 1 }
             if (!is_struct(item) or !is_string(item.state) or !is_real(item.token) or item.token < 1
                 or !is_real(item.seconds) or item.seconds < 0 or item.seconds > 604800) { return }
             if (variable_struct_exists(item, "name") and (!is_string(item.name) or string_byte_length(item.name) > 96)) { return }
@@ -5269,32 +5747,64 @@ players_refresh = fun () {
               if (!variable_struct_exists(item, "callId") or !is_real(item.callId) or floor(item.callId) != item.callId
                   or item.callId < 0 or item.callId > 9007199254740991 or ((item.phone == "connected") != (item.callId > 0))) { return }
               if (item.phone != "ready") {
-                if (on_phone or (item.phone != "dialing" and item.phone != "ringing" and item.phone != "connected")) { return }
+                if ((on_phone and (i < count or item.slot != call.slot)) or (item.phone != "dialing" and item.phone != "ringing" and item.phone != "connected")) { return }
+                call = item
                 on_phone = true
               }
             }
-            if (item.state == "incoming") { incoming += 1 }
+            if (item.state == "friend") { share = true }
+            if (i < count) {
+              -- Older hosts return every reserved seat. Preserve the authenticated
+              -- slot number before compacting; a display index is never a target.
+              if ((variable_struct_exists(item, "name") and item.name != "") or item.state == "away") {
+                array_push(rows, item)
+              }
+            }
+            if (item.state == "incoming" and !variable_struct_exists(reply, "offset")) { incoming += 1 }
             i += 1
           }
-          if (variable_struct_exists(reply, "chat")) { irc_receive(reply.chat) }
-          let first = 0
-          let total = array_length(reply.rows)
-          let share = false
-          if (variable_struct_exists(reply, "offset")) {
-            if (!mp_setup_index_valid(reply.offset, 192) or reply.offset % 8 != 0
-                or !mp_setup_index_valid(reply.total, 200) or reply.total <= 8 or reply.offset >= reply.total
-                or total != min(8, reply.total - reply.offset)
-                or !mp_setup_index_valid(reply.incoming, reply.total - 1)) { return }
-            first = reply.offset
-            total = reply.total
-            incoming = reply.incoming
-            share = reply.share == true
+          if (ranking) {
+            if (!mp_setup_index_valid(reply.board, 5) or reply.board == 0 or !is_array(reply.leaders)
+                or !mp_setup_index_valid(reply.rankTotal, 3) or reply.rankOffset != 0
+                or array_length(reply.leaders) != reply.rankTotal) { return }
+            i = 0
+            while (i < array_length(reply.leaders)) {
+              let leader = reply.leaders[i]
+              if (!is_struct(leader) or !mp_setup_index_valid(leader.slot, 200) or leader.slot == 0
+                  or !is_string(leader.name) or string_byte_length(leader.name) > 96
+                  or !journey_number(leader.count) or floor(leader.count) != leader.count
+                  or (reply.board <= 3 and !mp_setup_index_valid(leader.count, 10000))) { return }
+              i += 1
+            }
+            if (multiplayer.forum_open and reply.board == multiplayer.board) {
+              multiplayer.leaders = reply.leaders
+              if (reply.board == 5) {
+                if (reply.rankTotal > 0) { forum_history(reply) } else { forum_reset() }
+              }
+            }
+          } else {
+            if (compact and variable_struct_exists(reply, "medals")) {
+              if (!is_array(reply.medals) or array_length(reply.medals) != 15) { return }
+              i = 0
+              while (i < 15) {
+                if (!mp_setup_index_valid(reply.medals[i], 200)) { return }
+                i += 1
+              }
+              multiplayer.medals = reply.medals
+            }
+            multiplayer.player_total = array_length(rows)
+            multiplayer.player_offset = 0
+            if (compact) {
+              multiplayer.player_total = total
+              multiplayer.player_offset = first
+              multiplayer.player_start = min(multiplayer.player_start, max(0, total - 8))
+            }
+            multiplayer.player_rows = rows
           }
-          multiplayer.player_total = total
-          multiplayer.player_offset = first
-          multiplayer.player_page = floor(first / 8)
+          if (variable_struct_exists(reply, "chat")) { irc_receive(reply.chat) }
+          if (variable_struct_exists(reply, "directory") and reply.directory == 1) { multiplayer.directory = true }
+          multiplayer.player_call = call
           multiplayer.player_share = share
-          multiplayer.player_rows = reply.rows
           multiplayer.player_incoming = incoming
           multiplayer.player_received = now
           -- A list poll can finish after the next button click. Only the
@@ -5393,8 +5903,11 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
       detail = name
       if (player_slot(i) == 1) { detail += " (Host)" }
     }
-    if (string_width(prefix + name) > 112) {
-      while (string_length(name) > 0 and string_width(prefix + name + "...") > 112) {
+    let medal = player_medal(player_slot(i))
+    let shift = 0
+    if (medal <= 3) { shift = 13 }
+    if (string_width(prefix + name) > 112 - shift) {
+      while (string_length(name) > 0 and string_width(prefix + name + "...") > 112 - shift) {
         name = string_copy(name, 1, string_length(name) - 1)
       }
       name += "..."
@@ -5403,8 +5916,9 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
       draw_set_color(accent)
       mail_rectangle(ox + 18, oy + top, ox + 278, oy + top + 15, false)
     }
+    draw_medal(mail_x(ox + 20), mail_text_y(oy + top, oy + top + 15), medal)
     draw_set_color(ink)
-    mail_text(ox + 20, oy + top + 3, prefix + name)
+    mail_text(ox + 20 + shift, oy + top + 3, prefix + name)
     let status = controls[0]
     if (item.seconds > 0) {
       if (item.seconds > 86400) {
@@ -5438,7 +5952,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
   }
   draw_set_color(ink)
   let note = multiplayer.player_note
-  if (note == "" and i == 0) { note = "Waiting for the player list..." }
+  if (note == "" and i == 0) { note = "No characters online." }
   if (note == "") { note = detail }
   if (note == "") { note = "H = Host    Friends' assets refresh every few seconds." }
   if (multiplayer.player_busy) { note = "Sending..." }
@@ -5482,7 +5996,12 @@ pending_phone_notice = fun () {
 
 incoming_phone_layout = fun (tab, reader) {
   if (reader) {
-    return { left: 210, controls: 338, top: 22, bottom: 37, buttons: 23, title: 24 }
+    -- Use the free right side of the Mail title bar. Keep both buttons
+    -- below the caller and clear of the close box and tab strip.
+    let camera = view_get_camera(0)
+    let width = camera_get_view_width(camera)
+    let left = floor(width / 2 + min(211, width * 0.41)) - 128
+    return { left: left, controls: left, top: 14, bottom: 37, buttons: 25, title: 14 }
   }
   -- Keep the opponent's cards and bet visible. The top left above the blind
   -- is clear of the central Go home button and bottom-row betting controls.
@@ -5532,7 +6051,7 @@ phone_caption = fun (notice) {
 }
 
 draw_incoming_phone = fun () {
-  if (!host_world_active()) {
+  if (!host_world_active() or native_question_owns_input()) {
     return
   }
   let notice = pending_phone_notice()
@@ -5676,7 +6195,7 @@ draw_host_events = fun () {
     let desktop = mail_view(toolbar.width, toolbar.background_top)
     let mx = (hover_x * toolbar.width / display_get_gui_width() - desktop.x) / desktop.scale
     let my = (hover_y * toolbar.height / display_get_gui_height() - desktop.y) / desktop.scale
-    multiplayer.mail_layout = { x: origin_x + desktop.x, y: origin_y + desktop.y, scale: desktop.scale,
+    multiplayer.mail_layout = { mx: mx, my: my, x: origin_x + desktop.x, y: origin_y + desktop.y, scale: desktop.scale,
         left: origin_x, top: origin_y + 15, right: origin_x + toolbar.width - 1,
         bottom: origin_y + toolbar.background_top - 1 }
     draw_mail_window(0, 0, mx, my, accent, ink)
@@ -5717,12 +6236,47 @@ update_player_audio = fun (held) {
   variable_global_set("stonks_mp_local_phone", intent)
 }
 
+-- Keep the native mousex/mousey helpers off the controls behind Mail.
+-- Restore their previous lock before drawing the native pointer, including
+-- a fallback at the next input capture if the draw pass was skipped.
+mail_restore_pointer = fun () {
+  if (!is_undefined(multiplayer.saved_mouse_suppress)) {
+    if (variable_global_get("window_mouse_suppress") == 1) {
+      variable_global_set("window_mouse_suppress", multiplayer.saved_mouse_suppress)
+    }
+    multiplayer.saved_mouse_suppress = undefined
+  }
+}
+
+mail_block_background = fun () {
+  if (!variable_global_exists("window_mouse_suppress")) { return }
+  let h = camera_get_view_height(view_get_camera(0))
+  let y = device_mouse_y_to_gui(0) * h / display_get_gui_height()
+  if (y < 15 or y >= h - 15) { return }
+  let previous = variable_global_get("window_mouse_suppress")
+  if (previous == 0) {
+    multiplayer.saved_mouse_suppress = previous
+    variable_global_set("window_mouse_suppress", 1)
+  }
+}
+
 input_host_events = fun () {
   if (!host_world_active() or native_question_owns_input()) {
     return
   }
   let x = device_mouse_x_to_gui(0)
   let y = device_mouse_y_to_gui(0)
+  if (multiplayer.events_open) {
+    let delta = 0
+    if (mouse_wheel_up()) { delta = -1 }
+    if (mouse_wheel_down()) { delta = 1 }
+    if (delta != 0) {
+      let bar = news_toolbar_layout(instance_find(asset_get_index("o_control"), 0))
+      let desk = mail_view(bar.width, bar.background_top)
+      mail_scroll((x * bar.width / display_get_gui_width() - desk.x) / desk.scale,
+          (y * bar.height / display_get_gui_height() - desk.y) / desk.scale, delta)
+    }
+  }
   if (!mouse_check_button_pressed(mb_left)) {
     -- Native widgets may also inspect held input. A drag over the mail reader
     -- belongs to this screen, including the frames after its first click.
@@ -5755,7 +6309,8 @@ input_host_events = fun () {
         player_phone_action(phone.slot, phone.ticket, "hangup")
       }
     } else if (phone_hit == 1 or phone_hit == 2) {
-      resolve_news_choice(phone, phone_hit == 1)
+      if (phone_hit == 1 and phone.phone) { mail_pick_up(phone) }
+      else { resolve_news_choice(phone, phone_hit == 1) }
     }
   } else if (!multiplayer_toolbar_visible()) {
     -- Incoming calls retain their own controls above; minigame controls below
@@ -5765,8 +6320,7 @@ input_host_events = fun () {
     mouse_clear(mb_left)
     multiplayer.decisions_open = false
     multiplayer.events_open = !multiplayer.events_open
-    multiplayer.events_selected = undefined
-    multiplayer.events_page = 0
+    mail_open_inbox()
   } else if (toolbar_hit >= 0) {
     mouse_clear(mb_left)
     -- Native consumes this bounded local command through its original digit
@@ -5788,14 +6342,8 @@ input_host_events = fun () {
       multiplayer.events_open = false
       multiplayer.events_selected = undefined
     } else if (y >= 41 and y <= 58) {
-      if ((multiplayer.players_open or multiplayer.irc_open) and multiplayer.player_total > 8
-          and !multiplayer.player_busy and ((x >= 246 and x <= 264) or (x >= 316 and x <= 335))) {
-        let pages = ceil(multiplayer.player_total / 8)
-        let step_page = 1
-        if (x <= 264) { step_page = pages - 1 }
-        multiplayer.player_page = (floor(multiplayer.player_offset / 8) + step_page) % pages
-        multiplayer.player_next = 0
-      } else if (x >= 340 and x <= 457) {
+      if (x >= 340 and x <= 457) {
+        multiplayer.forum_open = false
         multiplayer.players_open = false
         multiplayer.irc_open = false
         multiplayer.decision_hover = undefined
@@ -5804,16 +6352,19 @@ input_host_events = fun () {
         multiplayer.decision_result = ""
         multiplayer.decision_page = 0
       } else if (x >= 108 and x <= 178) {
-        multiplayer.decisions_open = false
-        multiplayer.players_open = false
-        multiplayer.irc_open = false
+        mail_open_inbox()
       } else if (multiplayer.native_mode and multiplayer.session_ready and multiplayer.session_role == "guest"
-          and ((x >= 16 and x <= 102) or (x >= 184 and x <= 242))) {
+          and ((x >= 16 and x <= 102) or (x >= 184 and x <= 242) or (x >= 246 and x <= 336))) {
         multiplayer.decisions_open = false
         multiplayer.players_open = x <= 102
-        multiplayer.irc_open = x >= 184
+        multiplayer.irc_open = x >= 184 and x <= 242
+        multiplayer.forum_open = x >= 246
+        multiplayer.player_start = 0
+        if (multiplayer.forum_open) { forum_reset() }
         if (!multiplayer.player_busy) { multiplayer.player_next = 0 }
       }
+    } else if (multiplayer.forum_open) {
+      forum_click(x, y)
     } else if (multiplayer.irc_open) {
       irc_click(x, y)
     } else if (multiplayer.players_open) {
@@ -5821,31 +6372,27 @@ input_host_events = fun () {
     } else if (multiplayer.decisions_open) {
       mail_decision_click(x, y)
     } else if (x >= 17 and x <= 158) {
-      if (y >= 76 and y < 160) {
+      if (y >= 76 and y < 136) {
         let categories = news_categories()
-        multiplayer.events_category = categories[floor((y - 76) / 12)]
+        multiplayer.events_category = categories[multiplayer.folder_start + floor((y - 76) / 12)]
         multiplayer.events_selected = undefined
-        multiplayer.events_page = 0
-      } else if (y >= 178 and y < 230) {
+        multiplayer.mail_start = undefined
+      } else if (y >= 154 and y < 232) {
         let items = filtered_news()
-        let index = multiplayer.events_page * 4 + floor((y - 178) / 13)
+        if (is_undefined(multiplayer.mail_start)) { return }
+        let index = multiplayer.mail_start + floor((y - 154) / 13)
         if (index < array_length(items)) {
           multiplayer.events_selected = items[index]
         }
-      } else if (y >= 231 and y <= 244) {
-        if (x >= 27 and x <= 48) {
-          multiplayer.events_page = max(0, multiplayer.events_page - 1)
-          multiplayer.events_selected = undefined
-        } else if (x >= 127 and x <= 148) {
-          multiplayer.events_page = min(max(0, ceil(array_length(filtered_news()) / 4) - 1), multiplayer.events_page + 1)
-          multiplayer.events_selected = undefined
-        }
+
       }
     } else if (!is_undefined(multiplayer.events_selected) and y >= 223 and y <= 241) {
       let notice = multiplayer.events_selected
       if (((x >= 180 and x <= 271) or (x >= 279 and x <= 370)) and news_pending(notice)) {
         if (notice.choice) {
-          resolve_news_choice(notice, x <= 271)
+          if (get_timer() < multiplayer.decision_next) { return }
+          multiplayer.decision_next = get_timer() + 400000
+          mail_answer(notice, x <= 271)
         } else if (x <= 271) {
           acknowledge_news_notice(notice)
           let index = array_length(multiplayer.notices) - 1
@@ -7448,12 +7995,23 @@ multiplayer = {
   irc_sending: false,
   irc_draft: "",
   irc_rows: [],
+  irc_cache: undefined,
+  irc_limit: 0,
   irc_after: 0,
   irc_scroll: 0,
   mail_seconds: 0,
   player_rows: [],
   player_offset: 0,
-  player_page: 0,
+  player_start: 0,
+  player_call: undefined,
+  directory: false,
+  forum_open: false,
+  board: 1,
+  leaders: [],
+  medals: [],
+  focus_slot: 0,
+  worth_age: 0,
+  worth_series: undefined,
   player_total: 0,
   player_share: false,
   player_received: 0,
@@ -7478,7 +8036,10 @@ multiplayer = {
   reload_dismissed: "",
   mail_layout: undefined,
   events_selected: undefined,
-  events_page: 0,
+  mail_start: undefined,
+  folder_start: 0,
+  saved_mouse_suppress: undefined,
+  call_follow: undefined,
   events_category: "All",
   decisions_open: false,
   decision_rows: [],
@@ -7496,6 +8057,7 @@ multiplayer = {
   bank_landing_day: undefined,
   bank_landing_reason: undefined,
   input_capture: fun () {
+    mail_restore_pointer()
     -- Retirement can leave a native Options object behind its title overlay.
     -- The journey owns input until Continue, including in that transition.
     if (journey_input()) { return }
@@ -7558,7 +8120,9 @@ multiplayer = {
     input_host_events()
     update_player_audio(phone_held)
     update_vacation_toolbar()
-    variable_global_set("stonks_mp_news_input_open", multiplayer.events_open and !native_question_owns_input())
+    let mail_active = multiplayer.events_open and !native_question_owns_input()
+    variable_global_set("stonks_mp_news_input_open", mail_active)
+    if (mail_active) { mail_block_background() }
     if (at_title and !multiplayer.saw_title_input) {
       multiplayer.saw_title_input = true
       write_probe("title input_capture")
@@ -7647,7 +8211,7 @@ multiplayer = {
     multiplayer.news_capacity_warning = false
     multiplayer.events_open = false
     multiplayer.events_selected = undefined
-    multiplayer.events_page = 0
+    multiplayer.mail_start = undefined
     multiplayer.events_category = "All"
   },
   after_save_load: fun () {
@@ -7819,11 +8383,12 @@ multiplayer = {
     news_prune_history()
     multiplayer.irc_open = false
     multiplayer.players_open = false
+    multiplayer.forum_open = false
     multiplayer.decisions_open = false
     multiplayer.events_open = true
     multiplayer.events_category = "Events"
     multiplayer.events_selected = notice
-    multiplayer.events_page = 0
+    multiplayer.mail_start = undefined
     write_probe("replacement required notice opened in News")
   },
   mp_character_replacement_begin: fun () {
@@ -7838,7 +8403,7 @@ multiplayer = {
     multiplayer.event_history = []
     multiplayer.events_open = false
     multiplayer.events_selected = undefined
-    multiplayer.events_page = 0
+    multiplayer.mail_start = undefined
     multiplayer.news_sequence = 0
     multiplayer.news_dirty = true
     multiplayer.news_ticker_queue = []
@@ -7916,6 +8481,7 @@ multiplayer = {
     restore_host_world_tab()
   },
   draw_end: fun () {
+    mail_restore_pointer()
     multiplayer.mail_layout = undefined
     let notice = reload_notice()
     if (notice != "") { draw_reload_notice(notice) return }

@@ -1,14 +1,16 @@
 # Windows installer and build instructions
 
-## Friend test 213
+## Friend test 214
 
-Use `MultiStonks-friend-test-213-win-x64.zip` with Steam or GOG 0.11.0.5.
+Use `MultiStonks-friend-test-214-win-x64.zip` with Steam or GOG 0.11.0.5.
 The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. All players need the same build.
 
 After installation or update, choose whether to create a desktop shortcut
 and launch MultiStonks. **Play** automatically creates the first profile.
+News and Inbox default to All and select the oldest pending message. Expired keeps its newest-first archive. Scroll Contacts or the shared IRC channel with the mouse wheel. Stonk Forum shows the top three online players in five categories. The host keeps daily net worth samples in memory for up to 365 in-game days. Restarting the host clears the graph.
+
 The launcher remembers the last profile you created or played. If you see
 **Saved identity rejected** after the host starts a new world, close the game
 and choose **New profile** in the launcher. Keep the old profile for its world.
@@ -18,8 +20,7 @@ IP and port with the same profile to resume setup. Select **New profile**
 for a different world, even when it runs at the previous address.
 
 New hosts default to 200 slots including the host. Choose 3, 4 or 8 for a smaller
-world. Existing worlds keep their saved capacity. Contacts and IRC show eight
-players per page. The 200-slot option has been checked with simulated players.
+world. Existing worlds keep their saved capacity. Contacts and IRC use a scrolling list that hides empty slots. The 200-slot option has been checked with simulated players.
 Live performance at capacity is unknown.
 
 On a trusted LAN, choose **Host → All interfaces**. Guests enter the IP and
@@ -86,7 +87,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-213 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-214 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

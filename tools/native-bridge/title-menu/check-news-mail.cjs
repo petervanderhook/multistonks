@@ -46,22 +46,22 @@ const names = ['market_topic','market_title','market_render','market_local_story
   'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','news_calendar','news_month_days','news_cutoff','news_pending','news_now','news_day_expired','news_horse_final_valid',
   'news_insert_history','news_prune_history','news_categories','news_matches_category',
   'mail_scroll_line','mail_draw_scroll','short_title_note','mail_decisions','mail_decision_click','draw_mail_decisions','news_choice_labels',
-  'filtered_news','news_ticker_excerpt','news_plain_text','news_refresh_summary',
+  'mail_hover','mail_pick_up','mail_restore_pointer','mail_block_background','mail_open_inbox','mail_scroll','mail_scroll_track','draw_forum','forum_click','player_directory_reset','player_owned_count','filtered_news','mail_select_current','mail_answer','player_medal','draw_medal','forum_history','forum_reset','forum_plot','irc_year_color','acknowledge_news_notice','news_ticker_excerpt','news_plain_text','news_refresh_summary',
   'news_archive_data','news_restore_archive','news_toolbar_geometry','news_toolbar_hit',
   'vacation_active','pending_vacation_fishing','open_vacation_fishing','news_toolbar_layout','multiplayer_toolbar_data','news_ticker_geometry',
   'incoming_phone_layout','incoming_phone_hit','phone_caption',
-  'irc_reset','irc_receive','irc_send','irc_click','irc_keyboard','mp_setup_index_valid','player_slot','players_refresh','player_phone_action','player_phone_notice','update_player_audio','player_controls','input_players','player_report','player_yen','journey_number','draw_players',
+  'irc_wrap','irc_transcript','mail_fit','mail_text_y','irc_color','draw_irc','irc_reset','irc_receive','irc_send','irc_click','irc_keyboard','mp_setup_index_valid','player_slot','players_refresh','player_phone_action','player_phone_notice','update_player_audio','player_controls','input_players','player_report','player_yen','journey_number','draw_players',
   'news_ticker_reset','news_ticker_enqueue','news_ticker_step','draw_news_ticker','mail_x','mail_y','mail_text','mail_line','mail_rectangle','mail_view','draw_host_notice','reload_notice','draw_reload_notice',
   'native_question_owns_input','multiplayer_toolbar_visible','input_host_events','capture_host_speed_inputs'];
 let date = {year:1991,month:5,day:31,hour:0}, now = 100, gameNow=2500000000;
 let currentFont=9, cameraWidth=480, cameraHeight=300, nativeText={31:'Facilities',3362:'Fishing'};
-const initial = () => ({notices:[], event_history:[], events_selected:undefined,
+const initial = () => ({medals:[],folder_start:0,notices:[], event_history:[], events_selected:undefined,
   news_sequence:0, news_dirty:true, news_active_count:0,
   news_ticker_queue:[],news_ticker_last_id:0,news_ticker_x:0,news_ticker_clock:0,
   news_ticker_left:8,news_ticker_right:184,news_ticker_started:false,news_ticker_overflow:false,
   news_pruned_day:-1, news_capacity_warning:false, events_category:'All'});
 const context = vm.createContext({
-  multiplayer:initial(), mods_get_date:()=>date, news_game_seconds:()=>gameNow,get_timer:()=>now,
+  mouse_wheel_up:()=>false,mouse_wheel_down:()=>false,multiplayer:initial(), mods_get_date:()=>date, news_game_seconds:()=>gameNow,get_timer:()=>now,
   journey_sample:()=>{},journey_live:()=>undefined,
   global:{font:3},string:String,
   variable_global_exists:k=>Object.hasOwn(context.global,k),
@@ -355,6 +355,10 @@ for (const [w,h] of [[512,288],[480,270],[480,300],[512,270],[640,360],[512,256]
     string_width:s=>6*s.length,draw_text:(...a)=>text.push(a),draw_text_transformed:noop,scribble:()=>renderer});
   for(const fn of ['mail_x','mail_y','mail_text','draw_host_notice'])
     vm.runInContext(fn+'='+context[fn].toString(),pane);
+  pane.multiplayer.forum_open=true;
+  pane.draw_host_notice(0,0);
+  assert(!text.length&&!body,'Mail details stay hidden over the Forum');
+  pane.multiplayer.forum_open=false;
   pane.draw_host_notice(0,0);
   assert.deepEqual(text.slice(0,3).map(t=>t[2]),['From','Subject','Date']);
   for(let i=0;i<3;i++){
@@ -423,6 +427,14 @@ context.global.stonks_mp_native_room_name='RoomMain';
 const countInstances=context.instance_number;
 context.instance_number=asset=>asset==='o_blackjack'?1:countInstances(asset);
 assert.equal(context.multiplayer_toolbar_visible(),false,'Bar Blackjack owns its controls even in RoomMain');
+for(const speaking of [false,true]){
+  context.instance_number=asset=>asset==='o_meeting'?1:countInstances(asset);
+  context.global.minigame=Number(speaking);
+  assert.equal(context.multiplayer_toolbar_visible(),false);
+  const reads=coordsRead;
+  context.input_host_events();
+  assert.equal(coordsRead,reads,'Keep native shareholder input even while speaking');
+}
 context.instance_number=countInstances;
 assert.equal(context.multiplayer_toolbar_visible(),true,'Home regains the toolbar after Blackjack');
 context.global.stonks_mp_native_room_name='rm_poker_game';
@@ -458,7 +470,7 @@ Object.assign(context,{json_stringify:JSON.stringify,variable_global_set:(key,te
   assert.equal(key,'stonks_mp_friends_request');requests.push(JSON.parse(text));
 }});
 context.multiplayer.player_rows=['you','offline','online','sent','incoming','friend','away','unknown']
-  .map((state,i)=>({state,token:i+12}));
+  .map((state,i)=>({state,token:i+12,slot:i+1}));
 for (const [i,op] of [[0,''],[1,''],[2,'ask'],[3,'cancel'],[4,'accept'],[5,'remove'],[6,'remove'],[7,'']]) {
   const first=requests.length;
   context.multiplayer.player_busy=false;
@@ -480,7 +492,8 @@ assert.equal(context.player_yen(0),'¥0');
 assert.equal(context.player_yen(123456789012),'¥123,456,789,012');
 context.multiplayer.player_rows=[{state:'online'},{state:'incoming'},{state:'away'}];
 assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya'});
-context.multiplayer.player_rows=[{state:'friend',name:'Matsumoto Takuya',assets:1234567,seconds:0}];
+context.multiplayer.player_rows=[{state:'friend',slot:1,name:'Matsumoto Takuya',assets:1234567,seconds:0}];
+context.multiplayer.player_share=true;
 assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya',amount:1234567,negative:1});
 const details=[];
 context.draw_text=(x,y,text)=>details.push(text);
@@ -498,7 +511,7 @@ for(const player_call of ['dialing','ringing','connected']){
   assert((caption.endsWith(' 48h')===(player_call!=='connected'))&&context.string_width(caption)<=118);
   assert(context.string_width(context.phone_caption({title,expires:gameNow+172800}))<=105);
 }
-const peer={callId:0,state:'friend',token:22,name:'Kai',phone:'ready',ticket:88,answerBy:0};
+const peer={slot:2,callId:0,state:'friend',token:22,name:'Kai',phone:'ready',ticket:88,answerBy:0};
 context.multiplayer.player_rows=[{state:'you'},peer];
 context.multiplayer.player_received=now;
 context.multiplayer.player_busy=false;
@@ -510,6 +523,7 @@ peer.ticket=89;peer.answerBy=gameNow+172800;context.global.vybrano=3;
 for(const [phase,x,op] of [['dialing',370,''],['ringing',370,'answer'],['ringing',433,'hangup'],
                            ['connected',370,''],['connected',433,'hangup']]){
   peer.phone=phase;
+  context.multiplayer.player_call=peer;
   const was=requests.length;
   context.multiplayer.player_busy=false;
   mouseX=x*480/cameraWidth;mouseY=21*300/cameraHeight;
@@ -592,18 +606,23 @@ context.players_refresh();
 assert.equal(context.player_phone_notice().slot,200);
 assert.equal(mp.player_incoming,2);
 assert.equal(mp.player_share,true);
-assert.equal(mp.player_page,24);
-click(322,48);assert.equal(mp.player_page,0);
-assert.equal(context.player_slot(7),200,'Keep actions on their displayed slot until the reply arrives');
+assert.equal(mp.player_rows.length,1);
+assert.equal(context.player_slot(0),200,'Keep the original slot when filtering out empty seats');
 context.global.stonks_mp_friends_reply=JSON.stringify({code:'ok',rows:[ringing]});
 context.players_refresh();assert.equal(context.player_slot(0),1);
 context.irc_receive([post]);assert.equal(mp.irc_rows.length,1);
 context.irc_receive([{...post,id:2,text:'x'.repeat(73)}]);assert.equal(mp.irc_after,1);
 for(let i=2;i<=35;i++)context.irc_receive([{...post,id:i}]);
 assert.equal(mp.irc_rows.length,32);assert.equal(mp.irc_rows[0].id,4);
-click(445,72);assert.equal(mp.irc_scroll,5);
+mp.irc_limit=20;
+click(445,72);assert.equal(mp.irc_scroll,0);
+context.mouse_wheel_up=()=>true;click(440,120);assert.equal(mp.irc_scroll,2);
+context.mouse_wheel_up=()=>false;
 click(126,48);assert(!mp.irc_open&&!mp.players_open);
-click(45,155);assert.equal(mp.events_category,'Expired');
+context.mail_scroll(45,90,2);click(45,130);assert.equal(mp.events_category,'Expired');
+click(126,48);assert.equal(mp.events_category,'All');
+context.mail_scroll(45,90,2);click(45,130);click(209,48);click(126,48);assert.equal(mp.events_category,'All');
+assert.equal(mp.events_selected,undefined);
 {
 const offers=['Invitations','Events','Phone Calls','Amy','Events','Invitations'].map((category,i)=>({
   ...item(i,1991,5,1,'pending'),choice:true,category,phone:i===2,result_note:''}));
@@ -636,10 +655,152 @@ click(120,90);assert(!mp.decisions_open&&mp.events_selected===offers[5]);
 click(390,48);drawList();offers[0].expires=now;
 click(390,90);assert.equal(answers.length,0,'Expired since draw must not answer the next row');
 click(390,118);drawList();click(464,118);assert.deepEqual(answers,[[1,true]],'Double click did not act on a different offer');
-now+=450000;click(464,90);assert.deepEqual(answers,[[1,true],[2,false]]);
+assert(!mp.decisions_open&&mp.events_selected===offers[2]);
+now+=450000;click(300,228);assert.deepEqual(answers,[[1,true],[2,false]]);
+assert.equal(mp.events_selected,offers[3]);
 drawList();click(126,48);assert(!mp.decisions_open);
 }
+{
+  const old=context.resolve_news_choice;
+  const r={phone:true,state:'pending'};
+  context.resolve_news_choice=(n,yes)=>{assert(yes);n.state='answered'};
+  context.mail_pick_up(r);
+  assert.equal(mp.events_category,'Phone Calls');assert(mp.events_open&&mp.call_follow);
+  context.resolve_news_choice=old;context.mail_open_inbox();
+  mp.mail_layout={mx:230,my:231};
+  assert(context.mail_hover(180,223,271,241));assert(!context.mail_hover(279,223,370,241));
+  context.global.window_mouse_suppress=0;mouseY=150;context.mail_block_background();
+  assert.equal(context.global.window_mouse_suppress,1);context.mail_restore_pointer();
+  assert.equal(context.global.window_mouse_suppress,0);
+  context.global.window_mouse_suppress=1;context.mail_block_background();context.mail_restore_pointer();
+  assert.equal(context.global.window_mouse_suppress,1,'Retain an existing native lock');
+}
+// The displayed row remains bound to its server slot while a scroll is in flight.
+{
+  const reply=data=>{
+    context.global.stonks_mp_friends_reply=JSON.stringify({code:'ok',directory:1,compact:true,
+      rows:[],offset:0,total:0,share:false,incoming:0,...data});
+    context.players_refresh();
+  };
+  click(44,48);reply({});assert.equal(mp.player_rows.length,0);
+  const entries=Array.from({length:8},(_,i)=>({state:'online',token:3,slot:10+i,name:'Player '+i,seconds:0}));
+  reply({rows:entries,total:10,call:{...ringing,slot:200}});
+  assert.equal(context.player_phone_notice().slot,200);
+  context.mouse_wheel_down=()=>true;click(77,112);context.mouse_wheel_down=()=>false;
+  assert.equal(mp.player_start,1);assert.equal(context.player_slot(0),10);
+  context.mail_scroll(77,112,7);assert.equal(mp.player_start,2);
+  reply({rows:entries.slice(0,1),total:1});assert.equal(mp.player_start,0);
+  mp.board=1;click(282,47);assert(mp.forum_open&&!mp.players_open&&!mp.irc_open);
+  Object.assign(context.global,{stonks_mp_guest_world_applied:1,houses:3,cars:4});
+  Object.assign(context,{ds_type_list:2,ds_exists:id=>id===3||id===4,ds_list_size:id=>id===3?7:2});
+  assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya',start:0,board:1,homes:7,cars:2,worth:1234567,worthNeg:1});
+  const leaders=[{name:'Maeda',slot:200,count:7}];
+  reply({board:1,rankTotal:1,rankOffset:0,leaders});
+  assert.equal(mp.leaders[0].count,7);
+  click(145,73);assert.equal(mp.board,2);assert.equal(mp.leaders.length,0);
+  reply({board:1,rankTotal:1,rankOffset:0,leaders});assert.equal(mp.leaders.length,0);
+  click(450,73);assert.equal(mp.board,5);
+  const cashRows=[{slot:13,name:"Aki",count:420000},{slot:200,name:"Mio",count:-12500}];
+  const board={board:5,rankTotal:2,rankOffset:0,leaders:cashRows,day:30010,age:0,focus:13,history:[420000,"",399000]};
+  reply(board);assert.equal(mp.focus_slot,13);assert.equal(mp.worth_age,96);
+  assert.deepEqual(Array.from(mp.worth_series.points,x=>x.day),[30008,30010]);
+  reply({...board,day:30011,age:96,history:[250000]});
+  assert.deepEqual(Array.from(mp.worth_series.points,x=>x.day),[29915,30008,30010]);
+  assert.equal(mp.worth_age,192);
+  click(200,111);assert.equal(mp.focus_slot,200);assert.equal(mp.worth_age,0);
+  reply(board);assert(!mp.worth_series,'Late reply cannot steal the user selection');
+  reply({...board,focus:200,history:[-12500,0]});assert.equal(mp.worth_series.low,-12500);
+  assert.equal(mp.worth_series.high,0);
+  reply({...board,leaders:[cashRows[0]],rankTotal:1});assert.equal(mp.focus_slot,13);
+  click(120,48);assert(!mp.forum_open&&mp.events_category==='All');
+  reply({medals:[13,200,0,200,3,17,0,0,0,0,0,0,0,0,0]});
+  assert.equal(context.player_medal(200),1);assert.equal(context.player_medal(17),3);
+  assert.equal(context.player_medal(87),4);
+  context.make_color_rgb=(r,g,b)=>r*65536+g*256+b;
+  assert.equal(new Set(Array.from({length:7},(_,n)=>context.irc_year_color(1980+n))).size,7);
+  assert.equal(context.irc_year_color(1987),context.irc_year_color(1980));
+  for(const width of [480,512,640]){
+    cameraWidth=width;
+    const box=phone(2,true);
+    assert(box.controls===box.left&&box.buttons>=box.title+11&&box.bottom<41);
+    assert.equal(phoneHit(box,box.left+25,box.buttons+4),1);
+    assert.equal(phoneHit(box,box.left+92,box.buttons+4),2);
+    assert.equal(phoneHit(box,box.left+35,box.title+4),3);
+  }
+  cameraWidth=512;
+}
 mp.native_session_id='other';context.players_refresh();assert(!mp.irc_rows.length&&!mp.irc_after);
+// Default to the oldest pending item, without changing newest-first list order.
+{
+  const original=context.multiplayer;
+  const inbox=context.multiplayer=initial();
+  const rows=Array.from({length:10},(_,i)=>item(i+1,1991,5,1,'pending',i));
+  rows[0].expires=now;
+  rows[1].state='acknowledged';
+  rows[2].category='Events';
+  inbox.event_history=rows;
+  const select=()=>context.mail_select_current(context.filtered_news());
+  select();
+  assert.equal(inbox.events_selected.id,3);
+  assert.equal(inbox.mail_start,2);
+  context.acknowledge_news_notice(inbox.events_selected);
+  select();assert.equal(inbox.events_selected.id,4);
+  context.mail_scroll(55,183,-1);select();assert.equal(inbox.mail_start,0);
+  context.mail_scroll(55,183,1);select();assert.equal(inbox.mail_start,1);
+  inbox.events_selected=rows[5];
+  inbox.events_selected.page=0;inbox.events_selected.page_count=3;
+  context.mail_scroll(190,183,1);assert.equal(inbox.events_selected.page,1);
+  context.mail_scroll(55,88,5);assert.equal(inbox.folder_start,2);
+  context.mail_scroll(55,88,-3);assert.equal(inbox.folder_start,0);
+  rows.push(item(11,1991,5,2,'pending'));select();
+  assert.equal(inbox.events_selected.id,6,'new arrivals preserve manual selection');
+  inbox.events_selected.expires=now;
+  select();assert.equal(inbox.events_selected.id,4,'skip expired selection');
+  inbox.events_category='Events';select();
+  assert.equal(inbox.events_selected,undefined,'empty folder');
+  inbox.events_category='Expired';select();
+  assert.equal(inbox.events_selected.id,6,'archive still opens newest first');
+  context.multiplayer=original;
+}
+// Use the exact native font widths in the draw path, independent of output scaling.
+for (const [w,h] of [[480,270],[512,256],[512,288],[640,360],[2440,1440],[2440,1080]]){
+  const toolbar=context.news_toolbar_geometry(w,h,48,[24,32]);
+  const desk=context.mail_view(w,toolbar.background_top);
+  const drawn=[],noop=()=>{};
+  const ui=vm.createContext({...context,multiplayer:{...initial(),mail_layout:desk,
+      native_session_id:'test',player_rows:[],player_note:''},round:Math.round,
+    string_height:()=>12,string_width:s=>s.length*7,draw_get_font:()=>1,
+    draw_text:(x,y,text)=>drawn.push({x,y,text}),make_color_rgb:noop,draw_set_color:noop,
+    mail_box:noop,mail_button:noop,mail_panel:noop});
+  for(const fn of ['mail_x','mail_y','mail_text_y','mail_fit','irc_color','irc_receive','irc_reset',
+      'irc_wrap','irc_transcript','draw_irc','irc_click','mail_scroll','irc_year_color','draw_medal','player_medal','mp_setup_index_valid'])vm.runInContext(fn+'='+context[fn].toString(),ui);
+  ui.irc_reset();
+  const width=ui.mail_x(491)-ui.mail_x(128);
+  const y=ui.mail_text_y(22,37);
+  assert(y>=ui.mail_y(22)&&y+12<=ui.mail_y(37)+1);
+  const messages=['hello there','x'.repeat(72),'a very long example of a sentence that needs to wrap at word boundaries'];
+  const post={id:1,slot:200,minute:780,day:7,month:12,year:1983,name:'A'.repeat(24)};
+  for(const text of messages){
+    ui.irc_receive([{...post,id:post.id++,text}]);
+    const lines=ui.irc_transcript(width);
+    const last=lines.slice(lines.map(l=>l.first).lastIndexOf(true));
+    assert.equal(last.map(l=>l.text).join(''),text);
+    for(const l of last)assert(l.body_x+ui.string_width(l.text)<=width);
+  }
+  for(let id=5;id<=25;id++)ui.irc_receive([{...post,id,name:'Mio',text:'message '+id}]);
+  ui.multiplayer.irc_draft='A'.repeat(72);
+  ui.draw_irc(0,0,0,0);
+  assert(drawn.some(l=>l.text==='07/12'));
+  assert(drawn.some(l=>l.text==='message 25'));
+  assert(drawn.some(l=>l.text.endsWith('|')&&l.x+ui.string_width(l.text)<=ui.mail_x(423)));
+  assert(drawn.every(l=>Number.isInteger(l.x)&&Number.isInteger(l.y)&&l.x+ui.string_width(l.text)<=ui.mail_x(497)));
+  ui.multiplayer.irc_open=true;ui.mail_scroll(300,100,-1);drawn.length=0;ui.draw_irc(0,0,0,0);
+  const before=drawn.filter(l=>l.text.startsWith('message')).map(l=>l.text);
+  assert(before.length&&!before.includes('message 25'));
+  ui.irc_receive([{...post,id:26,text:'x'.repeat(72)}]);
+  drawn.length=0;ui.draw_irc(0,0,0,0);
+  assert.deepEqual(drawn.filter(l=>l.text.startsWith('message')).map(l=>l.text),before);
+}
 // A local personal article, a speculative market report and a private fine.
 context.multiplayer=initial();
 const reader=context.multiplayer;

@@ -9,7 +9,7 @@ assets to a separate multiplayer folder, and patches only that copy.
 Your original game installation and singleplayer saves stay untouched.
 No administrator installation or system-wide environment changes are needed.
 
-Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 213 on all PCs.
+Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 214 on all PCs.
 To update from earlier builds, close the game and installed launcher. Extract the
 new ZIP separately, open Multistonks.exe and choose Update multiplayer.
 Your existing multiplayer saves and settings stay in place.
@@ -21,6 +21,8 @@ Use a fine-grained token limited to this private repository with read-only
 Contents access. Enable and check saves it under your Windows account.
 When a token is saved, leave the field empty and choose Check now to reuse it.
 Disable and forget removes the saved token.
+
+News and Inbox open All at the oldest unread message that is still active.
 
 The launcher remembers the last profile you created or played.
 If the host starts a new world on the same IP and port, use New profile.
@@ -54,7 +56,8 @@ makes that unused slot available again.
 Use the yen button in Charts to see actual starting prices for each period.
 The percent button compares changes from a shared zero baseline.
 
-Open News and select Contacts to see the connected slots. Player 1 hosts.
+Open News and select Contacts to see characters and offline friends.
+Scroll with the mouse wheel. Empty player slots stay hidden. H marks the host.
 Choose Suggest friendship beside another player. The recipient has seven
 in-game days to open News, select Contacts and accept or decline. A pending
 request adds an exclamation mark to News. Either friend can remove the
@@ -63,8 +66,19 @@ see character names. Friends can also see each other's Fortune, reported
 by each game every few seconds. Hover over a name for the full value.
 Only the total is shared. Friends cannot see an itemized portfolio.
 
-Open News -> IRC for the shared #market room. Type a short message
-(up to 72 characters) and press Enter or click Send. Everyone in this
+Stonk Forum shows everyone the top three online players for real estate,
+cars, art, cash and net worth. Each game reports its own figures. Counts
+include starter items. Empty collections earn no medals. Contacts and IRC
+show your best current medal across the five categories. Friends still see
+each other's Fortune in Contacts even outside the top three.
+
+Click a net worth winner to see up to 365 in-game days of reports. Missing
+days are left blank. The history starts over when the host restarts.
+
+Open News -> IRC for the shared #market room. Dates show day/month with
+a different color each year. Scroll the transcript, folder list, message
+list or long letters with the mouse wheel.
+Type up to 72 characters and press Enter or click Send. Everyone in this
 game can read the last 32 messages, including players who join later.
 The host keeps them in memory for the current session only. No public
 IRC service or extra port is used.
