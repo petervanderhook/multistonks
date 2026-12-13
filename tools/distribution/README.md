@@ -1,9 +1,9 @@
 # Windows installer and build instructions
 
-## Friend test 208
+## Friend test 209
 
-Use `MultiStonks-friend-test-208-win-x64.zip` with Steam or GOG 0.11.0.5.
-The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 207 keep existing saves.
+Use `MultiStonks-friend-test-209-win-x64.zip` with Steam or GOG 0.11.0.5.
+The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. Both players need the same build.
 
@@ -53,7 +53,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-208 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-209 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

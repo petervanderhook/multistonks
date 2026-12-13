@@ -3770,6 +3770,69 @@ news_ticker_geometry = fun (width, text_height) {
       text_right: right - 2, text_y: 1, text_scale_y: min(1, 10 / max(1, text_height)) }
 }
 
+reload_notice = fun () {
+  let status = ""
+  if (variable_global_exists("stonks_mp_replay_status")) {
+    status = variable_global_get("stonks_mp_replay_status")
+  }
+  if (status != "Offline - restart and load" and status != "Sync failed - reload") {
+    multiplayer.reload_dismissed = ""
+    return ""
+  }
+  if (multiplayer.reload_dismissed == status) { return "" }
+  return status
+}
+
+-- The recovery loop suspends Step, so handle the local OK button in Draw.
+-- Never save, exit, or submit an action to a lost connection here.
+draw_reload_notice = fun (status) {
+  let camera = view_get_camera(0)
+  let width = camera_get_view_width(camera)
+  let height = camera_get_view_height(camera)
+  let x = floor((width - 322) / 2)
+  let y = floor((height - 116) / 2)
+  let mx = device_mouse_x_to_gui(0) * width / display_get_gui_width() - x
+  let my = device_mouse_y_to_gui(0) * height / display_get_gui_height() - y
+  let hover = mx >= 121 and mx <= 201 and my >= 88 and my <= 107
+  if (hover and mouse_check_button_pressed(mb_left)) {
+    mouse_clear(mb_left)
+    multiplayer.reload_dismissed = status
+    return
+  }
+  x += camera_get_view_x(camera)
+  y += camera_get_view_y(camera)
+  let font = draw_get_font()
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let horizontal = draw_get_halign()
+  let vertical = draw_get_valign()
+  if (variable_global_exists("font")) { draw_set_font(global.font) }
+  draw_set_halign(fa_left)
+  draw_set_valign(fa_top)
+  draw_set_alpha(0.45)
+  draw_set_color(0)
+  draw_rectangle(x + 2, y + 2, x + 324, y + 118, false)
+  draw_set_alpha(1)
+  mail_box(x, y, x + 322, y + 116, make_color_rgb(210, 210, 210), false)
+  let blue = make_color_rgb(0, 0, 125)
+  draw_set_color(blue)
+  draw_rectangle(x + 3, y + 3, x + 319, y + 20, false)
+  draw_set_color(16777215)
+  draw_text(x + 10, y + 5, "MULTIPLAYER")
+  draw_set_color(0)
+  let reason = "Connection lost. Reconnect failed."
+  if (status == "Sync failed - reload") { reason = "Could not sync your character." }
+  draw_text(x + 14, y + 29, reason)
+  draw_text(x + 14, y + 49, "Restart MultiStonks with the same profile.")
+  draw_text(x + 14, y + 65, "Choose Load Game to resume your save.")
+  mail_button(x + 121, y + 88, x + 201, y + 107, "OK", hover, blue, 0)
+  draw_set_font(font)
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+  draw_set_halign(horizontal)
+  draw_set_valign(vertical)
+}
+
 draw_news_ticker = fun () {
   if (!host_world_active() or !variable_global_exists("stonks_mp_native_topbar_ready")
       or variable_global_get("stonks_mp_native_topbar_ready") != 1) {
@@ -4466,6 +4529,31 @@ mail_fit = fun (text, width) {
   return string_copy(text, 1, count) + "..."
 }
 
+-- Convert desktop coordinates explicitly. The game's text renderer and
+-- the CRT pass can change the world matrix during a single draw.
+mail_x = fun (x) {
+  if (is_undefined(multiplayer.mail_layout)) { return x }
+  return round(multiplayer.mail_layout.x + x * multiplayer.mail_layout.scale)
+}
+mail_y = fun (y) {
+  if (is_undefined(multiplayer.mail_layout)) { return y }
+  return round(multiplayer.mail_layout.y + y * multiplayer.mail_layout.scale)
+}
+mail_rectangle = fun (left, top, right, bottom, outline) {
+  draw_rectangle(mail_x(left), mail_y(top), mail_x(right), mail_y(bottom), outline)
+}
+mail_line = fun (left, top, right, bottom) {
+  draw_line(mail_x(left), mail_y(top), mail_x(right), mail_y(bottom))
+}
+mail_text = fun (x, y, text) {
+  if (is_undefined(multiplayer.mail_layout) or multiplayer.mail_layout.scale == 1) {
+    draw_text(mail_x(x), mail_y(y), text)
+    return
+  }
+  let scale = multiplayer.mail_layout.scale
+  draw_text_transformed(mail_x(x), mail_y(y), text, scale, scale, 0)
+}
+
 mail_box = fun (left, top, right, bottom, face, inset) {
   let light = 16777215
   let dark = make_color_rgb(57, 57, 65)
@@ -4474,13 +4562,13 @@ mail_box = fun (left, top, right, bottom, face, inset) {
     dark = 16777215
   }
   draw_set_color(face)
-  draw_rectangle(left, top, right, bottom, false)
+  mail_rectangle(left, top, right, bottom, false)
   draw_set_color(light)
-  draw_line(left, bottom, left, top)
-  draw_line(left, top, right, top)
+  mail_line(left, bottom, left, top)
+  mail_line(left, top, right, top)
   draw_set_color(dark)
-  draw_line(right, top, right, bottom)
-  draw_line(right, bottom, left, bottom)
+  mail_line(right, top, right, bottom)
+  mail_line(right, bottom, left, bottom)
 }
 
 mail_panel = fun (left, top, right, bottom, header) {
@@ -4499,35 +4587,35 @@ mail_button = fun (left, top, right, bottom, label, active, blue, ink) {
   mail_box(left, top, right, bottom, face, active)
   draw_set_color(color)
   let text = mail_fit(label, right - left - 4)
-  draw_text(floor((left + right - string_width(text)) / 2), floor((top + bottom - 12) / 2), text)
+  mail_text(floor((left + right - string_width(text)) / 2), floor((top + bottom - 12) / 2), text)
 }
 
 mail_icon = fun (x, y, kind) {
   draw_set_color(0)
-  draw_rectangle(x, y, x + 11, y + 7, false)
+  mail_rectangle(x, y, x + 11, y + 7, false)
   draw_set_color(16777215)
-  draw_rectangle(x + 1, y + 1, x + 10, y + 6, false)
+  mail_rectangle(x + 1, y + 1, x + 10, y + 6, false)
   if (kind == "folder") {
     draw_set_color(0)
-    draw_rectangle(x, y - 1, x + 5, y, false)
+    mail_rectangle(x, y - 1, x + 5, y, false)
     draw_set_color(make_color_rgb(255, 221, 40))
-    draw_rectangle(x + 1, y + 1, x + 10, y + 6, false)
-    draw_line(x + 1, y, x + 4, y)
+    mail_rectangle(x + 1, y + 1, x + 10, y + 6, false)
+    mail_line(x + 1, y, x + 4, y)
   } else if (kind == "chat") {
     draw_set_color(0)
-    draw_line(x + 2, y + 2, x + 9, y + 2)
-    draw_line(x + 2, y + 4, x + 7, y + 4)
-    draw_line(x + 1, y + 9, x + 3, y + 7)
+    mail_line(x + 2, y + 2, x + 9, y + 2)
+    mail_line(x + 2, y + 4, x + 7, y + 4)
+    mail_line(x + 1, y + 9, x + 3, y + 7)
   } else if (kind == "book") {
     draw_set_color(make_color_rgb(44, 74, 192))
-    draw_rectangle(x + 2, y - 1, x + 10, y + 8, false)
+    mail_rectangle(x + 2, y - 1, x + 10, y + 8, false)
     draw_set_color(16777215)
-    draw_rectangle(x + 5, y + 1, x + 7, y + 3, false)
-    draw_rectangle(x + 4, y + 5, x + 8, y + 6, false)
+    mail_rectangle(x + 5, y + 1, x + 7, y + 3, false)
+    mail_rectangle(x + 4, y + 5, x + 8, y + 6, false)
   } else {
     draw_set_color(make_color_rgb(16, 33, 127))
-    draw_line(x + 1, y + 1, x + 5, y + 4)
-    draw_line(x + 5, y + 4, x + 10, y + 1)
+    mail_line(x + 1, y + 1, x + 5, y + 4)
+    mail_line(x + 5, y + 4, x + 10, y + 1)
   }
 }
 
@@ -4539,7 +4627,7 @@ mail_tab = fun (x, y, width, label, icon, active, hover, blue, ink) {
   mail_icon(x + 5, y + 5, icon)
   draw_set_color(ink)
   if (active) { draw_set_color(16777215) }
-  draw_text(x + 21, y + 2, mail_fit(label, width - 23))
+  mail_text(x + 21, y + 2, mail_fit(label, width - 23))
 }
 
 -- The roster response is scoped to the current authenticated session.
@@ -4645,16 +4733,16 @@ draw_irc = fun (ox, oy, ink, blue) {
     if (variable_struct_exists(player, "name")) {
       let y = oy + 86 + online * 17
       draw_set_color(irc_color(i + 1))
-      draw_rectangle(ox + 21, y + 2, ox + 27, y + 8, false)
+      mail_rectangle(ox + 21, y + 2, ox + 27, y + 8, false)
       draw_set_color(ink)
-      draw_text(ox + 31, y, mail_fit(string(i + 1) + " " + string_split(player.name, " ")[0], 83))
+      mail_text(ox + 31, y, mail_fit(string(i + 1) + " " + string_split(player.name, " ")[0], 83))
       online += 1
     }
     i += 1
   }
   draw_set_color(ink)
-  draw_text(ox + 20, oy + 67, "Online (" + string(online) + ")")
-  draw_text(ox + 128, oy + 67, "#market")
+  mail_text(ox + 20, oy + 67, "Online (" + string(online) + ")")
+  mail_text(ox + 128, oy + 67, "#market")
   mail_button(ox + 433, oy + 65, ox + 459, oy + 79, "<", false, blue, ink)
   mail_button(ox + 465, oy + 65, ox + 492, oy + 79, ">", false, blue, ink)
   let total = array_length(multiplayer.irc_rows)
@@ -4671,10 +4759,10 @@ draw_irc = fun (ox, oy, ink, blue) {
     if (hour < 10) { hh = "0" + hh }
     if (minute < 10) { mm = "0" + mm }
     draw_set_color(make_color_rgb(93, 93, 99))
-    draw_text(ox + 128, y, hh + ":" + mm)
+    mail_text(ox + 128, y, hh + ":" + mm)
     draw_set_color(irc_color(row.slot))
     let tag = "<" + string(row.slot) + " " + mail_fit(string_split(row.name, " ")[0], 60) + ">"
-    draw_text(ox + 163, y, tag)
+    mail_text(ox + 163, y, tag)
     draw_set_color(ink)
     let x = 170 + string_width(tag)
     let split = string_length(row.text)
@@ -4684,23 +4772,23 @@ draw_irc = fun (ox, oy, ink, blue) {
       while (space > 0 and string_char_at(row.text, space) != " ") { space -= 1 }
       if (space > 0 and string_width(string_copy(row.text, space + 1, 72)) <= 328) { split = space }
     }
-    draw_text(ox + x, y, string_copy(row.text, 1, split))
-    draw_text(ox + 163, y + 11, string_copy(row.text, split + 1, 72))
+    mail_text(ox + x, y, string_copy(row.text, 1, split))
+    mail_text(ox + 163, y + 11, string_copy(row.text, split + 1, 72))
     i += 1
   }
   mail_box(ox + 125, oy + 225, ox + 427, oy + 242, 16777215, true)
   let draft = multiplayer.irc_draft
   while (string_width(draft) > 285) { draft = string_copy(draft, 2, 72) }
   draw_set_color(ink)
-  draw_text(ox + 130, oy + 228, draft + "|")
+  mail_text(ox + 130, oy + 228, draft + "|")
   mail_button(ox + 432, oy + 225, ox + 493, oy + 242, "Send", multiplayer.irc_sending, blue, ink)
   let status = "Connected to #market"
   if (online == 0) { status = "Waiting for players..." }
   if (multiplayer.player_note != "") { status = multiplayer.player_note }
   if (multiplayer.irc_sending) { status = "Sending..." }
   draw_set_color(ink)
-  draw_text(ox + 20, oy + 249, status)
-  draw_text(ox + 440, oy + 249, string(string_length(multiplayer.irc_draft)) + "/72")
+  mail_text(ox + 20, oy + 249, status)
+  mail_text(ox + 440, oy + 249, string(string_length(multiplayer.irc_draft)) + "/72")
 }
 
 -- Keep the displayed references until the next draw. Incoming messages
@@ -4761,7 +4849,7 @@ mail_scroll_line = fun (text) {
 
 mail_draw_scroll = fun (x, y, width, line) {
   if (string_width(line.text) <= width) {
-    draw_text(x, y, line.text)
+    mail_text(x, y, line.text)
     return
   }
   let now = get_timer()
@@ -4787,7 +4875,7 @@ mail_draw_scroll = fun (x, y, width, line) {
     let glyph = string_char_at(line.text, index)
     let advance = max(1, string_width(glyph))
     if (cursor + advance > width) { return }
-    if (cursor >= 0) { draw_text(x + cursor, y, glyph) }
+    if (cursor >= 0) { mail_text(x + cursor, y, glyph) }
     cursor += advance
     index += 1
   }
@@ -4802,11 +4890,11 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
   multiplayer.decision_rows = []
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 222, 15)
   draw_set_color(ink)
-  draw_text(ox + 21, oy + 65, "Date")
-  draw_text(ox + 65, oy + 65, "Subject")
-  draw_text(ox + 294, oy + 65, "Time left")
-  draw_text(ox + 362, oy + 65, "Reply")
-  if (count == 0) { draw_text(ox + 25, oy + 91, "No decisions pending.") }
+  mail_text(ox + 21, oy + 65, "Date")
+  mail_text(ox + 65, oy + 65, "Subject")
+  mail_text(ox + 294, oy + 65, "Time left")
+  mail_text(ox + 362, oy + 65, "Reply")
+  if (count == 0) { mail_text(ox + 25, oy + 91, "No decisions pending.") }
   let hovered = undefined
   let row = 0
   while (row < 5 and page * 5 + row < count) {
@@ -4816,12 +4904,12 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
     let hover = my >= top and my < top + 28 and mx >= 18 and mx <= 493
     if (hover) {
       draw_set_color(merge_color(16777215, blue, 0.14))
-      draw_rectangle(ox + 17, oy + top, ox + 495, oy + top + 26, false)
+      mail_rectangle(ox + 17, oy + top, ox + 495, oy + top + 26, false)
     }
     draw_set_color(make_color_rgb(205, 205, 205))
-    draw_line(ox + 17, oy + top + 27, ox + 495, oy + top + 27)
+    mail_line(ox + 17, oy + top + 27, ox + 495, oy + top + 27)
     draw_set_color(ink)
-    draw_text(ox + 21, oy + top + 1, string_copy(notice.stamp, 6, 5))
+    mail_text(ox + 21, oy + top + 1, string_copy(notice.stamp, 6, 5))
     draw_set_color(blue)
     if (hover) {
       hovered = notice
@@ -4833,10 +4921,10 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
       draw_set_color(ink)
       mail_draw_scroll(ox + 65, oy + top + 13, 223, multiplayer.decision_text)
     } else {
-      draw_text(ox + 65, oy + top + 1, mail_fit(news_plain_text(notice.title), 221))
+      mail_text(ox + 65, oy + top + 1, mail_fit(news_plain_text(notice.title), 221))
       draw_set_color(ink)
       let preview = news_plain_text(string_copy(notice.text, 1, 180))
-      draw_text(ox + 65, oy + top + 13, short_title_note(preview, 223))
+      mail_text(ox + 65, oy + top + 13, short_title_note(preview, 223))
     }
     let time = "Open"
     if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
@@ -4846,7 +4934,7 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
       if (variable_struct_exists(notice, "same_day") and notice.same_day) { time = "Today" }
       if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { time = "On trip" }
     }
-    draw_text(ox + 294, oy + top + 7, time)
+    mail_text(ox + 294, oy + top + 7, time)
     let labels = news_choice_labels(notice)
     let over = hover and my >= top + 4 and my <= top + 23
     mail_button(ox + 358, oy + top + 4, ox + 421, oy + top + 23, labels.yes, over and mx >= 358 and mx <= 421, blue, ink)
@@ -4857,9 +4945,16 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
   mail_button(ox + 386, oy + 225, ox + 407, oy + 242, "<", false, blue, ink)
   mail_button(ox + 468, oy + 225, ox + 489, oy + 242, ">", false, blue, ink)
   draw_set_color(ink)
-  draw_text(ox + 419, oy + 228, string(page + 1) + " / " + string(pages))
-  draw_text(ox + 20, oy + 228, "Click a subject to read the full message.")
-  draw_text(ox + 20, oy + 249, mail_fit(multiplayer.decision_result, 466))
+  mail_text(ox + 419, oy + 228, string(page + 1) + " / " + string(pages))
+  mail_text(ox + 20, oy + 228, "Click a subject to read the full message.")
+  mail_text(ox + 20, oy + 249, mail_fit(multiplayer.decision_result, 466))
+}
+
+-- Mail uses a 512-wide desktop between rows 15 and 262. Fit that
+-- desktop between the native top bar and the toolbar's actual background.
+mail_view = fun (width, toolbar_top) {
+  let scale = max(0.01, min(1, width / 512, (toolbar_top - 16) / 250))
+  return { x: floor((width - 512 * scale) / 2), y: 15 - 15 * scale, scale: scale }
 }
 
 draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
@@ -4870,13 +4965,14 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   if (multiplayer.players_open) { tab = "Contacts" }
   if (multiplayer.irc_open) { tab = "IRC" }
   draw_set_color(make_color_rgb(0, 102, 105))
-  draw_rectangle(ox, oy + 15, ox + 511, oy + 266, false)
-  mail_box(ox + 10, oy + 19, ox + 502, oy + 264, silver, false)
+  let desktop = multiplayer.mail_layout
+  draw_rectangle(desktop.left, desktop.top, desktop.right, desktop.bottom, false)
+  mail_box(ox + 10, oy + 19, ox + 502, oy + 262, silver, false)
   draw_set_color(blue)
-  draw_rectangle(ox + 13, oy + 22, ox + 499, oy + 37, false)
+  mail_rectangle(ox + 13, oy + 22, ox + 499, oy + 37, false)
   mail_icon(ox + 19, oy + 26, "mail")
   draw_set_color(16777215)
-  draw_text(ox + 38, oy + 25, "STONKS MAIL  -  " + tab)
+  mail_text(ox + 38, oy + 25, "STONKS MAIL  -  " + tab)
   mail_button(ox + 480, oy + 23, ox + 496, oy + 36, "X", false, blue, ink)
   let hover = my >= 41 and my <= 58
   if (multiplayer.native_mode and multiplayer.session_ready and multiplayer.session_role == "guest") {
@@ -4889,7 +4985,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   let decisions = mail_decisions()
   let caption = "Decisions (" + string(array_length(decisions)) + ")"
   mail_tab(ox + 340, oy + 41, 117, caption, "mail", tab == "Decisions", hover and mx >= 340 and mx <= 457, blue, ink)
-  mail_box(ox + 14, oy + 248, ox + 498, oy + 261, silver, true)
+  mail_box(ox + 14, oy + 248, ox + 498, oy + 260, silver, true)
   if (multiplayer.irc_open) {
     draw_irc(ox, oy, ink, blue)
     return
@@ -4904,11 +5000,11 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   }
   mail_panel(ox + 15, oy + 63, ox + 160, oy + 161, 12)
   mail_panel(ox + 15, oy + 164, ox + 160, oy + 245, 13)
-  mail_panel(ox + 164, oy + 63, ox + 497, oy + 245, 40)
+  mail_panel(ox + 164, oy + 63, ox + 497, oy + 245, 46)
   draw_set_color(ink)
-  draw_text(ox + 20, oy + 63, "Folders")
-  draw_text(ox + 35, oy + 164, "Date")
-  draw_text(ox + 73, oy + 164, "Subject")
+  mail_text(ox + 20, oy + 63, "Folders")
+  mail_text(ox + 35, oy + 164, "Date")
+  mail_text(ox + 73, oy + 164, "Subject")
   let categories = news_categories()
   let i = 0
   while (i < array_length(categories)) {
@@ -4918,7 +5014,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     if (selected or (mx >= 17 and mx <= 158 and my >= top and my < top + 12)) {
       draw_set_color(accent)
       if (selected) { draw_set_color(blue) }
-      draw_rectangle(ox + 17, oy + top, ox + 158, oy + top + 11, false)
+      mail_rectangle(ox + 17, oy + top, ox + 158, oy + top + 11, false)
     }
     let count = 0
     let j = 0
@@ -4929,7 +5025,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     mail_icon(ox + 21, oy + top + 3, "folder")
     draw_set_color(ink)
     if (selected) { draw_set_color(16777215) }
-    draw_text(ox + 38, oy + top - 1, category + " (" + string(count) + ")")
+    mail_text(ox + 38, oy + top - 1, category + " (" + string(count) + ")")
     i += 1
   }
   let items = filtered_news()
@@ -4947,36 +5043,33 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     if (selected or (mx >= 17 and mx <= 158 and my >= top and my < top + 13)) {
       draw_set_color(accent)
       if (selected) { draw_set_color(blue) }
-      draw_rectangle(ox + 17, oy + top, ox + 158, oy + top + 12, false)
+      mail_rectangle(ox + 17, oy + top, ox + 158, oy + top + 12, false)
     }
     mail_icon(ox + 20, oy + top + 3, "mail")
     draw_set_color(ink)
     if (selected) { draw_set_color(16777215) }
-    draw_text(ox + 35, oy + top, string_copy(event.stamp, 6, 5))
-    draw_text(ox + 73, oy + top, mail_fit(event.title, 82))
+    mail_text(ox + 35, oy + top, string_copy(event.stamp, 6, 5))
+    mail_text(ox + 73, oy + top, mail_fit(event.title, 82))
     row += 1
   }
   mail_button(ox + 27, oy + 231, ox + 48, oy + 244, "<", false, blue, ink)
   mail_button(ox + 127, oy + 231, ox + 148, oy + 244, ">", false, blue, ink)
   draw_set_color(ink)
-  draw_text(ox + 60, oy + 231, string(multiplayer.events_page + 1) + " / " + string(pages))
-  draw_text(ox + 20, oy + 249, string(total) + " messages")
+  mail_text(ox + 60, oy + 231, string(multiplayer.events_page + 1) + " / " + string(pages))
+  mail_text(ox + 20, oy + 249, string(total) + " messages")
   if (is_undefined(multiplayer.events_selected)) {
-    draw_text(ox + 174, oy + 77, "No messages in this folder.")
-    draw_text(ox + 174, oy + 113, "Expired keeps the last 3 months.")
+    mail_text(ox + 174, oy + 77, "No messages in this folder.")
+    mail_text(ox + 174, oy + 113, "Expired keeps the last 3 months.")
   }
-  if (multiplayer.news_capacity_warning) { draw_text(ox + 134, oy + 249, "Archive limit reached") }
+  if (multiplayer.news_capacity_warning) { mail_text(ox + 134, oy + 249, "Archive limit reached") }
 }
 
-draw_host_notice = fun () {
+draw_host_notice = fun (origin_x, origin_y) {
   if (!multiplayer_toolbar_visible() or !host_world_active() or !multiplayer.events_open
       or multiplayer.players_open or multiplayer.irc_open or multiplayer.decisions_open or is_undefined(multiplayer.events_selected)) {
     return
   }
   let notice = multiplayer.events_selected
-  let camera = view_get_camera(0)
-  let origin_x = camera_get_view_x(camera)
-  let origin_y = camera_get_view_y(camera)
   let color = draw_get_color()
   let alpha = draw_get_alpha()
   let horizontal = draw_get_halign()
@@ -4990,12 +5083,21 @@ draw_host_notice = fun () {
   if (notice.amy) {
     sender = "Amy"
   }
-  draw_text(origin_x + 174, origin_y + 67, "From")
-  draw_text(origin_x + 174, origin_y + 79, "Subject")
-  draw_text(origin_x + 174, origin_y + 91, "Date")
-  draw_text(origin_x + 229, origin_y + 67, sender)
-  draw_text(origin_x + 229, origin_y + 79, mail_fit(notice.title, 260))
-  draw_text(origin_x + 229, origin_y + 91, notice.stamp)
+  -- Keep the reading pane in native font pixels, including on short
+  -- cameras. Only the available wrap width and page height change.
+  let left = mail_x(origin_x + 164) + 8
+  let right = mail_x(origin_x + 497) - 8
+  let top = mail_y(origin_y + 63)
+  let divider = mail_y(origin_y + 109)
+  let line = max(12, string_height("Ag"))
+  let first = top + max(1, floor((divider - top - 3 * line) / 2))
+  let value_x = left + max(56, string_width("Subject") + 8)
+  draw_text(left, first, "From")
+  draw_text(left, first + line, "Subject")
+  draw_text(left, first + line * 2, "Date")
+  draw_text(value_x, first, mail_fit(sender, right - value_x))
+  draw_text(value_x, first + line, mail_fit(notice.title, right - value_x))
+  draw_text(value_x, first + line * 2, notice.stamp)
   let status = notice.state
   if (news_pending(notice)) {
     status = "Unread"
@@ -5007,14 +5109,14 @@ draw_host_notice = fun () {
       if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { status = "During vacation" }
     }
   }
-  draw_text(origin_x + 490 - string_width(status), origin_y + 249, status)
-  let renderer = scribble(notice.text).starting_format(font_get_name(draw_get_font()), ink).wrap(314, 98, false).align(fa_left, fa_top)
+  mail_text(origin_x + 490 - string_width(status), origin_y + 249, status)
+  let renderer = scribble(notice.text).starting_format(font_get_name(draw_get_font()), ink).wrap(right - left, max(12, mail_y(origin_y + 208) - divider - 5), false).align(fa_left, fa_top)
   notice.page_count = renderer.get_page_count()
   notice.page = min(notice.page, max(0, notice.page_count - 1))
-  renderer.page(notice.page).draw(origin_x + 173, origin_y + 109)
+  renderer.page(notice.page).draw(left, divider + 5)
   draw_set_color(ink)
   if (notice.result_note != "") {
-    draw_text(origin_x + 173, origin_y + 209, short_title_note(notice.result_note, 314))
+    mail_text(origin_x + 173, origin_y + 209, short_title_note(notice.result_note, 314))
   }
   if (news_pending(notice)) {
     if (notice.choice) {
@@ -5029,7 +5131,7 @@ draw_host_notice = fun () {
     mail_button(origin_x + 384, origin_y + 223, origin_x + 406, origin_y + 241, "<", false, ink, ink)
     mail_button(origin_x + 466, origin_y + 223, origin_x + 488, origin_y + 241, ">", false, ink, ink)
     draw_set_color(ink)
-    draw_text(origin_x + 414, origin_y + 227, string(notice.page + 1) + "/" + string(notice.page_count))
+    mail_text(origin_x + 414, origin_y + 227, string(notice.page + 1) + "/" + string(notice.page_count))
   }
   draw_set_color(color)
   draw_set_alpha(alpha)
@@ -5209,11 +5311,11 @@ player_controls = fun (state) {
 draw_player_button = fun (left, top, right, caption, accent, ink, focus) {
   if (focus) {
     draw_set_color(accent)
-    draw_rectangle(left, top, right, top + 15, false)
+    mail_rectangle(left, top, right, top + 15, false)
   }
   draw_set_color(ink)
-  draw_rectangle(left, top, right, top + 15, true)
-  draw_text(left + 4, top + 3, caption)
+  mail_rectangle(left, top, right, top + 15, true)
+  mail_text(left + 4, top + 3, caption)
 }
 
 player_yen = fun (amount) {
@@ -5231,11 +5333,11 @@ player_yen = fun (amount) {
 
 draw_players = fun (ox, oy, accent, ink, mx, my) {
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 16)
-  draw_text(ox + 20, oy + 66, "Player")
-  draw_text(ox + 138, oy + 66, "Status")
-  draw_text(ox + 194, oy + 66, "Assets")
-  draw_text(ox + 286, oy + 66, "Friendship")
-  draw_text(ox + 421, oy + 66, "Phone")
+  mail_text(ox + 20, oy + 66, "Player")
+  mail_text(ox + 138, oy + 66, "Status")
+  mail_text(ox + 194, oy + 66, "Assets")
+  mail_text(ox + 286, oy + 66, "Friendship")
+  mail_text(ox + 421, oy + 66, "Phone")
   let detail = ""
   let i = 0
   while (i < array_length(multiplayer.player_rows)) {
@@ -5259,10 +5361,10 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     }
     if (item.state == "you" or item.state == "incoming") {
       draw_set_color(accent)
-      draw_rectangle(ox + 18, oy + top, ox + 278, oy + top + 15, false)
+      mail_rectangle(ox + 18, oy + top, ox + 278, oy + top + 15, false)
     }
     draw_set_color(ink)
-    draw_text(ox + 20, oy + top + 3, prefix + name)
+    mail_text(ox + 20, oy + top + 3, prefix + name)
     let status = controls[0]
     if (item.seconds > 0) {
       if (item.seconds > 86400) {
@@ -5271,7 +5373,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
         status += " " + string(ceil(item.seconds / 3600)) + "h"
       }
     }
-    draw_text(ox + 138, oy + top + 3, status)
+    mail_text(ox + 138, oy + top + 3, status)
     if (item.state == "friend" or item.state == "you") {
       let amount = undefined
       if (item.state == "you" and variable_global_exists("fortune")) { amount = global.fortune }
@@ -5282,7 +5384,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
         if (detail != "" and focus) { detail += "    " + label }
         if (string_width(label) > 86) { label = "¥" + string_format(amount / 1000000000, 1, 2) + "B" }
       }
-      draw_text(ox + 194, oy + top + 3, label)
+      mail_text(ox + 194, oy + top + 3, label)
     }
     if (controls[2] != "") {
       draw_player_button(ox + 286, oy + top, ox + 410, controls[1], accent, ink, focus and mx >= 286 and mx <= 410)
@@ -5300,7 +5402,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
   if (note == "") { note = detail }
   if (note == "") { note = "H = Host    Friends' assets refresh every few seconds." }
   if (multiplayer.player_busy) { note = "Sending..." }
-  draw_text(ox + 20, oy + 249, mail_fit(note, 470))
+  mail_text(ox + 20, oy + 249, mail_fit(note, 470))
 }
 
 input_players = fun (x, y) {
@@ -5531,8 +5633,13 @@ draw_host_events = fun () {
     button += 1
   }
   if (multiplayer.events_open) {
-    draw_mail_window(origin_x, origin_y, hover_x * toolbar.width / display_get_gui_width(),
-        hover_y * toolbar.height / display_get_gui_height(), accent, ink)
+    let desktop = mail_view(toolbar.width, toolbar.background_top)
+    let mx = (hover_x * toolbar.width / display_get_gui_width() - desktop.x) / desktop.scale
+    let my = (hover_y * toolbar.height / display_get_gui_height() - desktop.y) / desktop.scale
+    multiplayer.mail_layout = { x: origin_x + desktop.x, y: origin_y + desktop.y, scale: desktop.scale,
+        left: origin_x, top: origin_y + 15, right: origin_x + toolbar.width - 1,
+        bottom: origin_y + toolbar.background_top - 1 }
+    draw_mail_window(0, 0, mx, my, accent, ink)
     -- The native cursor draws its tooltip after this News screen. Suppress
     -- Home's hover presentation without touching input or world pause flags.
     let cursor = instance_find(asset_get_index("o_cursor"), 0)
@@ -5579,9 +5686,10 @@ input_host_events = fun () {
   if (!mouse_check_button_pressed(mb_left)) {
     -- Native widgets may also inspect held input. A drag over the mail reader
     -- belongs to this screen, including the frames after its first click.
-    if (multiplayer.events_open and mouse_check_button(mb_left)
-        and x >= 6 and x <= display_get_gui_width() - 6 and y >= 22 and y <= 266) {
-      mouse_clear(mb_left)
+    if (multiplayer.events_open and mouse_check_button(mb_left)) {
+      let height = camera_get_view_height(view_get_camera(0))
+      let held_y = y * height / display_get_gui_height()
+      if (held_y >= 15 and held_y < height - 22) { mouse_clear(mb_left) }
     }
     return
   }
@@ -5629,10 +5737,13 @@ input_host_events = fun () {
     }
     multiplayer.events_open = false
     multiplayer.events_selected = undefined
-  } else if (multiplayer.events_open and x >= 6 and x <= display_get_gui_width() - 6 and y >= 22 and y <= 266) {
-    mouse_clear(mb_left)
-    x = x * toolbar.width / display_get_gui_width()
+  } else if (multiplayer.events_open) {
     y = y * toolbar.height / display_get_gui_height()
+    if (y < 15 or y >= toolbar.background_top) { return }
+    mouse_clear(mb_left)
+    let desktop = mail_view(toolbar.width, toolbar.background_top)
+    x = (x * toolbar.width / display_get_gui_width() - desktop.x) / desktop.scale
+    y = (y - desktop.y) / desktop.scale
     if (x >= 480 and x <= 496 and y >= 23 and y <= 36) {
       multiplayer.events_open = false
       multiplayer.events_selected = undefined
@@ -7313,6 +7424,8 @@ multiplayer = {
   news_pruned_day: -1,
   news_capacity_warning: false,
   events_open: false,
+  reload_dismissed: "",
+  mail_layout: undefined,
   events_selected: undefined,
   events_page: 0,
   events_category: "All",
@@ -7752,6 +7865,9 @@ multiplayer = {
     restore_host_world_tab()
   },
   draw_end: fun () {
+    multiplayer.mail_layout = undefined
+    let notice = reload_notice()
+    if (notice != "") { draw_reload_notice(notice) return }
     if (journey_pending()) { draw_journey(false) return }
     if (native_options_screen_active()) { return }
     let date = mods_get_date()
@@ -7772,9 +7888,11 @@ multiplayer = {
           pal_swap_set(global.my_pal_sprite, global.theme, false)
         }
         draw_host_events()
-        draw_host_notice()
+        if (!is_undefined(multiplayer.mail_layout)) { draw_host_notice(0, 0) }
+        multiplayer.mail_layout = undefined
         draw_incoming_phone()
       } catch error {
+        multiplayer.mail_layout = undefined
         if (!multiplayer.news_draw_failed) {
           multiplayer.news_draw_failed = true
           write_probe("News draw failed: " + string(error))

@@ -43,7 +43,7 @@ assert.doesNotMatch(tokens(source),/\btry\s*\{/, 'Catspeak requires do before a 
 for (const match of tokens(source).matchAll(/\blet\s+([A-Za-z_][A-Za-z_0-9]*)/g))
   assert(!keywords.has(match[1]), 'Reserved Catspeak local: ' + match[1]);
 const names = ['market_topic','market_title','market_render','market_local_story','market_mail','market_plain',
-  'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','native_invite_count','news_calendar','news_month_days','news_cutoff','news_pending','news_now','news_day_expired','news_horse_final_valid',
+  'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','news_calendar','news_month_days','news_cutoff','news_pending','news_now','news_day_expired','news_horse_final_valid',
   'news_insert_history','news_prune_history','news_categories','news_matches_category',
   'mail_scroll_line','mail_draw_scroll','short_title_note','mail_decisions','mail_decision_click','draw_mail_decisions','news_choice_labels',
   'filtered_news','news_ticker_excerpt','news_plain_text','news_refresh_summary',
@@ -51,7 +51,7 @@ const names = ['market_topic','market_title','market_render','market_local_story
   'vacation_active','pending_vacation_fishing','open_vacation_fishing','news_toolbar_layout','multiplayer_toolbar_data','news_ticker_geometry',
   'incoming_phone_layout','incoming_phone_hit','phone_caption',
   'irc_reset','irc_receive','irc_send','irc_click','irc_keyboard','players_refresh','player_phone_action','player_phone_notice','update_player_audio','player_controls','input_players','player_report','player_yen','journey_number','draw_players',
-  'news_ticker_reset','news_ticker_enqueue','news_ticker_step','draw_news_ticker','news_invite_button','news_invite_hit','copy_native_invite',
+  'news_ticker_reset','news_ticker_enqueue','news_ticker_step','draw_news_ticker','mail_x','mail_y','mail_text','mail_line','mail_rectangle','mail_view','draw_host_notice','reload_notice','draw_reload_notice',
   'native_question_owns_input','multiplayer_toolbar_visible','input_host_events','capture_host_speed_inputs'];
 let date = {year:1991,month:5,day:31,hour:0}, now = 100, gameNow=2500000000;
 let currentFont=9, cameraWidth=480, cameraHeight=300, nativeText={31:'Facilities',3362:'Fishing'};
@@ -331,30 +331,59 @@ assert(!source.includes('keyboard_key_press(')&&!source.includes('keyboard_key_r
 assert(source.indexOf('variable_global_set("stonks_mp_toolbar_command", 0)')<source.indexOf('write_probe = fun ('),'Initialize mailbox on every mod load');
 assert(source.includes('reload_development_mod = fun () {\n  variable_global_set("stonks_mp_toolbar_command", 0)')||source.includes('reload_development_mod = fun () {\r\n  variable_global_set("stonks_mp_toolbar_command", 0)'),'Retire queued click before reload closes the session');
 assert(source.includes('close_session = fun (note) {\n  variable_global_set("stonks_mp_toolbar_command", 0)')||source.includes('close_session = fun (note) {\r\n  variable_global_set("stonks_mp_toolbar_command", 0)'));
-const inviteCommands=[];context.send_native_command=command=>inviteCommands.push(command);
-let inviteCases=0;
-for(const role of ['','guest','host'])for(const ready of [false,true])for(const native of [false,true]){
-  Object.assign(context.multiplayer,{native_mode:native,session_role:role,session_ready:ready,native_copy_requested:false});
-  const button=context.news_invite_button();assert.equal(Boolean(button.visible),native&&ready&&role==='host');
-  assert.equal(Boolean(context.news_invite_hit(button,290,48)),native&&ready&&role==='host');inviteCases++;
+assert(!source.includes('news_invite_hit('),'Direct joins have no invite target');
+let mailSizes=0;
+for (const [w,h] of [[512,288],[480,270],[480,300],[512,270],[640,360],[512,256]]){
+  const row=context.news_toolbar_geometry(w,h,48,[24,32,54]);
+  const desk=context.mail_view(w,row.background_top);
+  assert(desk.x>=0 && desk.x+512*desk.scale<=w);
+  assert(desk.y+15*desk.scale>=15-1e-9);
+  assert(desk.y+265*desk.scale<=row.background_top-1+1e-9,'Mail clears toolbar background');
+  if(w===512&&h===288)assert.equal(desk.scale,1);
+  // Run the reading pane with a nonzero camera origin and a native-size font.
+  const text=[], noop=()=>{};
+  let body, wrap;
+  const renderer={starting_format(){return this},wrap(...a){wrap=a;return this},align(){return this},
+    get_page_count:()=>1,page(){return this},draw(...a){body=a}};
+  const pane=vm.createContext({multiplayer:{events_open:true,events_selected:{title:'Letter',category:'News',
+    state:'Read',stamp:'1980-01-02',result_note:'',page:0},mail_layout:{...desk,x:desk.x-16,y:desk.y-9}},
+    multiplayer_toolbar_visible:()=>true,host_world_active:()=>true,is_undefined:x=>x===undefined,
+    round:Math.round,floor:Math.floor,max:Math.max,min:Math.min,draw_set_color:noop,draw_get_color:noop,
+    draw_set_alpha:noop,draw_get_alpha:noop,draw_get_halign:noop,draw_get_valign:noop,
+    draw_set_halign:noop,draw_set_valign:noop,fa_left:0,fa_top:0,draw_get_font:noop,font_get_name:noop,
+    news_color:noop,make_color_rgb:noop,news_pending:()=>false,mail_fit:s=>s,string_height:()=>12,
+    string_width:s=>6*s.length,draw_text:(...a)=>text.push(a),draw_text_transformed:noop,scribble:()=>renderer});
+  for(const fn of ['mail_x','mail_y','mail_text','draw_host_notice'])
+    vm.runInContext(fn+'='+context[fn].toString(),pane);
+  pane.draw_host_notice(0,0);
+  assert.deepEqual(text.slice(0,3).map(t=>t[2]),['From','Subject','Date']);
+  for(let i=0;i<3;i++){
+    assert.equal(text[i][0],body[0]);
+    assert.equal(text[i][1],text[i+3][1]);
+    assert.equal(text[i+3][0],text[3][0]);
+  }
+  assert(text[2][1]+12<=pane.mail_y(109)&&body[1]>pane.mail_y(109));
+  assert(body[0]+wrap[0]<pane.mail_x(497)&&body[1]+wrap[1]<pane.mail_y(223));
+  assert(pane.mail_y(262)+9<=row.background_top-3);
+  mailSizes++;
 }
-Object.assign(context.multiplayer,{native_mode:true,session_role:'host',session_ready:true,native_copy_requested:false,native_invite_index:0,native_max_players:4});
-let invite=context.news_invite_button();assert(invite.right<338,'Copy hitbox does not overlap incoming-call controls');
-for(const [x,y] of [[247,48],[335,48],[290,40],[290,59],[474,32],[290,60]])assert(!context.news_invite_hit(invite,x,y));
-for(let index=0;index<3;index++){
-  context.multiplayer.native_copy_requested=false;invite=context.news_invite_button();assert(context.news_invite_hit(invite,290,48));
-  context.copy_native_invite();assert(!context.news_invite_hit(context.news_invite_button(),290,48),'Pending clipboard export blocks repeated header click');inviteCases++;
+// Terminal failures are drawn even when recovery suspends ordinary Step input.
+{
+  const key='stonks_mp_replay_status';
+  const prev=context.multiplayer;
+  context.multiplayer=initial();
+  for(const state of ['Offline - restart and load','Sync failed - reload']){
+    context.global[key]='Reconnecting...';assert.equal(context.reload_notice(),'');
+    context.global[key]=state;assert.equal(context.reload_notice(),state);
+    const noticeContext=vm.createContext({multiplayer:context.multiplayer,view_get_camera:()=>0,
+      camera_get_view_width:()=>512,camera_get_view_height:()=>288,display_get_gui_width:()=>1280,
+      display_get_gui_height:()=>720,device_mouse_x_to_gui:()=>640,device_mouse_y_to_gui:()=>460,
+      mb_left:1,mouse_check_button_pressed:()=>true,mouse_clear:()=>{},floor:Math.floor});
+    vm.runInContext('('+context.draw_reload_notice.toString()+')('+JSON.stringify(state)+')',noticeContext);
+    assert.equal(context.reload_notice(),'','OK acknowledges this failure once');
+  }
+  delete context.global[key];context.multiplayer=prev;
 }
-assert.deepEqual(inviteCommands,['invite|0','invite|1','invite|2']);assert.equal(context.multiplayer.native_invite_index,0,'Existing invite rotation is preserved');
-context.global.stonks_mp_local_host_owner=1;context.global.stonks_mp_local_host_invite_count=2;
-Object.assign(context.multiplayer,{session_role:'guest',native_copy_requested:false,native_invite_index:0});
-assert(context.news_invite_button().visible,'The local owner keeps invitation controls as a normal player');
-for(let i=0;i<2;i++){context.multiplayer.native_copy_requested=false;context.copy_native_invite();}
-assert.deepEqual(inviteCommands.slice(-2),['invite|0','invite|1']);
-assert.equal(context.multiplayer.native_invite_index,0,'Reserved owner invitation is excluded from friend rotation');
-delete context.global.stonks_mp_local_host_owner;delete context.global.stonks_mp_local_host_invite_count;
-assert(source.includes('news_invite_hit(invite, x, y)'));
-assert(source.includes('draw_mail_window(origin_x, origin_y, hover_x * toolbar.width / display_get_gui_width()'));
 // Still-native questions own both fresh and held clicks, even where News or
 // its toolbar would normally consume them. No callback/default/Destroy path.
 let nativeQuestions=[],pressed=false,held=false,mouseX=100,mouseY=100,cleared=0,coordsRead=0;
@@ -413,7 +442,7 @@ for(const tab of [2,3,5]){
   assert.equal(phoneHit(box,366,box.buttons+5),1);
   assert.equal(phoneHit(box,432,box.buttons+5),2);
   assert.equal(phoneHit(box,300,box.buttons+5),3,'Caller name cannot accept the call');
-  assert.equal(phoneHit(phone(tab,true),290,48),0,'News invite stays clickable');
+  assert.equal(phoneHit(phone(tab,true),290,48),0,'Phone stays clear of Mail tabs');
 }
 const answers=[];
 Object.assign(context,{pending_phone_notice:()=>({id:42}),resolve_news_choice:(n,a)=>answers.push([n.id,a])});
@@ -528,6 +557,22 @@ Object.assign(context,{pending_phone_notice:()=>undefined,json_parse:JSON.parse,
   string_byte_length:Buffer.byteLength,variable_global_set:(key,val)=>{context.global[key]=val;if(key==='stonks_mp_friends_request')sent.push(JSON.parse(val));},
   vk_control:17,vk_shift:16,vk_enter:13,vk_escape:27,vk_backspace:8,keyboard_clear:()=>{},keyboard_check:()=>false});
 const click=(x,y)=>{mouseX=x*480/512;mouseY=y*300/288;context.input_host_events();};
+for (const [w,h] of [[480,270],[512,256],[640,360]]) {
+  cameraWidth=w;cameraHeight=h;
+  const toolbar=context.news_toolbar_geometry(w,h,48,[24,32]);
+  const desktop=context.mail_view(w,toolbar.background_top);
+  const hit=(x,y)=>{
+    mouseX=(desktop.x+x*desktop.scale)*480/w;
+    mouseY=(desktop.y+y*desktop.scale)*300/h;
+    context.input_host_events();
+  };
+  hit(44,48);assert(mp.players_open&&!mp.irc_open);
+  hit(209,48);assert(mp.irc_open&&!mp.players_open);
+  hit(488,29);assert(!mp.events_open,'Scaled close box');
+  mouseX=20*480/w;mouseY=(toolbar.top+3)*300/h;
+  context.input_host_events();assert(mp.events_open,'News button stays accessible');
+}
+cameraWidth=512;cameraHeight=288;
 click(44,48);assert(mp.players_open&&!mp.irc_open);
 click(209,48);assert(mp.irc_open&&!mp.players_open);
 for(const k of [72,73,32,52,50,13,13]){
@@ -643,7 +688,7 @@ assert(source.includes('multiplayer.events_open and !native_question_owns_input(
 // listener, quantity editor or overlay should compete with that window.
 assert.doesNotMatch(source,/guest_stock_drawer|mp_guest_stock_(input|draw|request_)|guest_stock_edit/);
 console.log(JSON.stringify({status:'PASS',sourceBytes:bytes.length,
-  toolbarCases,tickerCases,tickerStateCases,inviteCases,popupInputCases,
+  toolbarCases,tickerCases,tickerStateCases,mailSizes,popupInputCases,
   scope:'Actual helper bodies translated to JavaScript, delimiter and source-contract checks',
   nativeCatspeakCompile:false,nativeUiRuntime:false}));
 module.exports={tokens,source};

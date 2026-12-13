@@ -9,8 +9,8 @@ assets to a separate multiplayer folder, and patches only that copy.
 Your original game installation and singleplayer saves stay untouched.
 No administrator installation or system-wide environment changes are needed.
 
-Setup uses %LOCALAPPDATA%\MultiStonks-01105. Both PCs need build 208.
-To update from 207, close the game and installed launcher. Extract the
+Setup uses %LOCALAPPDATA%\MultiStonks-01105. Use build 209 on both PCs.
+To update from 208, close the game and installed launcher. Extract the
 new ZIP separately, open Multistonks.exe and choose Update multiplayer.
 Your existing multiplayer saves and settings stay in place.
 At the end of setup or update, you can create a desktop shortcut,
@@ -19,6 +19,9 @@ launch MultiStonks immediately, or do both.
 Click Play. The launcher creates your first multiplayer save profile
 automatically. Use New profile only for another server or separate game.
 Use Load Game with the same profile to resume a saved character.
+If the network drops, allow up to 30 seconds for an automatic reconnect.
+If a restart message appears, reopen MultiStonks with the same profile
+and choose Load Game once the host is available.
 
 On a home network, choose Multiplayer -> Host. Set Listen to All interfaces
 and share your LAN IPv4 address and TCP port (default 49312).
