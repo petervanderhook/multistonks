@@ -20,6 +20,7 @@ public sealed class WorldSave { public string id; public string name; }
 public sealed class InstallState {
  public int schema=1; public string edition; public string originalDirectory; public string executableSha256;
  public string originalExecutableSha256; public string originalDataSha256;
+ public string selectedProfile;
  public List<OwnedFile> files=new List<OwnedFile>(); public List<WorldSave> worlds=new List<WorldSave>();
 }
 public static partial class App {
@@ -127,7 +128,7 @@ public static partial class App {
   var originalExe=Hash(Path.Combine(source,"STONKS-9800.exe")); var originalData=Hash(Path.Combine(source,"data.win")); var state=new InstallState {edition=edition,originalDirectory=source,originalExecutableSha256=originalExe,originalDataSha256=originalData};
   var archive=Directory.Exists(root)?Directory.GetFiles(root,"uninstalled-*.json").OrderByDescending(Path.GetFileName,StringComparer.Ordinal).FirstOrDefault():null;
   InstallState previous=null;
-  if(archive!=null) { previous=State(root,archive); Need(previous.edition==edition&&previous.originalExecutableSha256==originalExe&&previous.originalDataSha256==originalData,"Preserved worlds belong to a different game build. Choose a new folder."); state.worlds=previous.worlds; if(previous.executableSha256!=null) { var retained=RetainedImage(root,previous.executableSha256); OrdinaryAncestors(Path.GetDirectoryName(retained)); Need(Hash(retained)==previous.executableSha256,"The retained game image changed. Existing profiles were preserved; use a new folder."); } }
+  if(archive!=null) { previous=State(root,archive); Need(previous.edition==edition&&previous.originalExecutableSha256==originalExe&&previous.originalDataSha256==originalData,"Preserved worlds belong to a different game build. Choose a new folder."); state.worlds=previous.worlds; state.selectedProfile=previous.selectedProfile; if(previous.executableSha256!=null) { var retained=RetainedImage(root,previous.executableSha256); OrdinaryAncestors(Path.GetDirectoryName(retained)); Need(Hash(retained)==previous.executableSha256,"The retained game image changed. Existing profiles were preserved; use a new folder."); } }
   Need(!Directory.Exists(Game(root))||archive!=null,"This folder contains an unrecognized game copy. Choose a new folder.");
   var assets=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   foreach(var name in AssetFiles) if(File.Exists(Path.Combine(source,name))) assets.Add(Path.Combine(Game(root),name),Path.Combine(source,name));
@@ -256,13 +257,15 @@ public static partial class App {
   WriteNew(Path.Combine(profile,"l","STONKS_9800","settings.ini"),"[global]\r\nfullscreen=\"0.000000\"\r\nsizescreen=\"2.000000\"\r\nwindow_custom_w=\"1280.000000\"\r\nwindow_custom_h=\"720.000000\"\r\nnotfirstintro=\"1.000000\"\r\nchart_pct=\"0.000000\"\r\n");
   var nonce=new byte[16]; using(var rng=RandomNumberGenerator.Create()) rng.GetBytes(nonce);
   var metadata=new Dictionary<string,object> {{"schema",1},{"edition",state.edition=="Steam"?1:2},{"executable",Exe(root)},{"executableSha256",state.executableSha256},{"localAppData",Path.Combine(profile,"l")},{"appData",Path.Combine(profile,"r")},{"nonce",Hex(nonce)}};
-  WriteNew(Path.Combine(profile,"mp-profile.json"),Json.Serialize(metadata)); state.worlds.Add(world); ReplaceState(root,state); return world;
+  WriteNew(Path.Combine(profile,"mp-profile.json"),Json.Serialize(metadata)); state.worlds.Add(world); state.selectedProfile=world.id; ReplaceState(root,state); return world;
  }
  public static int Launch(string root,string id,Action<int> started) {
   RequireComplete(root);
   var state=State(root); var world=state.worlds.SingleOrDefault(w=>w.id==id); Need(world!=null,"Choose an existing world."); Need(Hash(Exe(root))==state.executableSha256,"The installed game changed.");
   var profile=Path.Combine(root,"p","c-"+world.id); OrdinaryAncestors(profile); var metadata=Read<Dictionary<string,object>>(Path.Combine(profile,"mp-profile.json"));
   Need((string)metadata["executable"]==Exe(root)&&(string)metadata["executableSha256"]==state.executableSha256&&(string)metadata["localAppData"]==Path.Combine(profile,"l")&&(string)metadata["appData"]==Path.Combine(profile,"r"),"World save metadata does not match this installation.");
+  // Only remember an existing, validated profile. The preference is never a path.
+  if(state.selectedProfile!=world.id){state.selectedProfile=world.id; ReplaceState(root,state);}
   var start=new ProcessStartInfo(Exe(root),"-inawindow") {UseShellExecute=false,WorkingDirectory=Game(root),CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
   start.EnvironmentVariables["LOCALAPPDATA"]=Path.Combine(profile,"l"); start.EnvironmentVariables["APPDATA"]=Path.Combine(profile,"r"); start.EnvironmentVariables.Remove("STONKS_DEV_TEST_NAMESPACE");
   if(state.edition=="Steam") { start.EnvironmentVariables["SteamAppId"]="1539140"; start.EnvironmentVariables["SteamGameId"]="1539140"; }
@@ -357,9 +360,9 @@ public static partial class App {
    } else {
     RequireComplete(root);
     Controls.Add(new Label {Text="Press Play, then choose Multiplayer in STONKS. Singleplayer saves stay separate.",Left=18,Top=62,Width=570,Height=35}); worlds.SetBounds(18,146,407,28); Controls.Add(worlds); RefreshWorlds();
-    Controls.Add(new Label {Text="Multiplayer saves",Left=18,Top=119,Width=475,Height=23});
-    Controls.Add(new Label {Text="Use New profile only for a different server or a separate game.",Left=18,Top=184,Width=575,Height=32});
-    ButtonAt("New profile…",438,142,150,()=>{using(var prompt=new Form {Text="New multiplayer save profile",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();worlds.SelectedIndex=worlds.Items.Count-1;}}});
+    Controls.Add(new Label {Text="Multiplayer profile",Left=18,Top=119,Width=475,Height=23});
+    Controls.Add(new Label {Text="Use New profile for a new world, even at the same IP and port.\nTo return to a character, choose its profile and use Load Game.",Left=18,Top=184,Width=575,Height=58});
+    ButtonAt("New profile…",438,142,150,()=>{using(var prompt=new Form {Text="New multiplayer save profile",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();}}});
     AcceptButton=ButtonAt("Play",18,255,180,()=>{var state=State(root);var selected=state.worlds.Count==0?NewWorld(root,"Multiplayer"):state.worlds[Math.Max(0,worlds.SelectedIndex)];if(state.worlds.Count==0)RefreshWorlds();Hide();Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}finally{BeginInvoke((Action)(()=>Show()));}});});
     ButtonAt("Singleplayer",211,255,160,()=>{var s=State(root);Process.Start(new ProcessStartInfo(Path.Combine(s.originalDirectory,"STONKS-9800.exe")) {UseShellExecute=true,WorkingDirectory=s.originalDirectory});});
     ButtonAt("Remove mod",418,255,172,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);try{DesktopLink(root,true);}catch(Exception){/* Keep unrecognized or inaccessible shortcuts. */}Close();}});
@@ -367,7 +370,13 @@ public static partial class App {
    status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
    if(File.Exists(StatePath(root))&&String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) SetupUpdates();
   }
-  void RefreshWorlds() { worlds.Items.Clear(); foreach(var world in State(root).worlds) worlds.Items.Add(world.name); if(worlds.Items.Count==0)worlds.Items.Add("Default (automatic)");worlds.SelectedIndex=0; }
+  void RefreshWorlds() {
+   var state=State(root);
+   worlds.Items.Clear();
+   foreach(var world in state.worlds)worlds.Items.Add(world.name);
+   if(worlds.Items.Count==0)worlds.Items.Add("Default (automatic)");
+   worlds.SelectedIndex=Math.Max(0,state.worlds.FindIndex(w=>w.id==state.selectedProfile));
+  }
  }
 }
 }

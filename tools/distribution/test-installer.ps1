@@ -36,6 +36,7 @@ $originalExe=Hash (Join-Path $GameDirectory 'STONKS-9800.exe')
 $originalData=Hash (Join-Path $GameDirectory 'data.win')
 $null=Invoke-Setup @('--install','--game',$GameDirectory,'--root',$root,'--edition',$Edition)
 $world=Invoke-Setup @('--new-world','Installer preservation check','--root',$root)
+Check 'New profile becomes the launcher selection' ((Get-Content -LiteralPath (Join-Path $root 'installation.json') -Raw|ConvertFrom-Json).selectedProfile -ceq $world.id)
 $profile=Join-Path $root ('p\c-'+$world.id)
 $metadata=Join-Path $profile 'mp-profile.json'
 $settings=Join-Path $profile 'l\STONKS_9800\settings.ini'
@@ -76,6 +77,7 @@ try {
 } finally {$lock.Dispose()}
 $null=Invoke-Setup @('--update','--root',$root)
 Check 'Retry completed the update with matching cache and executable' ((Hash $mod) -eq $newHash -and (Hash $cache) -eq $newHash -and (Hash $installedGame) -eq $preparedHash -and !(Test-Path (Join-Path $root 'pending-update.json')))
+Check 'Update kept the selected profile' ((Get-Content -LiteralPath $statePath -Raw|ConvertFrom-Json).selectedProfile -ceq $world.id)
 Check 'Update kept private files, chart preference and unrelated data' ((Hash $metadata) -eq $profileHash -and (Hash $settings) -eq $settingsHash -and (Hash $canary) -eq $canaryHash -and (Hash $unknown) -eq $unknownHash)
 $null=Invoke-Setup @('--uninstall','--root',$root)
 Check 'Uninstall preserved the private profile and display settings' ((Hash $canary) -eq $canaryHash -and (Hash $metadata) -eq $profileHash -and (Hash $settings) -eq $settingsHash)
@@ -83,6 +85,7 @@ Check 'Uninstall preserved an unknown game file' ((Hash $unknown) -eq $unknownHa
 Check 'Uninstall removed the recorded mod and game executable' (!(Test-Path -LiteralPath (Join-Path $root 'game\STONKS-9800.exe')) -and !(Test-Path -LiteralPath (Join-Path $root 'game\mods\Aurie\StonksMultiplayer.dll')))
 $null=Invoke-Setup @('--install','--game',$GameDirectory,'--root',$root,'--edition',$Edition)
 $state=Get-Content -LiteralPath $statePath -Raw|ConvertFrom-Json
+Check 'Reinstall kept the selected profile' ($state.selectedProfile -ceq $world.id)
 Check 'Reinstall retained the same world catalogue and profile bytes' ($state.worlds.Count -eq 1 -and $state.worlds[0].id -ceq $world.id -and (Hash $metadata) -eq $profileHash)
 $stateBytes=[IO.File]::ReadAllBytes($statePath)
 try {
