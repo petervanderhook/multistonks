@@ -4929,14 +4929,20 @@ mail_hover = fun (left, top, right, bottom) {
 }
 
 mail_button = fun (left, top, right, bottom, label, active, blue, ink) {
-  let face = make_color_rgb(210, 210, 210)
+  mail_button_face(left, top, right, bottom, label, active, blue, ink, make_color_rgb(210, 210, 210))
+}
+
+mail_button_face = fun (left, top, right, bottom, label, active, blue, ink, face) {
   let color = ink
   if (active) {
     face = blue
     color = 16777215
   }
   let hover = mail_hover(left, top, right, bottom)
-  if (hover and !active) { face = make_color_rgb(245, 245, 255) }
+  if (hover and !active) {
+    if (face == make_color_rgb(210, 210, 210)) { face = make_color_rgb(245, 245, 255) }
+    else { face = merge_color(face, 16777215, 0.65) }
+  }
   mail_box(left, top, right, bottom, face, active)
   if (hover) {
     draw_set_color(blue)
@@ -5934,17 +5940,19 @@ draw_host_notice = fun (origin_x, origin_y) {
   if (news_pending(notice)) {
     if (notice.choice) {
       let labels = news_choice_labels(notice)
-      mail_button(origin_x + 180, origin_y + 223, origin_x + 271, origin_y + 241, labels.yes, false, ink, ink)
-      mail_button(origin_x + 279, origin_y + 223, origin_x + 370, origin_y + 241, labels.no, false, ink, ink)
+      mail_button_face(origin_x + 180, origin_y + 223, origin_x + 271, origin_y + 241, labels.yes, false, ink, ink, make_color_rgb(194, 226, 195))
+      mail_button_face(origin_x + 279, origin_y + 223, origin_x + 370, origin_y + 241, labels.no, false, ink, ink, make_color_rgb(239, 201, 198))
     } else {
-      mail_button(origin_x + 180, origin_y + 223, origin_x + 271, origin_y + 241, "OK", false, ink, ink)
+      mail_button(origin_x + 397, origin_y + 223, origin_x + 488, origin_y + 241, "OK", false, ink, ink)
     }
   }
   if (notice.page_count > 1) {
-    mail_button(origin_x + 384, origin_y + 223, origin_x + 406, origin_y + 241, "<", false, ink, ink)
-    mail_button(origin_x + 466, origin_y + 223, origin_x + 488, origin_y + 241, ">", false, ink, ink)
+    let thumb = max(6, floor(94 / notice.page_count))
+    let offset = floor((94 - thumb) * notice.page / (notice.page_count - 1))
+    draw_set_color(make_color_rgb(215, 215, 215))
+    mail_rectangle(origin_x + 491, origin_y + 114, origin_x + 493, origin_y + 208, false)
     draw_set_color(ink)
-    mail_text(origin_x + 414, origin_y + 227, string(notice.page + 1) + "/" + string(notice.page_count))
+    mail_rectangle(origin_x + 491, origin_y + 114 + offset, origin_x + 493, origin_y + 114 + offset + thumb, false)
   }
   draw_set_color(color)
   draw_set_alpha(alpha)
@@ -6985,12 +6993,14 @@ input_host_events = fun () {
       }
     } else if (!is_undefined(multiplayer.events_selected) and y >= 223 and y <= 241) {
       let notice = multiplayer.events_selected
-      if (((x >= 180 and x <= 271) or (x >= 279 and x <= 370)) and news_pending(notice)) {
-        if (notice.choice) {
+      if (news_pending(notice)) {
+        -- Keep acknowledgement clicks outside both decision hit boxes, even
+        -- when the next unread message takes focus on the following frame.
+        if (notice.choice and ((x >= 180 and x <= 271) or (x >= 279 and x <= 370))) {
           if (get_timer() < multiplayer.decision_next) { return }
           multiplayer.decision_next = get_timer() + 400000
           mail_answer(notice, x <= 271)
-        } else if (x <= 271) {
+        } else if (!notice.choice and x >= 397 and x <= 488) {
           acknowledge_news_notice(notice)
           let index = array_length(multiplayer.notices) - 1
           while (index >= 0) {
@@ -7000,12 +7010,6 @@ input_host_events = fun () {
             index -= 1
           }
           multiplayer.events_selected = undefined
-        }
-      } else if ((x >= 384 and x <= 406) or (x >= 466 and x <= 488)) {
-        if (x <= 406) {
-          notice.page = max(0, notice.page - 1)
-        } else {
-          notice.page = min(max(0, notice.page_count - 1), notice.page + 1)
         }
       }
     }
