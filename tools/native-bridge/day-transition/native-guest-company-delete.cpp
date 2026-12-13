@@ -10,6 +10,7 @@ namespace stonks::guestcompany {
 using namespace YYTK;using namespace Aurie;
 namespace {
 constexpr std::array<const char*,4> HookNames{"StonksMP.GuestCompany.Delete","StonksMP.GuestCompany.Bankruptcy","StonksMP.GuestCompany.Merger","StonksMP.GuestCompany.Split"};
+constexpr char RoundName[]="StonksMP.GuestCompany.ForcedSale";
 std::atomic<void*> Active{nullptr};
 void Need(bool yes){if(!yes)throw 1;}
 bool Memory(const void* p,std::size_t n){auto at=reinterpret_cast<std::uintptr_t>(p);if(!at||n>UINTPTR_MAX-at)return false;const auto end=at+n;
@@ -26,6 +27,8 @@ __declspec(noinline) RValue& MergerHook(CInstance* s,CInstance* o,RValue& r,int 
 }
 struct NativeGuestCompanyDelete::Impl {
  YYTKInterface* engine;AurieModule* module;bool steam;Callbacks callbacks;DWORD thread=0;
+ TRoutine round=nullptr;
+ const void* forcedSaleReturn=nullptr;
  bool attempted=false,installed=false,enabled=false;std::array<PFUNC_YYGMLScript,4> originals{};
  std::atomic<unsigned> calls{0};
  Impl(YYTKInterface* e,AurieModule* m,bool s,Callbacks c):engine(e),module(m),steam(s),callbacks(std::move(c)){}
@@ -56,6 +59,17 @@ bool NativeGuestCompanyDelete::Install(DWORD thread)noexcept{auto& s=*impl_;if(s
    std::array<unsigned char,32> hash{};Need(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,entry,pin.size,hash.data(),32)>=0);
    constexpr char digits[]="0123456789abcdef";for(unsigned i=0;i<32;++i)Need(pin.hash[2*i]==digits[hash[i]>>4]&&pin.hash[2*i+1]==digits[hash[i]&15]);
   }
+  // Other_10 rounds the desired quantity before comparing it with the
+  // actual holding. The next two round calls are for inventory, not debt.
+  const auto* sale=base+(s.steam?0x1d3d468:0x1d3d7e8);
+  Need(Memory(sale,5)&&sale[0]==0xe8);
+  std::int32_t rel=0;std::memcpy(&rel,sale+1,4);
+  Need(sale+5+rel==base+(s.steam?0x23770a0:0x23796f0));
+  s.forcedSaleReturn=sale+5;
+  void* round=nullptr;MEMORY_BASIC_INFORMATION image{};
+  Need(AurieSuccess(s.engine->GetNamedRoutinePointer("round",&round))&&Memory(round,1)
+      &&VirtualQuery(round,&image,sizeof(image))&&image.Type==MEM_IMAGE&&image.AllocationBase==base
+      &&MmHookExists(s.module,RoundName)==AURIE_OBJECT_NOT_FOUND);
   void* empty=nullptr;Need(Active.compare_exchange_strong(empty,&s));
   const std::array<void*,4> hooks{reinterpret_cast<void*>(Hook),reinterpret_cast<void*>(BankruptcyHook),reinterpret_cast<void*>(MergerHook),reinterpret_cast<void*>(SplitHook)};
   for(unsigned i=0;i<hooks.size();++i){const auto pin=detail::Pin(s.steam,static_cast<Operation>(i));auto* entry=base+pin.entry;void* trampoline=nullptr;
@@ -65,8 +79,28 @@ bool NativeGuestCompanyDelete::Install(DWORD thread)noexcept{auto& s=*impl_;if(s
    if(Memory(trampoline,1))s.originals[i]=reinterpret_cast<PFUNC_YYGMLScript>(trampoline);
    Need(AurieSuccess(status)&&installed&&s.originals[i]&&trampoline==MmGetHookTrampoline(s.module,HookNames[i])&&trampoline!=entry&&trampoline!=hooks[i]);
   }
+  void* trampoline=nullptr;
+  const auto status=MmCreateHook(s.module,RoundName,round,reinterpret_cast<void*>(RoundShareCount),&trampoline);
+  if(!trampoline)trampoline=MmGetHookTrampoline(s.module,RoundName);
+  if(Memory(trampoline,1))s.round=reinterpret_cast<TRoutine>(trampoline);
+  Need(AurieSuccess(status)&&s.round&&trampoline!=round&&trampoline==MmGetHookTrampoline(s.module,RoundName));
   s.enabled=true;return true;
  }catch(...){s.enabled=false;if(!s.installed){void* own=&s;Active.compare_exchange_strong(own,nullptr);}return false;}
+}
+void NativeGuestCompanyDelete::RoundShareCount(RValue& result,CInstance* self,CInstance* other,int count,RValue* args){
+ auto* s=static_cast<Impl*>(Active.load());
+ if(!s||!s->round)std::terminate();
+ s->round(result,self,other,count,args);
+ if(count!=1||!args||args->m_Kind!=VALUE_REAL||!(args->m_Real>0&&args->m_Real<=0.5)
+    ||result.m_Kind!=VALUE_REAL||result.m_Real!=0||GetCurrentThreadId()!=s->thread||!s->enabled)return;
+ try{
+  if(!s->callbacks.guestDay()||!s->callbacks.owner(self))return;
+  // The builtin's direct caller is GameMaker's common dispatcher. Only
+  // inspect a short stack for a positive fraction rounded down to zero.
+  void* frames[5]{};
+  const auto n=CaptureStackBackTrace(0,5,frames,nullptr);
+  if(std::find(frames,frames+n,s->forcedSaleReturn)!=frames+n)result=RValue(1.0);
+ }catch(...){/* Keep native rounding when the character cannot be verified. */}
 }
 RValue& NativeGuestCompanyDelete::Delete(CInstance* self,CInstance* other,RValue& result,int count,RValue** args,void* caller){return Dispatch(Operation::Delete,self,other,result,count,args,caller);}
 RValue& NativeGuestCompanyDelete::Bankruptcy(CInstance* self,CInstance* other,RValue& result,int count,RValue** args,void* caller){return Dispatch(Operation::Bankruptcy,self,other,result,count,args,caller);}

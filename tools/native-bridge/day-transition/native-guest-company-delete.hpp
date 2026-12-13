@@ -101,6 +101,7 @@ public:
  static YYTK::RValue& Split(YYTK::CInstance*,YYTK::CInstance*,YYTK::RValue&,int,YYTK::RValue**,void*);
  static YYTK::RValue& Merger(YYTK::CInstance*,YYTK::CInstance*,YYTK::RValue&,int,YYTK::RValue**,void*);
 private:
+ static void RoundShareCount(YYTK::RValue&,YYTK::CInstance*,YYTK::CInstance*,int,YYTK::RValue*);
  static YYTK::RValue& Dispatch(Operation,YYTK::CInstance*,YYTK::CInstance*,YYTK::RValue&,int,YYTK::RValue**,void*);
  struct Impl;std::unique_ptr<Impl> impl_;
 };
