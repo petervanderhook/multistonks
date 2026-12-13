@@ -1,9 +1,7 @@
 # MultiStonks
 
-Multiplayer for STONKS-9800 on Windows.
+Multiplayer for STONKS-9800 0.11.0.5 on Windows x64 (Steam and GOG).
 
-[Download the ZIP](https://github.com/petervanderhook/multistonks/releases/download/friend-test-220/MultiStonks-220.zip), extract it, and run `Multistonks.exe`.
+[Download MultiStonks 220](https://github.com/petervanderhook/multistonks/releases/download/friend-test-220/MultiStonks-220.zip), extract the ZIP and run `Multistonks.exe`.
 
-**Updating from build 218 or earlier?** Close the game and launcher, then run the extracted installer once and choose **Update multiplayer**. This keeps your saves.
-
-[Build the executable from source](tools/distribution/README.md#build-from-source) · [Check SHA-256 hashes](tools/distribution/README.md#release-hashes)
+[Build from source](tools/distribution/README.md#build-from-source) · [SHA-256 checksums](https://github.com/petervanderhook/multistonks/releases/download/friend-test-220/SHA256SUMS.txt)
