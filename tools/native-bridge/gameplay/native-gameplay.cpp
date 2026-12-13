@@ -311,7 +311,7 @@ struct NativeGameplay::Impl {
         stage="stock_ui_closed_read";const auto previous=NativePredicate(engine->CallBuiltin("variable_instance_get",{self,RValue("holyday")}));
         // Original o_birza.Create copies control.holyday then overlays the
         // HOST'S personal work availability and insider-trading ban. Preserve
-        // those private overlays independently of the shared holiday/storm;
+        // those private overlays independently of the shared trading schedule;
         // only this fixed UI cache is refreshed, never any controller/calendar.
         stage="stock_ui_ban_exists";Need(NativePredicate(engine->CallBuiltin("variable_global_exists",{RValue("insader_zaborona")})));
         stage="stock_ui_ban_read";const auto ban=engine->CallBuiltin("variable_global_get",{RValue("insader_zaborona")});
@@ -783,9 +783,8 @@ struct NativeGameplay::Impl {
             const bool offer=o.contains("offerTotal");
             Need(offer?aj::ExactKeys(o,{"kind","issuer","side","quantity","incarnation","playerRevision","marketRevision","offerTotal"})
                       :aj::ExactKeys(o,{"kind","issuer","side","quantity","incarnation","playerRevision","marketRevision"}));
-            // Host calendar authority includes native Japanese holidays,
-            // New Year and exceptional closures. Guest private bans belong to
-            // its own wallet adapter; do not apply the host's personal ban.
+            // Ordinary exchange orders follow the two-week cycle. Private
+            // offers and each player's trading restrictions remain separate.
             if(!offer&&frame->marketClosed)return Error("market_closed");
             const auto id=ReadKey(Str(o,"issuer"));const auto side=Str(o,"side");Need(side=="buy"||side=="sell");const auto quantity=UInt(o,"quantity");
             const auto world=custodyStore->ReadWorld();const auto issuer=custodyStore->ReadIssuer(ticket->worldId,id);

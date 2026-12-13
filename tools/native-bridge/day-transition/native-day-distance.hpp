@@ -6,10 +6,16 @@
 namespace stonks::clientworld::detail {
 // Native serial dates are UTC instants. GameMaker reads the calendar in
 // local time. Map a private save's civil date onto the host's journal keys.
-inline int CivilDay(unsigned year,unsigned month,unsigned day)noexcept{
+inline constexpr int CivilDay(unsigned year,unsigned month,unsigned day)noexcept{
     using namespace std::chrono;
     return static_cast<int>((sys_days{std::chrono::year{static_cast<int>(year)}/month/day}
         -sys_days{1899y/12/30}).count());
+}
+// Count civil days, never elapsed real time or week numbers that reset in
+// January. The first weekend of 1980 is open, the second one is closed.
+inline constexpr bool MarketWeekendClosed(unsigned year,unsigned month,unsigned day)noexcept{
+    const int offset=CivilDay(year,month,day)-CivilDay(1980,1,12);
+    return (offset%14+14)%14<2;
 }
 inline double HostSaveDay(double hostDate,int hostCivil,int savedCivil)noexcept{
     return std::floor(hostDate)+(savedCivil-hostCivil);

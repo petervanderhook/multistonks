@@ -26,8 +26,8 @@ struct NativeMarketFrame {
     // inflation is the native CPI rate, not the CPI index or an invented
     // global.inflation alias; no percentage/unit conversion is applied.
     double market=0,trend=0,inflation=0;
-    // Canonical holiday/storm closure observed from the original native day
-    // calculation. The host's personal work schedule is kept separately.
+    // Shared alternating weekend schedule. The host's personal work
+    // restriction is kept separately.
     bool marketClosed=false;
     bool hostPersonalClosed=false;
     bool operator==(const NativeMarketFrame&)const=default;

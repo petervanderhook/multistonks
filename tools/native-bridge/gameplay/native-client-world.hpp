@@ -18,7 +18,7 @@ struct Context {Key world{},session{};std::uint64_t connectionGeneration=0;bool 
 struct Clock {
     double nativeDate=0,nativeDateTime=0,timer=0;
     unsigned year=0,month=0,day=0,weekday=0,hour=0;
-    unsigned marketClosed=1; // shared native holiday/storm result; 0=open, 1=closed
+    unsigned marketClosed=1; // shared exchange schedule; 0=open, 1=closed
     bool operator==(const Clock&)const=default;
 };
 std::optional<Clock> GuestClock(YYTK::YYTKInterface&,const Clock&)noexcept;

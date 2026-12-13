@@ -20,6 +20,8 @@ struct Observation {
 struct Callbacks {
  std::function<bool()> nativeBuildApproved;
  std::function<std::optional<Context>()> currentHostContext;
+ // Invoked only after validating the host controller and native day results.
+ std::function<void(std::int64_t,const YYTK::RValue&)> applyMarketDay;
  // Root rejects duplicate/foreign ownership before Install; source entry pins
  // independently reject already-modified target bytes.
 };
@@ -29,7 +31,8 @@ struct Statistics {
  bool installed=false,observationAvailable=false;
 };
 // Default OFF. Process-lifetime cold hooks of check_day_now, get_holiday and
-// weather_try_trigger_storm_event. No replay, RNG sampling, field writes,
+// weather_try_trigger_storm_event. The host can project its market schedule
+// through applyMarketDay before settlement. No replay, RNG sampling,
 // question/UI mutation or calendar approximation. All originals once and all
 // foreign contexts unchanged. Any patch attempt MUST veto module unload.
 class NativeCalendarObserver {

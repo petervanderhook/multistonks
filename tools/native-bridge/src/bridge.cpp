@@ -34,6 +34,7 @@
 #include "../gameplay/client-stock-split.hpp"
 #include "../day-transition/native-guest-company-delete.hpp"
 #include "../gameplay/native-market.hpp"
+#include "../gameplay/native-market-availability.hpp"
 #include "../gameplay/native-stock-time.hpp"
 #include "../client-character/native-client-character.hpp"
 #include "../client-character/native-cash-grant-client.hpp"
@@ -502,6 +503,26 @@ std::optional<stonks::actorcontext::calendar::Context> CurrentNativeCalendarCont
     return stonks::actorcontext::calendar::Context{pending->worldId,pending->context.session,pending->context.host,pending->context.requestId,index};
 }
 
+// check_day_now also fires holiday and storm events. Leave those intact and
+// update the trading flag before the native daily stock calculations read it.
+void ApplyHostMarketDay(std::int64_t controller,const RValue& date){
+    const auto part=[&](const char* name){
+        const auto value=engine->CallBuiltin(name,{date});
+        if(!value.IsNumberConvertible())throw 1;
+        return static_cast<unsigned>(value.ToInt64());
+    };
+    const auto closed=stonks::clientworld::detail::MarketWeekendClosed(
+        part("date_get_year"),part("date_get_month"),part("date_get_day"));
+    const auto work=stonks::gameplay::NativeWorkUnavailable(
+        engine->CallBuiltin("variable_global_get",{RValue("parttimework_days")}),part("date_get_weekday"));
+    if(!work)throw 1;
+    const RValue self(controller);
+    const auto before=engine->CallBuiltin("variable_instance_get",{self,RValue("holyday")});
+    if(before.ToBoolean()!=(closed||*work)){
+        engine->CallBuiltin("variable_instance_set",{self,RValue("holyday"),RValue(closed||*work?1.0:0.0)});
+    }
+}
+
 void ReportNativeCalendar(CInstance* actualController)noexcept{try{
     if(!nativeCalendarObserver||!nativeCalendarInstalled||!actualController)return;
     const auto summary=nativeCalendarObserver->Inspect();
@@ -522,7 +543,7 @@ void ReportNativeCalendar(CInstance* actualController)noexcept{try{
     Log("calendar_observer sequence="+std::to_string(observed->sequence)+" generation="+std::to_string(observed->creationGeneration)
         +" native_date_kind="+std::to_string(observed->date.kind)+" native_date_bits="+std::to_string(observed->date.bits)
         +" calendar_holiday="+std::to_string(observed->calendarHoliday)+" storm="+std::to_string(observed->storm)
-        +" canonical_closed="+std::to_string(observed->canonicalClosed)+" host_personal_closed="+std::to_string(personal.ToDouble())
+        +" native_calendar_closed="+std::to_string(observed->canonicalClosed)+" host_personal_closed="+std::to_string(personal.ToDouble())
         +" check_calls="+std::to_string(stats.checkCalls)+" holiday_calls="+std::to_string(stats.holidayCalls)+" storm_calls="+std::to_string(stats.stormCalls)
         +" original_replay=0 whole_actor_ready=0");
     nativeCalendarLoggedSequence=observed->sequence;
@@ -5383,6 +5404,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
                 stonks::actorcontext::calendar::Callbacks calendar;
                 calendar.nativeBuildApproved=NativeBuildApproved;
                 calendar.currentHostContext=CurrentNativeCalendarContext;
+                calendar.applyMarketDay=ApplyHostMarketDay;
                 nativeCalendarObserver=std::make_unique<stonks::actorcontext::calendar::NativeCalendarObserver>(engine,module,currentBuild==&builds[0],std::move(calendar),true);
                 nativeGameplay=std::make_unique<stonks::gameplay::NativeGameplay>(engine,module,nativeSession.get(),quoteProbe.get(),
                     currentBuild==&builds[0],nativeHostStateRoot,Log,nativeCalendarObserver.get(),gameDirectory,

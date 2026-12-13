@@ -1,4 +1,5 @@
 #include "native-host-load.hpp"
+#include "../day-transition/native-day-distance.hpp"
 #include "host-opening-store.hpp"
 #include "host-load-readiness.hpp"
 #include "../src/native-session-bridge.hpp"
@@ -140,7 +141,10 @@ std::optional<ResumeCandidate> NativeHostLoad::Candidate(){auto& s=*impl_;try{
   // Market numbers and company rows still compare exactly; no epsilon/setter.
   s.At("restored_native_public_fields");Need(observed&&observed->world==expected->world&&observed->session==expected->session
    &&observed->clock.year==expected->clock.year&&observed->clock.weekday==expected->clock.weekday
-   &&observed->clock.hour==expected->clock.hour&&observed->clock.marketClosed==expected->clock.marketClosed
+   &&observed->clock.hour==expected->clock.hour
+   // Older saves cached a holiday flag. Recompute the current trading rule
+   // from the saved date while still checking every calendar component.
+   &&observed->clock.marketClosed==clientworld::detail::MarketWeekendClosed(expected->clock.year,expected->clock.month,expected->clock.day)
    &&observed->clock.month==expected->clock.month&&observed->clock.day==expected->clock.day
    &&observed->market==expected->market&&observed->trend==expected->trend&&observed->cpiRate==expected->cpiRate
    &&observed->companies==expected->companies);

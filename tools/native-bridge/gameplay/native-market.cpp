@@ -1,4 +1,5 @@
 #include "native-market.hpp"
+#include "../day-transition/native-day-distance.hpp"
 #include "ordinary-long-eligibility.hpp"
 #include "../actor-context/native-calendar-observer.hpp"
 #include <bcrypt.h>
@@ -72,7 +73,7 @@ std::optional<NativeMarketFrame> ReadNativeMarket(YYTK::YYTKInterface& e,DWORD t
     if(calendar){
         stage("market_canonical_calendar_pending");
         const auto observed=calendar->Read(frame.controller);Require(observed.has_value());
-        frame.marketClosed=observed->canonicalClosed;
+        // The observation binds settlement to this controller and day.
     }else{
         // Legacy diagnostic callers have no independent calendar projection.
         // Production multiplayer passes the observer; no fallback on failure.
@@ -83,6 +84,7 @@ std::optional<NativeMarketFrame> ReadNativeMarket(YYTK::YYTKInterface& e,DWORD t
     frame.date={static_cast<int>(Integer(e.CallBuiltin("date_get_year",{date}))),static_cast<int>(Integer(e.CallBuiltin("date_get_month",{date}))),static_cast<int>(Integer(e.CallBuiltin("date_get_day",{date})))};
     frame.weekday=static_cast<unsigned>(Integer(e.CallBuiltin("date_get_weekday",{date})));frame.hour=static_cast<unsigned>(Integer(e.CallBuiltin("date_get_hour",{date})));Require(frame.weekday<=7&&frame.hour<=23);
     Require(onboarding::ValidDate(frame.date));
+    if(calendar)frame.marketClosed=clientworld::detail::MarketWeekendClosed(frame.date.year,frame.date.month,frame.date.day);
     // Native creation/newspaper/inflation routines use cpi_rate. The old Meow
     // global.inflation projection could omit an undefined property in JSON;
     // successful legacy publication did not establish a native scalar alias.

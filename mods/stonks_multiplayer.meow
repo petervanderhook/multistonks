@@ -6523,13 +6523,13 @@ draw_exchange_weekend = fun (ink) {
   if (!instance_exists(exchange) or !variable_instance_exists(exchange, "vkladka")
       or variable_instance_get(exchange, "vkladka") != 0
       or !variable_instance_exists(exchange, "holyday") or variable_instance_get(exchange, "holyday") != 1) { return }
-  let weekday = date_get_weekday(global.mydata)
-  if (weekday != 0 and weekday != 6) { return }
+  if (!variable_global_exists("stonks_mp_guest_stock_ui_closed_reason")
+      or variable_global_get("stonks_mp_guest_stock_ui_closed_reason") != "Market closed") { return }
   let x = variable_instance_get(exchange, "x") + variable_instance_get(exchange, "width_draw") - 63
   let y = variable_instance_get(exchange, "y") + 99
   draw_set_color(ink)
-  draw_text(round(x - string_width("Closed on") / 2), y, "Closed on")
-  draw_text(round(x - string_width("Weekends") / 2), y + 13, "Weekends")
+  draw_text(round(x - string_width("Closed") / 2), y, "Closed")
+  draw_text(round(x - string_width("this weekend") / 2), y + 13, "this weekend")
 }
 
 draw_host_events = fun () {
