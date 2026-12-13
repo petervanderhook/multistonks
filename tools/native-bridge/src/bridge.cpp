@@ -11,11 +11,8 @@
 #include "../quote-probe/native-quote-probe.hpp"
 #include "../actor-initialization/native-fresh-capture.hpp"
 #include "../actor-initialization/native-host-opening.hpp"
-#include "../actor-context/native-global-average-probe.hpp"
-#include "../actor-context/native-short-costs-probe.hpp"
 #include "../actor-context/native-context-resource-snapshot.hpp"
 #include "../actor-context/native-private-resources.hpp"
-#include "../actor-context/native-self-debt-probe.hpp"
 #include "../actor-context/native-field-context.hpp"
 #include "../actor-context/native-actor-cell-frame.hpp"
 #include "../actor-context/native-day-context-frame.hpp"
@@ -45,7 +42,6 @@
 #include "../client-character/native-client-rejoin.hpp"
 #include "../actor-initialization/native-multiplayer-profile.hpp"
 #include "../clock-rate/native-clock-rate.hpp"
-#include "../clock-rate/calendar-soak.hpp"
 #include "../day-transition/transition-timing.hpp"
 #include "../day-transition/native-save-timing.hpp"
 #include "../day-transition/native-daily-stages.hpp"
@@ -131,17 +127,10 @@ std::unique_ptr<stonks::actors::ActorGuards> actorGuards;
 std::unique_ptr<stonks::quoteprobe::NativeQuoteProbe> quoteProbe;
 std::unique_ptr<stonks::initialization::NativeFreshCapture> freshCapture;
 std::unique_ptr<stonks::hostopening::NativeHostOpening> hostOpening;
-std::unique_ptr<stonks::actorcontext::NativeGlobalAverageProbe> nativeGlobalAverageProbe;
-bool nativeGlobalAverageInstallAttempted=false,nativeGlobalAverageInstalled=false,nativeGlobalAverageAttempted=false;
-std::unique_ptr<stonks::actorcontext::shortcosts::NativeShortCostsProbe> nativeShortCostsProbe;
-bool nativeShortCostsInstallAttempted=false,nativeShortCostsInstalled=false,nativeShortCostsAttempted=false;
 std::unique_ptr<stonks::actorcontext::resources::NativeContextResourceSnapshot> nativeContextResources;
 bool nativeContextResourcesAttempted=false;
 std::unique_ptr<stonks::actorcontext::privateresources::NativePrivateResourceSet> nativePrivateResources;
 bool nativePrivateResourcesAttempted=false;
-std::unique_ptr<stonks::actorcontext::selfdebt::NativeSelfDebtProbe> nativeSelfDebtProbe;
-bool nativeSelfDebtInstallAttempted=false,nativeSelfDebtInstalled=false,nativeSelfDebtAttempted=false;
-std::string nativeSelfDebtDiagnostic;
 std::unique_ptr<stonks::actorcontext::fieldcontext::NativeFieldContext> nativeFieldContext;
 bool nativeFieldContextInstallAttempted=false,nativeFieldContextInstalled=false,nativeFieldContextAttempted=false;
 bool nativeFieldContextMigrationEnabled=false;
@@ -413,11 +402,6 @@ bool generationManifestEnabled=false,generationManifestAttempted=false;
 bool nativeSnapshotEnabled=false;
 std::optional<stonks::creation::Key> hostOpeningWorld;
 std::unique_ptr<stonks::clockrate::NativeClockRate> worldClockRate;
-std::unique_ptr<stonks::soak::CalendarSoak> timelineSoak;
-fs::path timelineSoakPath;
-unsigned timelineTestMultiplier=1;
-bool retentionSoakEnabled=false,retentionSoakRestored=false,retentionSoakRunning=false;
-std::uint64_t retentionSoakStarted=0;
 std::optional<bool> rolloverPublished;
 std::uint64_t rolloverFailuresReported=0;
 std::array<unsigned char,16> freshSession{};
@@ -1629,33 +1613,6 @@ void ProbeNativeFieldContext(CInstance* observedController) noexcept {try{
     Log(std::string("field_context migration_complete=1 rounds=2 original_calls=")+std::to_string(originals)+" source_binding_unchanged=1 whole_actor_ready=0 world_continuation=0");
 }catch(...){try{Log("field_context migration_failed=1 whole_actor_ready=0 world_continuation=0");}catch(...){}}}
 
-void ProbeNativeSelfDebt(CInstance* observedController) noexcept {try{
-    if(!observedController||!nativeSelfDebtProbe||!nativeSelfDebtInstalled||nativeSelfDebtAttempted
-        ||!nativeHostOrigin||!nativeHostRetirement)return;
-    const auto binding=nativeHostOrigin->CurrentBinding();
-    const auto retired=nativeHostRetirement->Inspect();
-    if(!binding||!retired.bound||!retired.initialLookupComplete||!retired.storageHealthy||retired.lostIncarnationFenced)return;
-    // This pointer is valid only within the current actual control Step1
-    // event. Never retain it across events or resolve it through the SDK's
-    // unavailable room list; the probe rechecks native identity/type/vtable.
-    const auto probe=nativeSelfDebtProbe->Probe(observedController);
-    nativeSelfDebtAttempted=probe.code!=stonks::actorcontext::selfdebt::Code::Pending;
-    const std::string diagnostic=std::string(stonks::actorcontext::selfdebt::Name(probe.code))+":"+probe.stage;
-    if(diagnostic==nativeSelfDebtDiagnostic)return;
-    nativeSelfDebtDiagnostic=diagnostic;
-    Log(std::string("native_self_debt code=")+stonks::actorcontext::selfdebt::Name(probe.code)
-        +" stage="+probe.stage+" original_calls="+std::to_string(probe.originalCalls)
-        +" read_redirects="+std::to_string(probe.readRedirects)+" write_redirects="+std::to_string(probe.writeRedirects)
-        +" read_mask="+std::to_string(probe.readMask)+" write_mask="+std::to_string(probe.writeMask)
-        +" owned_self_matched="+std::to_string(probe.ownedSelfMatched)
-        +" owned_globals_matched="+std::to_string(probe.ownedGlobalsMatched)
-        +" real_fields_unchanged="+std::to_string(probe.realFieldsUnchanged)
-        +" real_controller_date_unchanged="+std::to_string(probe.realControllerDateUnchanged)
-        +" scope_closed="+std::to_string(probe.scopeClosed)
-        +" actual_control_event=1 sdk_room_lookup_used=0"
-        +" full_alias_isolation=0 whole_actor_ready=0 world_continuation=0");
-}catch(...){try{Log("native_self_debt root_adapter_unavailable");}catch(...){}}}
-
 void TickNativeGuestRetirement() noexcept {try{
     namespace aj=stonks::gameplay::actionjson;
     if(!nativeSession||nativeSession->Hosting()||!nativeClientTrades||GetCurrentThreadId()!=engineThread
@@ -2280,27 +2237,6 @@ void ReportHostDayCapture(const stonks::hostday::Result& result) noexcept {try{
             +" company_input_days="+std::to_string(counts.companyInputDays)
             +" company_numeric_days="+std::to_string(counts.companyNumericDays));
         hostDayCaptureDiagnostic=diagnostic;
-    }
-}catch(...){} }
-// Local isolated-test flag only; no UI/network speed control. Run real native
-// days at 3x the former normal rate, then restore the required 0.6 pace after
-// 520 verified storage acknowledgments, any capture/storage fault, or timeout.
-void TickRetentionSoak() noexcept {try{
-    if(!retentionSoakEnabled||retentionSoakRestored||!worldClockRate)return;
-    if(!retentionSoakRunning){
-        if(!worldSteps)return;
-        retentionSoakStarted=GetTickCount64();retentionSoakRunning=true;
-        Log("retention_soak started actual_world_steps=1");
-    }
-    const bool complete=nativeHostDayJournalStored>=520;
-    const bool failed=nativeHostDayJournalFailed||(nativeHostDayCapture&&nativeHostDayCapture->Statistics().faulted);
-    const bool expired=GetTickCount64()-retentionSoakStarted>=30*60*1000;
-    if(!complete&&!failed&&!expired)return;
-    if(worldClockRate->SetTestMultiplier(engineThread,1)){
-        retentionSoakRestored=true;
-        Log(std::string("retention_soak finished storage_prefix=")+(complete?"1":"0")
-            +" fault="+(failed?"1":"0")+" timeout="+(expired?"1":"0")
-            +" restored_rate=0.6 native_save_coupled=0 guest_settlement_authorized=0");
     }
 }catch(...){} }
 // Observe the NEXT real ordinary native save for an enabled host-load flow;
@@ -3020,53 +2956,19 @@ RValue* NumberRef(CInstance* instance, const char* name) {
         || value->m_Kind == VALUE_INT64 || value->m_Kind == VALUE_BOOL ? value : nullptr;
 }
 
-bool SoakNumeric(const RValue& value) {
+bool IsFiniteRolloverNumber(const RValue& value) {
     return (value.m_Kind==VALUE_REAL||value.m_Kind==VALUE_INT32||value.m_Kind==VALUE_INT64)&&std::isfinite(value.ToDouble());
 }
-std::optional<RValue> SoakController() {
+std::optional<RValue> RolloverController() {
     const auto asset=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
     const auto count=engine->CallBuiltin("instance_number",{asset});
-    if(!SoakNumeric(count)||count.ToDouble()!=1)return {};
+    if(!IsFiniteRolloverNumber(count)||count.ToDouble()!=1)return {};
     const auto control=engine->CallBuiltin("instance_find",{asset,RValue(0)});
     if(!engine->CallBuiltin("instance_exists",{control}).ToBoolean())return {};
     return control;
 }
-RValue SoakMember(const RValue& control,const char* name) {
+RValue RolloverMember(const RValue& control,const char* name) {
     return engine->CallBuiltin("variable_instance_get",{control,RValue(name)});
-}
-stonks::soak::Date SoakDate(const RValue& control) {
-    const auto date=SoakMember(control,"mydatetime");
-    if(!SoakNumeric(date))return {};
-    auto part=[&](const char* name){const auto n=engine->CallBuiltin(name,{date});
-        if(!SoakNumeric(n)||n.ToDouble()<0||n.ToDouble()>9999||std::floor(n.ToDouble())!=n.ToDouble())return 0;
-        return static_cast<int>(n.ToDouble());};
-    return {part("date_get_year"),part("date_get_month"),part("date_get_day")};
-}
-void ObserveSoakSettlement() {
-    if(!timelineSoak||GetCurrentThreadId()!=engineThread)return;
-    try{const auto control=SoakController();timelineSoak->ObserveSettlement(control?SoakDate(*control):stonks::soak::Date{});}
-    catch(...){timelineSoak->ObserveSettlement({});}
-}
-void ObserveSoakSample() {
-    if(!timelineSoak||GetCurrentThreadId()!=engineThread)return;
-    stonks::soak::NativeSample sample;sample.monotonicMs=GetTickCount64();sample.timer=std::numeric_limits<double>::quiet_NaN();
-    try{const auto control=SoakController();CInstance* global=nullptr;
-        if(control&&AurieSuccess(engine->GetGlobalInstance(&global))&&global){
-            const auto id=SoakMember(*control,"id");const auto nativeId=id.ToInt64();
-            if(nativeId>=0)sample.controller=static_cast<std::uint64_t>(nativeId);
-            sample.date=SoakDate(*control);const auto timer=SoakMember(*control,"timer"),replay=SoakMember(*control,"onlyload");
-            if(SoakNumeric(timer))sample.timer=timer.ToDouble();
-            const auto* ready=NumberRef(global,"stonks_mp_native_world_ready");
-            sample.ready=nativeClockOwned&&clockProbeActive&&(!nativeGameplay||nativeGameplay->WorldAvailable())&&ready&&ready->ToDouble()==1
-                &&SoakNumeric(timer)&&SoakNumeric(replay)&&replay.ToDouble()<0;
-            const auto* stop=NumberRef(global,"stop");const auto* stopTime=NumberRef(global,"stoptime");
-            sample.stopped=(stop&&stop->ToDouble()!=0)||(stopTime&&stopTime->ToDouble()!=0);
-            const auto* tab=NumberRef(global,"vybrano");sample.menu=tab&&tab->ToDouble()!=1;
-            const auto questions=engine->CallBuiltin("asset_get_index",{RValue("o_window_q")});
-            if(questions.ToInt64()>=0)sample.popup=engine->CallBuiltin("instance_number",{questions}).ToDouble()>0;
-        }
-    }catch(...){sample.ready=false;}
-    timelineSoak->TickNativeSample(sample);
 }
 
 // Sole engine-thread callers supply their already checked local controller.
@@ -3074,20 +2976,20 @@ void ObserveSoakSample() {
 // date. Network messages cannot choose this event, a script, or its arguments.
 void DispatchBeforeDayRollover(const RValue& control) {
     if(!engine||GetCurrentThreadId()!=engineThread)throw std::runtime_error("Rollover thread unavailable");
-    const auto before=SoakMember(control,"mydatetime");
+    const auto before=RolloverMember(control,"mydatetime");
     const auto globalBefore=engine->CallBuiltin("variable_global_get",{RValue("mydata")});
-    if(!SoakNumeric(before)||!SoakNumeric(globalBefore)||before.ToDouble()!=globalBefore.ToDouble())
+    if(!IsFiniteRolloverNumber(before)||!IsFiniteRolloverNumber(globalBefore)||before.ToDouble()!=globalBefore.ToDouble())
         throw std::runtime_error("Rollover date unavailable");
     CInstance* stable=nullptr;if(!AurieSuccess(engine->GetGlobalInstance(&stable))||!stable)throw std::runtime_error("Rollover context unavailable");
     RValue result;
     auto status=engine->CallGameScriptEx(result,"gml_Script_mods_call_event",stable,stable,{RValue("mp_before_day_rollover"),RValue(stable)});
     if(status==AURIE_OBJECT_NOT_FOUND)status=engine->CallGameScriptEx(result,"mods_call_event",stable,stable,{RValue("mp_before_day_rollover"),RValue(stable)});
     if(!AurieSuccess(status))throw std::runtime_error("Rollover resolver unavailable");
-    const auto same=[](const RValue& a,const RValue& b){return SoakNumeric(a)&&SoakNumeric(b)&&a.m_Kind==b.m_Kind
+    const auto same=[](const RValue& a,const RValue& b){return IsFiniteRolloverNumber(a)&&IsFiniteRolloverNumber(b)&&a.m_Kind==b.m_Kind
         &&(a.m_Kind==VALUE_REAL?std::memcmp(&a.m_Real,&b.m_Real,sizeof(double))==0
             :a.m_Kind==VALUE_INT32?a.m_i32==b.m_i32:a.m_i64==b.m_i64);};
     if(!engine->CallBuiltin("instance_exists",{control}).ToBoolean()
-        ||!same(before,SoakMember(control,"mydatetime"))
+        ||!same(before,RolloverMember(control,"mydatetime"))
         ||!same(globalBefore,engine->CallBuiltin("variable_global_get",{RValue("mydata")})))
         throw std::runtime_error("Rollover resolver changed calendar");
 }
@@ -3095,7 +2997,7 @@ void DispatchBeforeDayRollover(const RValue& control) {
 void ResolveBeforeDayRollover() {
     if(!engine||GetCurrentThreadId()!=engineThread||!nativeClockOwned||!clockProbeActive
         ||!nativeSession||!nativeSession->Hosting()||!nativeGameplay||!nativeGameplay->WorldAvailable()||!nativeGameplay->OwnsWorldClock())return;
-    const auto control=SoakController();if(!control)throw std::runtime_error("Rollover controller unavailable");
+    const auto control=RolloverController();if(!control)throw std::runtime_error("Rollover controller unavailable");
     DispatchBeforeDayRollover(*control);
     if(!nativeGameplay->OwnsWorldClock())throw std::runtime_error("Rollover clock owner changed");
     ArmHostDayCaptureBeforeRollover();
@@ -4229,7 +4131,7 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             ++settlementEvents;
             stonks::timing::Scope timing(transitionTiming,stonks::timing::Category::Settlement);
             stonks::timing::SettlementStages stages(dailyStages.get());
-            if (!event.CalledOriginal()) {CallObservedHostSettlement(event);ObserveCapturedHostSettlement(std::get<0>(event.Arguments()),nestedCode);ObserveSoakSettlement();}
+            if (!event.CalledOriginal()) {CallObservedHostSettlement(event);ObserveCapturedHostSettlement(std::get<0>(event.Arguments()),nestedCode);}
         }
         return;
     }
@@ -4304,42 +4206,11 @@ void OnCodeDispatch(EngineCodeEvent& event) {
         InspectNativeFinancialRows(std::get<0>(event.Arguments()));
         CaptureNativeActorCells(std::get<0>(event.Arguments()));
         ProbeNativeFieldContext(std::get<0>(event.Arguments()));
-        ProbeNativeSelfDebt(std::get<0>(event.Arguments()));
     }
     if(HandleNativeHostStockEvent(event,name))return;
     if(saveEvidence&&!saveEvidenceAttachAttempted){
         saveEvidenceAttachAttempted=true;
         Log(std::string("save_evidence engine_attach=")+(saveEvidence->AttachEngine(engine,engineThread)?"1":"0"));
-    }
-    // Explicit local diagnostic only. Install before any native character or
-    // load continuation, at the observed title Step. The direct lookup hook
-    // remains forwarding except inside its one synchronous read-only probe.
-    if(nativeGlobalAverageProbe&&!nativeGlobalAverageInstallAttempted
-        &&eventName=="gml_Object_o_pc_menu_Step_0"&&!event.CalledOriginal()){
-        const auto control=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
-        if(engine->CallBuiltin("instance_number",{control}).ToDouble()==0){
-            nativeGlobalAverageInstallAttempted=true;
-            nativeGlobalAverageInstalled=nativeGlobalAverageProbe->BindEngineThread(engineThread)&&nativeGlobalAverageProbe->Install();
-            Log(std::string("native_global_average cold_install=")+(nativeGlobalAverageInstalled?"1":"0")+" read_only_context_only=1 world_continuation=0");
-        }
-    }
-    if(nativeShortCostsProbe&&!nativeShortCostsInstallAttempted
-        &&eventName=="gml_Object_o_pc_menu_Step_0"&&!event.CalledOriginal()){
-        const auto control=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
-        if(engine->CallBuiltin("instance_number",{control}).ToDouble()==0){
-            nativeShortCostsInstallAttempted=true;
-            nativeShortCostsInstalled=nativeShortCostsProbe->BindEngineThread(engineThread)&&nativeShortCostsProbe->Install();
-            Log(std::string("native_short_costs cold_install=")+(nativeShortCostsInstalled?"1":"0")+" owned_array_write_only=1 world_continuation=0");
-        }
-    }
-    if(nativeSelfDebtProbe&&!nativeSelfDebtInstallAttempted
-        &&eventName=="gml_Object_o_pc_menu_Step_0"&&!event.CalledOriginal()){
-        const auto control=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
-        if(engine->CallBuiltin("instance_number",{control}).ToDouble()==0){
-            nativeSelfDebtInstallAttempted=true;
-            nativeSelfDebtInstalled=nativeSelfDebtProbe->BindEngineThread(engineThread)&&nativeSelfDebtProbe->Install();
-            Log(std::string("native_self_debt cold_install=")+(nativeSelfDebtInstalled?"1":"0")+" private_self_mechanical_only=1 world_continuation=0");
-        }
     }
     if(nativeFieldContext&&!nativeFieldContextInstallAttempted
         &&eventName=="gml_Object_o_pc_menu_Step_0"&&!event.CalledOriginal()){
@@ -4461,7 +4332,7 @@ void OnCodeDispatch(EngineCodeEvent& event) {
         ++settlementEvents;
         stonks::timing::Scope timing(transitionTiming,stonks::timing::Category::Settlement);
         stonks::timing::SettlementStages stages(dailyStages.get());
-        if (!event.CalledOriginal()) {CallObservedHostSettlement(event);ObserveCapturedHostSettlement(std::get<0>(event.Arguments()),code);ObserveSoakSettlement();}
+        if (!event.CalledOriginal()) {CallObservedHostSettlement(event);ObserveCapturedHostSettlement(std::get<0>(event.Arguments()),code);}
         return;
     }
     if (clockProbeAllowed && eventName == "gml_Object_o_cursor_Step_1") {
@@ -4629,29 +4500,6 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             TickNativeWorldsaveScenario();
             TickNativeGuestRetirement();
             TickNativeGuestParttimeCalendarFixture();
-            if(nativeGlobalAverageProbe&&nativeGlobalAverageInstalled&&!nativeGlobalAverageAttempted&&CurrentLocalCharacter()){
-                nativeGlobalAverageAttempted=true;
-                const auto probe=nativeGlobalAverageProbe->Probe();
-                Log(std::string("native_global_average code=")+stonks::actorcontext::Name(probe.code)
-                    +" stage="+probe.stage+" original_calls="+std::to_string(probe.originalCalls)
-                    +" redirected_calls="+std::to_string(probe.redirectedCalls)+" field_mask="+std::to_string(probe.redirectedFieldMask)
-                    +" owned_result_matched="+std::to_string(probe.ownedResultMatched)
-                    +" original_arrays_unchanged="+std::to_string(probe.originalArraysUnchanged)
-                    +" dispatch_restored="+std::to_string(probe.dispatchRestored)
-                    +" read_only_context_only=1 world_continuation=0 whole_actor_ready=0");
-            }
-            if(nativeShortCostsProbe&&nativeShortCostsInstalled&&!nativeShortCostsAttempted&&CurrentLocalCharacter()){
-                nativeShortCostsAttempted=true;
-                const auto probe=nativeShortCostsProbe->Probe();
-                Log(std::string("native_short_costs code=")+stonks::actorcontext::shortcosts::Name(probe.code)
-                    +" stage="+probe.stage+" original_calls="+std::to_string(probe.originalCalls)
-                    +" read_redirects="+std::to_string(probe.readRedirects)+" write_redirects="+std::to_string(probe.writeRedirects)
-                    +" read_mask="+std::to_string(probe.readMask)+" write_mask="+std::to_string(probe.writeMask)
-                    +" owned_write_matched="+std::to_string(probe.ownedWriteMatched)
-                    +" original_arrays_unchanged="+std::to_string(probe.originalArraysUnchanged)
-                    +" scope_closed="+std::to_string(probe.scopeClosed)
-                    +" owned_array_write_only=1 full_alias_isolation=0 whole_actor_ready=0 world_continuation=0");
-            }
             if(hostOpening) {
                 const auto ticket=nativeHostCreation?nativeHostCreation->PendingHostCharacter():std::nullopt;
                 if(hostOpeningWorld&&(!ticket||ticket->worldId!=*hostOpeningWorld)) {
@@ -4708,8 +4556,6 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             if(nativeWorldSupervisor)nativeWorldSupervisor->Tick(engineThread);
             TickNativeHostDayCapture();
             TickNativeHostDayJournal();
-            TickRetentionSoak();
-            ObserveSoakSample();
             if (legacyWorldPreview && freshCapture && freshCapture->Allowed()) {
                 const auto bootstrap=nativeSession->GetHostBootstrap();
                 if (!bootstrap || (freshArmAttempted && freshSession!=bootstrap->session)) {
@@ -5544,54 +5390,11 @@ AurieStatus InitializeBridge(AurieModule* module) {
     if (clockProbeAllowed) optionsClock = std::make_unique<stonks::options::OptionsClock>(engine,module,gameDirectory,Log);
     if (clockProbeAllowed) nativeToolbarCommand=std::make_unique<stonks::toolbar::NativeToolbarCommand>(engine,module,currentBuild==&builds[0],optionsClock.get(),Log);
     if (clockProbeAllowed) {
-        timelineTestMultiplier=fs::is_regular_file(gameDirectory/"native-timeline-soak.enabled")?3u:1u;
-        if(timelineTestMultiplier!=1&&fs::is_regular_file(gameDirectory/"native-timeline-soak-3x-original.enabled"))timelineTestMultiplier=5;
-        retentionSoakEnabled=nativeHostDayCaptureEnabled&&fs::is_regular_file(gameDirectory/"native-day-retention-soak.enabled");
-        if(retentionSoakEnabled){timelineTestMultiplier=5;retentionSoakStarted=0;retentionSoakRestored=false;retentionSoakRunning=false;}
-        worldClockRate=std::make_unique<stonks::clockrate::NativeClockRate>(module,currentBuild==&builds[0],Log,timelineTestMultiplier,ResolveBeforeDayRollover);
-        if(retentionSoakEnabled)Log("retention_soak local_test_multiplier=5 original_speed_rate=3 target_stored_days=520 regular_rate=0.6 real_time_deadlines=unchanged");
-        if(timelineTestMultiplier!=1&&!retentionSoakEnabled){
-            timelineSoakPath=gameDirectory/("timeline-soak-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64())+".jsonl");
-            timelineSoak=std::make_unique<stonks::soak::CalendarSoak>([](const std::string& line){
-                std::ofstream output(timelineSoakPath,std::ios::binary|std::ios::app);
-                if(!output||!output.write(line.data(),static_cast<std::streamsize>(line.size())))throw std::runtime_error("Local soak output unavailable");
-            },[]{return worldClockRate&&worldClockRate->SetTestMultiplier(engineThread,1);});
-            Log("timeline_soak local_test_multiplier="+std::to_string(timelineTestMultiplier)+" normal_rate=0.6 original_speed_rate="+std::to_string(0.6*timelineTestMultiplier)+" real_time_deadlines=unchanged");
-        }
+        worldClockRate=std::make_unique<stonks::clockrate::NativeClockRate>(module,currentBuild==&builds[0],Log,ResolveBeforeDayRollover);
     }
     if (clockProbeAllowed) actorGuards = std::make_unique<stonks::actors::ActorGuards>(engine,module,gameDirectory,Log);
     if (clockProbeAllowed) quoteProbe = std::make_unique<stonks::quoteprobe::NativeQuoteProbe>(engine,gameDirectory,Log);
-    const bool averageRequested=clockProbeAllowed&&fs::is_regular_file(gameDirectory/"native-global-average-probe.enabled");
-    const bool shortCostsRequested=clockProbeAllowed&&fs::is_regular_file(gameDirectory/"native-short-costs-probe.enabled");
-    const bool selfDebtRequested=clockProbeAllowed&&fs::is_regular_file(gameDirectory/"native-self-debt-probe.enabled");
-    const bool fieldContextRequested=clockProbeAllowed&&fs::is_regular_file(gameDirectory/"native-field-context.enabled");
-    const auto requestedProbes=unsigned(averageRequested)+unsigned(shortCostsRequested)+unsigned(selfDebtRequested)+unsigned(fieldContextRequested);
-    if(requestedProbes>1)Log("native_context conflicting_local_probes_rejected no_probe_installed=1");
-    if(averageRequested&&requestedProbes==1){
-        stonks::actorcontext::Callbacks callbacks;
-        callbacks.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-        callbacks.nativeCharacterReady=[]{return CurrentLocalCharacter().has_value();};
-        nativeGlobalAverageProbe=std::make_unique<stonks::actorcontext::NativeGlobalAverageProbe>(engine,module,currentBuild==&builds[0],std::move(callbacks),true);
-    }
-    if(shortCostsRequested&&requestedProbes==1){
-        stonks::actorcontext::shortcosts::Callbacks callbacks;
-        callbacks.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-        callbacks.nativeCharacterReady=[]{return CurrentLocalCharacter().has_value();};
-        callbacks.conflictingProbeConfigured=[]{return nativeGlobalAverageProbe!=nullptr||nativeSelfDebtProbe!=nullptr
-            ||fs::is_regular_file(gameDirectory/"native-global-average-probe.enabled")
-            ||fs::is_regular_file(gameDirectory/"native-self-debt-probe.enabled");};
-        nativeShortCostsProbe=std::make_unique<stonks::actorcontext::shortcosts::NativeShortCostsProbe>(engine,module,currentBuild==&builds[0],std::move(callbacks),true);
-    }
-    if(selfDebtRequested&&requestedProbes==1){
-        stonks::actorcontext::selfdebt::Callbacks callbacks;
-        callbacks.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-        callbacks.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
-        callbacks.conflictingProbeConfigured=[]{return nativeGlobalAverageProbe!=nullptr||nativeShortCostsProbe!=nullptr
-            ||fs::is_regular_file(gameDirectory/"native-global-average-probe.enabled")
-            ||fs::is_regular_file(gameDirectory/"native-short-costs-probe.enabled");};
-        nativeSelfDebtProbe=std::make_unique<stonks::actorcontext::selfdebt::NativeSelfDebtProbe>(engine,module,currentBuild==&builds[0],std::move(callbacks),true);
-    }
-    if(fieldContextRequested&&requestedProbes==1){
+    if(clockProbeAllowed&&fs::is_regular_file(gameDirectory/"native-field-context.enabled")){
         nativeFieldContextMigrationEnabled=fs::is_regular_file(gameDirectory/"native-field-context-migration.enabled");
         nativeFieldNamespaceEnabled=nativeFieldContextMigrationEnabled&&fs::is_regular_file(gameDirectory/"native-field-namespace.enabled");
         stonks::actorcontext::fieldcontext::Callbacks callbacks;
@@ -5599,8 +5402,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
         callbacks.nativeCharacterReady=[]{return CurrentLocalCharacter().has_value()
             ||(nativeHostOrigin&&nativeHostOrigin->CurrentBinding().has_value());};
         callbacks.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
-        callbacks.conflictingProbeConfigured=[]{return nativeGlobalAverageProbe!=nullptr||nativeShortCostsProbe!=nullptr||nativeSelfDebtProbe!=nullptr
-            ||fs::is_regular_file(gameDirectory/"native-global-average-probe.enabled")
+        callbacks.conflictingProbeConfigured=[]{return fs::is_regular_file(gameDirectory/"native-global-average-probe.enabled")
             ||fs::is_regular_file(gameDirectory/"native-short-costs-probe.enabled")
             ||fs::is_regular_file(gameDirectory/"native-self-debt-probe.enabled");};
         nativeFieldContext=std::make_unique<stonks::actorcontext::fieldcontext::NativeFieldContext>(engine,module,currentBuild==&builds[0],std::move(callbacks),true);
@@ -6020,11 +5822,8 @@ EXPORTED AurieStatus ModuleInitialize(AurieModule* module,const fs::path&) {
 
 EXPORTED AurieStatus ModuleUnload(AurieModule* module, const fs::path&) {
     if(saveEvidence&&!saveEvidence->CanShutdown())return AURIE_UNAVAILABLE;
-    if(nativeGlobalAverageProbe&&!nativeGlobalAverageProbe->CanShutdown())return AURIE_UNAVAILABLE;
-    if(nativeShortCostsProbe&&!nativeShortCostsProbe->CanShutdown())return AURIE_UNAVAILABLE;
     if(nativeContextResources&&!nativeContextResources->CanShutdown())return AURIE_UNAVAILABLE;
     if(nativePrivateResources&&!nativePrivateResources->CanShutdown())return AURIE_UNAVAILABLE;
-    if(nativeSelfDebtProbe&&!nativeSelfDebtProbe->CanShutdown())return AURIE_UNAVAILABLE;
     if(nativeFieldContext&&!nativeFieldContext->CanShutdown())return AURIE_UNAVAILABLE;
     if(nativeActorCellFrame&&!nativeActorCellFrame->CanShutdown())return AURIE_UNAVAILABLE;
     if(nativeDayContextFrame&&!nativeDayContextFrame->CanShutdown())return AURIE_UNAVAILABLE;
@@ -6084,8 +5883,6 @@ EXPORTED AurieStatus ModuleUnload(AurieModule* module, const fs::path&) {
     nativeWorkerEndpoint.reset();nativeWorkerConfiguration.reset();
     nativeContextResources.reset();nativeContextResourcesAttempted=false;
     nativePrivateResources.reset();nativePrivateResourcesAttempted=false;
-    nativeSelfDebtProbe.reset();nativeSelfDebtInstallAttempted=false;nativeSelfDebtInstalled=false;
-    nativeSelfDebtAttempted=false;nativeSelfDebtDiagnostic.clear();
     nativeActorCellFrame.reset();nativeActorCellFrameAttempted=false;
     nativeDayContextFrame.reset();nativeDayContextFrameAttempted={};nativeDayContextFamilyEnabled=false;
     nativeDayCurrentResources.reset();nativeDayCurrentSnapshot.reset();
@@ -6128,7 +5925,7 @@ EXPORTED AurieStatus ModuleUnload(AurieModule* module, const fs::path&) {
     nativeTitleMenu.reset();
     nativeDimPolicy.reset();
     dailyStages.reset();
-    timelineSoak.reset();worldClockRate.reset();
+    worldClockRate.reset();
     optionsClock.reset();
     actorGuards.reset();
     if (nativeSession) { nativeSession->Stop(); nativeSession.reset(); }

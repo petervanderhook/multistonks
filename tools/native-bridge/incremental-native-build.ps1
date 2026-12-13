@@ -1,67 +1,26 @@
-# Optional cache for the existing one-line cl.exe build batch. Actual per-TU
-# MSVC dependency reports replace global header invalidation. Default full build
-# does not use this file. Objects/manifests remain under ignored build/.
+# Cache object files using MSVC dependency reports for each translation unit.
 Set-StrictMode -Version Latest
 if(!('MultiStonksBuildCache.InputHash' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
-using System.Text;
 namespace MultiStonksBuildCache {
  public static class InputHash {
   public static string FileHash(string path) {
    using(var stream=File.OpenRead(path)) return Convert.ToHexString(SHA256.HashData(stream));
-  }
-  public static string Headers(string[] roots) {
-   var files=new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-   var extensions=new HashSet<string>(StringComparer.OrdinalIgnoreCase){".h",".hpp",".hh",".hxx",".inl",".inc",".ipp",".tpp"};
-   foreach(var root in roots) foreach(var file in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))
-    if(extensions.Contains(Path.GetExtension(file))) files.Add(Path.GetFullPath(file));
-   using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
-    foreach(var file in files) hash.AppendData(Encoding.UTF8.GetBytes(file+"\0"+FileHash(file)+"\n"));
-    return Convert.ToHexString(hash.GetHashAndReset());
-   }
   }
  }
 }
 '@
 }
 
-function Split-NativeBuildCommand([string]$Line) {
-    $tokens=[Collections.Generic.List[string]]::new()
-    $token=[Text.StringBuilder]::new();$quoted=$false;$started=$false
-    foreach($character in $Line.ToCharArray()) {
-        if($character -eq '"') {$quoted=!$quoted;$started=$true;continue}
-        if(!$quoted -and [char]::IsWhiteSpace($character)) {
-            if($started) {$tokens.Add($token.ToString());[void]$token.Clear();$started=$false}
-        } else {[void]$token.Append($character);$started=$true}
-    }
-    if($quoted) {throw 'Incremental build: unmatched command quote.'}
-    if($started) {$tokens.Add($token.ToString())}
-    return ,$tokens.ToArray()
-}
-function Quote-NativeBuildToken([string]$Token) {
-    if($Token.IndexOfAny([char[]]'"%&|<>') -ge 0 -or $Token.Contains("`n") -or $Token.Contains("`r")) {
-        throw 'Incremental build: unsupported command token; use the full build.'
-    }
-    # MSVC uses Windows argv escaping: double trailing slashes before the
-    # closing quote, preserving the directory slash required by /Fo.
-    return '"'+[regex]::Replace($Token,'(\\+)$','$1$1')+'"'
-}
 function Get-NativeBuildHash([string]$Path) {
     if(!(Test-Path -LiteralPath $Path -PathType Leaf)) {throw 'Incremental build: an input file is unavailable.'}
     return [MultiStonksBuildCache.InputHash]::FileHash($Path)
 }
 function Get-NativeBuildTextHash([string]$Text) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text)))
-}
-function Get-NativeBuildHeaders([string[]]$Roots) {
-    foreach($root in $Roots) {
-        if(!(Test-Path -LiteralPath $root -PathType Container)) {throw 'Incremental build: include root is unavailable.'}
-    }
-    return [MultiStonksBuildCache.InputHash]::Headers($Roots)
 }
 function Invoke-NativeBuildBatch([string]$Path,[string]$Body) {
     [IO.File]::WriteAllText($Path,$Body,[Text.Encoding]::ASCII)
@@ -88,7 +47,10 @@ function Add-NativeBuildPin([string]$Path,$Pins) {
 }
 function Invoke-IncrementalNativeBuild {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Batch,
+    param([Parameter(Mandatory)][string]$Prefix,
+          [Parameter(Mandatory)][string[]]$Flags,
+          [Parameter(Mandatory)][string[]]$Sources,
+          [Parameter(Mandatory)][string[]]$LinkArguments,
           [Parameter(Mandatory)][string]$BuildRoot,
           [Parameter(Mandatory)][string[]]$FingerprintRoots)
     $ErrorActionPreference='Stop'
@@ -103,25 +65,10 @@ function Invoke-IncrementalNativeBuild {
     $lock=$null;$pins=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     try {
         $lock=[IO.File]::Open((Join-Path $cache 'cache.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-        $lines=@($Batch -split '\r?\n')
-        $compileLines=@(0..($lines.Count-1) | Where-Object {$lines[$_] -match '^\s*cl\.exe\s'})
-        if($compileLines.Count -ne 1) {throw 'Incremental build requires exactly one existing cl.exe command.'}
-        $at=$compileLines[0];$prefix=($lines[0..($at-1)] -join "`r`n")+"`r`n"
-        if($at -lt 1 -or ($lines[($at+1)..($lines.Count-1)] | Where-Object {$_ -and $_ -notmatch '^\s*exit /b %errorlevel%\s*$'})) {
-            throw 'Incremental build: unsupported batch structure.'
-        }
-        $tokens=Split-NativeBuildCommand $lines[$at]
-        $separator=[Array]::IndexOf($tokens,'/link')
-        if($separator -lt 2) {throw 'Incremental build: explicit linker arguments required.'}
-        $arguments=@($tokens[1..($separator-1)])
-        $linkArguments=@($tokens[($separator+1)..($tokens.Count-1)])
-        $sources=@($arguments | Where-Object {$_ -match '(?i)\.cpp$'} | ForEach-Object {[IO.Path]::GetFullPath($_)})
-        if(!$sources.Count) {throw 'Incremental build: no C++ sources.'}
         $names=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach($source in $sources) {
             if(!$names.Add([IO.Path]::GetFileNameWithoutExtension($source))) {throw 'Incremental build: source object basenames must be unique.'}
         }
-        $flags=@($arguments | Where-Object {$_ -notmatch '(?i)\.cpp$' -and $_ -notmatch '(?i)^/Fo'})
         if(!($flags -contains '/LD') -or ($flags | Where-Object {$_ -match '(?i)^/(sourceDependencies|FI|Yc|Yu|Fp|GL|LTCG|Z7|Zi)'})) {
             throw 'Incremental build: unsupported compiler mode; use the full build.'
         }
@@ -180,13 +127,13 @@ exit /b %errorlevel%
             # actual transitive headers against concurrent writes, then verify
             # the real compilation emits the identical dependency set.
             $scan=Join-Path $work 'scan';New-Item -ItemType Directory -Path $scan -Force | Out-Null
-            $command=@('cl.exe')+@($compileFlags | ForEach-Object {Quote-NativeBuildToken $_})+@('/Zs','/sourceDependencies',(Quote-NativeBuildToken ($scan+'\')))+@($changed | ForEach-Object {Quote-NativeBuildToken $_})
-            Invoke-NativeBuildBatch (Join-Path $work 'scan.cmd') ($prefix+($command -join ' ')+"`r`nexit /b %errorlevel%`r`n")
+            $command = $compileFlags + '/Zs' + '/sourceDependencies' + ($scan+'\') + $changed
+            Invoke-NativeCompiler (Join-Path $work 'scan.cmd') $prefix $command
             $scanned=@{}
             foreach($file in Get-ChildItem -LiteralPath $scan -File -Filter '*.json'){$data=(Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json -Depth 30).Data;$key=[IO.Path]::GetFullPath($data.Source);if($key -notin $changed -or $scanned.ContainsKey($key)){throw 'Incremental build: unexpected scan report.'};$scanned[$key]=@(Read-NativeBuildDependencyReport $file.FullName $key);foreach($path in $scanned[$key]){[void](Add-NativeBuildPin $path $pins)}}
             if($scanned.Count -ne $changed.Count){throw 'Incremental build: missing scan report.'}
-            $command=@('cl.exe')+@($compileFlags | ForEach-Object {Quote-NativeBuildToken $_})+@('/c','/sourceDependencies',(Quote-NativeBuildToken ($dependencies+'\')),(Quote-NativeBuildToken ('/Fo'+$staged+'\')))+@($changed | ForEach-Object {Quote-NativeBuildToken $_})
-            Invoke-NativeBuildBatch (Join-Path $work 'compile.cmd') ($prefix+($command -join ' ')+"`r`nexit /b %errorlevel%`r`n")
+            $command = $compileFlags + '/c' + '/sourceDependencies' + ($dependencies+'\') + ('/Fo'+$staged+'\') + $changed
+            Invoke-NativeCompiler (Join-Path $work 'compile.cmd') $prefix $command
         }
         $resolved=@{}
         foreach($file in Get-ChildItem -LiteralPath $dependencies -File -Filter '*.json') {
@@ -202,8 +149,8 @@ exit /b %errorlevel%
             $object=Join-Path $directory ([IO.Path]::GetFileNameWithoutExtension($source)+'.obj')
             [void](Get-NativeBuildHash $object);$object
         })
-        $command=@('cl.exe')+@($flags | ForEach-Object {Quote-NativeBuildToken $_})+@($linkObjects | ForEach-Object {Quote-NativeBuildToken $_})+@('/link')+@($linkArguments | ForEach-Object {Quote-NativeBuildToken $_})
-        Invoke-NativeBuildBatch (Join-Path $work 'link.cmd') ($prefix+($command -join ' ')+"`r`nexit /b %errorlevel%`r`n")
+        $command = $flags + $linkObjects + '/link' + $linkArguments
+        Invoke-NativeCompiler (Join-Path $work 'link.cmd') $prefix $command
         foreach($pin in $pins.GetEnumerator()){if((Get-NativeBuildHash $pin.Key) -cne $pin.Value.Hash){throw 'Incremental build: input changed during the build; cache not committed.'}}
         foreach($entry in $reused.Values){if((Get-NativeBuildHash $entry.object) -cne $entry.objectHash -or (Get-NativeBuildHash $entry.report) -cne $entry.reportHash){throw 'Incremental build: reused artifact changed during the build; cache not committed.'}}
         $entries=@(foreach($source in $sources) {

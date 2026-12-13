@@ -18,7 +18,6 @@ Add original = nullptr;
 NativeClockRate* owner = nullptr;
 std::atomic<unsigned> calls{0};
 constexpr const char* HookName = "StonksMP.Clock.RegularIncrement";
-bool ValidTestMultiplier(unsigned value)noexcept{return value==1||value==2||value==3||value==5;}
 bool TextAddress(void* address, std::size_t size) {
     MEMORY_BASIC_INFORMATION p{};
     if (!address || !VirtualQuery(address,&p,sizeof(p)) || p.State!=MEM_COMMIT
@@ -45,15 +44,14 @@ struct NativeClockRate::Impl {
     bool steam,owned=false,installed=false,failed=false,advanceClock=true;
     DWORD thread=0;
     unsigned depth=0;
-    unsigned multiplier=1;
     std::uint64_t scaled=0;
     void* returnAddress=nullptr;
     std::function<void(const std::string&)> log;
     BeforeRollover beforeRollover;bool boundaryActive=false;BoundaryCounts boundaryCounts;
 };
-NativeClockRate::NativeClockRate(AurieModule* module,bool steam,std::function<void(const std::string&)> log,unsigned testMultiplier,BeforeRollover beforeRollover)
+NativeClockRate::NativeClockRate(AurieModule* module,bool steam,std::function<void(const std::string&)> log,BeforeRollover beforeRollover)
     :impl_(std::make_unique<Impl>()) {impl_->module=module;impl_->steam=steam;impl_->log=std::move(log);
-    impl_->multiplier=testMultiplier;impl_->failed=!ValidTestMultiplier(testMultiplier);impl_->beforeRollover=std::move(beforeRollover);}
+    impl_->beforeRollover=std::move(beforeRollover);}
 NativeClockRate::~NativeClockRate()=default;
 bool NativeClockRate::Enter(DWORD engineThread,bool advanceClock) {
     auto& s=*impl_;
@@ -118,7 +116,7 @@ bool NativeClockRate::Enter(DWORD engineThread,bool advanceClock) {
             }
             return false;
         }
-        s.installed=true;s.log("clock_rate ready rate="+std::to_string(ActualRate())+" test_multiplier="+std::to_string(s.multiplier)+" real_time_deadlines=unchanged");
+        s.installed=true;s.log("clock_rate ready rate="+std::to_string(ActualRate())+" real_time_deadlines=unchanged");
     }
     s.advanceClock=advanceClock;s.depth=1;return true;
 }
@@ -155,7 +153,7 @@ double NativeClockRate::Operand(void* caller,double value,const RValue* target) 
     if (GetCurrentThreadId()==s.thread && s.installed && s.depth==1
         && caller==s.returnAddress && value==0.5) {++s.scaled;
         if(!s.advanceClock)return 0.0;
-        const auto scaled=0.3*static_cast<double>(s.multiplier);
+        const auto scaled=value*ActualRate();
         if(s.beforeRollover&&!s.boundaryCounts.failures){TimerSnapshot before;const bool readable=ReadTimer(target,before);const auto old=readable?detail::TimerNumber(before.kind,before.raw):std::nullopt;
             if(!old){++s.boundaryCounts.failures;}else if(detail::CrossesDay(*old,scaled)){
                 detail::InvokeBeforeRollover(s.beforeRollover,s.boundaryActive,s.boundaryCounts);
@@ -164,14 +162,6 @@ double NativeClockRate::Operand(void* caller,double value,const RValue* target) 
     return value;
 }
 std::uint64_t NativeClockRate::ScaledSteps()const noexcept{return impl_->scaled;}
-double NativeClockRate::ActualRate()const noexcept{return 0.6*static_cast<double>(impl_->multiplier);}
-unsigned NativeClockRate::TestMultiplier()const noexcept{return impl_->multiplier;}
-bool NativeClockRate::SetTestMultiplier(DWORD engineThread,unsigned testMultiplier)noexcept {
-    auto& s=*impl_;
-    if(!ValidTestMultiplier(testMultiplier)||!engineThread||engineThread!=GetCurrentThreadId()
-        ||engineThread!=s.thread||s.depth||calls.load()||s.failed)return false;
-    s.multiplier=testMultiplier;return true;
-}
 bool NativeClockRate::SetBeforeRollover(DWORD engineThread,BeforeRollover callback)noexcept{
     auto& s=*impl_;if(!engineThread||engineThread!=GetCurrentThreadId()||(s.thread&&engineThread!=s.thread)||s.depth||calls.load()||s.boundaryActive||s.failed)return false;
     try{s.beforeRollover=std::move(callback);s.thread=engineThread;return true;}catch(...){return false;}

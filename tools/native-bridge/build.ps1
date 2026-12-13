@@ -33,21 +33,172 @@ New-Item -ItemType Directory -Path $buildRoot -Force | Out-Null
 foreach ($inputFile in @((Join-Path $TlsSourceRoot 'include\mbedtls\ssl.h'), (Join-Path $TlsLibraryRoot 'library\Release\mbedtls.lib'))) {
     if (!(Test-Path -LiteralPath $inputFile)) { throw 'Stage verified Mbed TLS sources/libraries and specify their roots.' }
 }
-$batch = @"
+# List production sources explicitly so local diagnostics stay out of the DLL.
+$sources = @(
+    'src\bridge.cpp'
+    'actor-context\native-field-context.cpp'
+    'actor-context\native-calendar-observer.cpp'
+    'actor-context\native-actor-cell-frame.cpp'
+    'actor-context\native-actor-cell-frame-data.cpp'
+    'actor-context\native-day-context-frame.cpp'
+    'actor-context\native-day-context-frame-data.cpp'
+    'actor-context\native-context-resource-snapshot.cpp'
+    'actor-context\native-current-resource-data.cpp'
+    'actor-context\native-private-resources.cpp'
+    'actor-context\native-private-resources-data.cpp'
+    'actor-retirement\native-retirement.cpp'
+    'actor-retirement\native-retirement-store.cpp'
+    'actor-retirement\native-host-origin.cpp'
+    'actor-retirement\native-host-origin-store.cpp'
+    'src\native-session-bridge.cpp'
+    'src\world-owner-process.cpp'
+    'src\native-world-supervisor.cpp'
+    'src\host-session-store.cpp'
+    'src\player-connection-store.cpp'
+    'src\native-client-permit.cpp'
+    'actor-initialization\native-multiplayer-profile.cpp'
+    'client-character\native-client-cash-grant.cpp'
+    'client-character\native-cash-grant-client.cpp'
+    'client-character\native-client-character.cpp'
+    'client-character\native-client-rejoin.cpp'
+    'client-character\native-client-rejoin-preflight.cpp'
+    'client-character\native-client-trades.cpp'
+    'client-character\stock-order-interruption.cpp'
+    'client-character\native-client-properties.cpp'
+    'client-character\native-client-trade-wallet.cpp'
+    'client-character\native-wallet-epoch.cpp'
+    'client-character\native-trade-journal.cpp'
+    'client-character\client-custody-protocol.cpp'
+    'client-character\owner-custody-release.cpp'
+    'ledger\shared-stock-custody.cpp'
+    'client-character\native-multiplayer-load-guard.cpp'
+    'gameplay\native-client-world.cpp'
+    'gameplay\native-property-catalog.cpp'
+    'day-transition\native-guest-company-delete.cpp'
+    'gameplay\native-client-world-codec.cpp'
+    'gameplay\native-company-charts.cpp'
+    'gameplay\private-corporate-action.cpp'
+    'gameplay\company-charts-data.cpp'
+    'transport\worker\session-worker.cpp'
+    'ledger\receipt-store.cpp'
+    'ledger\trade-domain.cpp'
+    'actor-initialization\guest-creation.cpp'
+    'actor-initialization\character-selection.cpp'
+    'actor-initialization\character-catalog-protocol.cpp'
+    'actor-initialization\native-character-catalog.cpp'
+    'actor-initialization\native-perk-draft.cpp'
+    'actor-initialization\character-opening.cpp'
+    'actor-initialization\private-asset-opening.cpp'
+    'actor-initialization\private-contacts-opening.cpp'
+    'gameplay\action-json.cpp'
+    'gameplay\native-market.cpp'
+    'gameplay\native-onboarding-market.cpp'
+    'gameplay\native-gameplay.cpp'
+    'gameplay\native-host-stock-guard.cpp'
+    'gameplay\native-stock-time.cpp'
+    'gameplay\native-amy-time.cpp'
+    'gameplay\ordinary-long-eligibility.cpp'
+    'options\options-clock.cpp'
+    'clock-rate\native-clock-rate.cpp'
+    'day-transition\native-daily-stages.cpp'
+    'day-transition\native-dim-policy.cpp'
+    'day-transition\native-company-day-inputs.cpp'
+    'day-transition\native-host-day-capture.cpp'
+    'day-transition\native-host-day-journal.cpp'
+    'day-transition\native-character-loan-day.cpp'
+    'title-menu\native-title-menu.cpp'
+    'title-menu\native-toolbar-command.cpp'
+    'title-menu\host-creation.cpp'
+    'title-menu\host-creation-hooks.cpp'
+    'title-menu\host-creation-binding.cpp'
+    'title-menu\creation-store.cpp'
+    'topbar\native-topbar.cpp'
+    'actor-guards\actor-guards.cpp'
+    'quote-probe\native-quote-probe.cpp'
+    'actor-initialization\actor-initialization.cpp'
+    'actor-initialization\native-fresh-capture.cpp'
+    'actor-initialization\native-host-opening.cpp'
+    'actor-initialization\native-actor-base.cpp'
+    'actor-initialization\native-actor-base-store.cpp'
+    'actor-initialization\native-actor-base-decode.cpp'
+    'actor-initialization\native-save-evidence.cpp'
+    'actor-initialization\native-client-checkpoint.cpp'
+    'actor-initialization\native-host-checkpoint.cpp'
+    'actor-initialization\world-checkpoint-bundle.cpp'
+    'actor-initialization\native-host-load.cpp'
+    'actor-initialization\host-checkpoint-store.cpp'
+    'actor-initialization\client-checkpoint-store.cpp'
+    'actor-initialization\native-client-checkpoint-load.cpp'
+    'actor-initialization\native-client-checkpoint-canonical.cpp'
+    'actor-initialization\native-client-checkpoint-restored.cpp'
+    'client-character\client-checkpoint-reconcile.cpp'
+    'client-character\client-checkpoint-reconcile-history.cpp'
+    'client-character\native-checkpoint-journals.cpp'
+    'client-character\native-checkpoint-reconcile.cpp'
+    'client-character\native-checkpoint-reconcile-session.cpp'
+    'actor-initialization\native-save-checkpoint.cpp'
+    'actor-initialization\native-save-witness.cpp'
+    'actor-initialization\native-world-witness.cpp'
+    'actor-initialization\native-generation-store.cpp'
+    'actor-initialization\native-snapshot-stager.cpp'
+    'actor-initialization\actor-state.cpp'
+    'actor-initialization\host-opening.cpp'
+    'actor-initialization\host-opening-store.cpp'
+    'actor-initialization\opening-codec.cpp'
+    'actor-initialization\starting-cash.cpp'
+    'vendor\YYToolkit\YYTK_Shared_Types.cpp'
+) | ForEach-Object { Join-Path $PSScriptRoot $_ }
+
+$flags = @(
+    '/nologo', '/MP4', '/std:c++20', '/EHsc', '/MD', '/O2', '/DNDEBUG'
+    '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/LD'
+    "/I$vendorRoot"
+    "/I$TlsSourceRoot\include"
+    "/I$TlsSourceRoot\tf-psa-crypto\include"
+    "/I$TlsSourceRoot\tf-psa-crypto\drivers\builtin\include"
+)
+$linkArguments = @(
+    "/OUT:$buildRoot\StonksMultiplayer.dll"
+    "/IMPLIB:$buildRoot\StonksMultiplayer.lib"
+    "/PDB:$buildRoot\StonksMultiplayer.pdb"
+    "$TlsLibraryRoot\library\Release\mbedtls.lib"
+    "$TlsLibraryRoot\library\Release\mbedx509.lib"
+    "$TlsLibraryRoot\tf-psa-crypto\core\Release\tfpsacrypto.lib"
+    'bcrypt.lib', 'user32.lib', 'ws2_32.lib'
+)
+
+# A response file keeps long checkout paths and source lists within cmd.exe limits.
+function Invoke-NativeCompiler([string]$Path, [string]$Prefix, [string[]]$Arguments) {
+    $response = [IO.Path]::ChangeExtension($Path, 'rsp')
+    $quoted = foreach ($token in $Arguments) {
+        if ($token -match '["\r\n]') { throw 'Invalid compiler argument.' }
+        # Double trailing backslashes before the closing quote, including /Fo paths.
+        '"' + ($token -replace '(\\+)$', '$1$1') + '"'
+    }
+    # MSVC only forwards arguments on the same line as /link to the linker.
+    [IO.File]::WriteAllText($response, ($quoted -join ' '), [Text.Encoding]::Unicode)
+    $batch = $Prefix + @"
+cl.exe @"$response"
+exit /b %errorlevel%
+"@
+    [IO.File]::WriteAllText($Path, $batch, [Text.Encoding]::ASCII)
+    & $env:ComSpec /d /c $Path
+    if ($LASTEXITCODE -ne 0) { throw "Native build failed in $Path ($LASTEXITCODE)." }
+}
+
+$prefix = @"
 @echo off
 call "$vcvars" >nul
 if errorlevel 1 exit /b %errorlevel%
-cl.exe /nologo /MP4 /std:c++20 /EHsc /MD /O2 /DNDEBUG /DWIN32_LEAN_AND_MEAN /DNOMINMAX /LD /I"$vendorRoot" /I"$TlsSourceRoot\include" /I"$TlsSourceRoot\tf-psa-crypto\include" /I"$TlsSourceRoot\tf-psa-crypto\drivers\builtin\include" /Fo"$buildRoot\\" "$PSScriptRoot\src\bridge.cpp" "$PSScriptRoot\actor-context\native-global-average-probe.cpp" "$PSScriptRoot\actor-context\native-short-costs-probe.cpp" "$PSScriptRoot\actor-context\native-self-debt-probe.cpp" "$PSScriptRoot\actor-context\native-field-context.cpp" "$PSScriptRoot\actor-context\native-calendar-observer.cpp" "$PSScriptRoot\actor-context\native-actor-cell-frame.cpp" "$PSScriptRoot\actor-context\native-actor-cell-frame-data.cpp" "$PSScriptRoot\actor-context\native-day-context-frame.cpp" "$PSScriptRoot\actor-context\native-day-context-frame-data.cpp" "$PSScriptRoot\actor-context\native-context-resource-snapshot.cpp" "$PSScriptRoot\actor-context\native-current-resource-data.cpp" "$PSScriptRoot\actor-context\native-private-resources.cpp" "$PSScriptRoot\actor-context\native-private-resources-data.cpp" "$PSScriptRoot\actor-retirement\native-retirement.cpp" "$PSScriptRoot\actor-retirement\native-retirement-store.cpp" "$PSScriptRoot\actor-retirement\native-host-origin.cpp" "$PSScriptRoot\actor-retirement\native-host-origin-store.cpp" "$PSScriptRoot\src\native-session-bridge.cpp" "$PSScriptRoot\src\world-owner-process.cpp" "$PSScriptRoot\src\native-world-supervisor.cpp" "$PSScriptRoot\src\host-session-store.cpp" "$PSScriptRoot\src\player-connection-store.cpp" "$PSScriptRoot\src\native-client-permit.cpp" "$PSScriptRoot\actor-initialization\native-multiplayer-profile.cpp" "$PSScriptRoot\client-character\native-client-cash-grant.cpp" "$PSScriptRoot\client-character\native-cash-grant-client.cpp" "$PSScriptRoot\client-character\native-client-character.cpp" "$PSScriptRoot\client-character\native-client-rejoin.cpp" "$PSScriptRoot\client-character\native-client-rejoin-preflight.cpp" "$PSScriptRoot\client-character\native-client-trades.cpp" "$PSScriptRoot\client-character\stock-order-interruption.cpp" "$PSScriptRoot\client-character\native-client-properties.cpp" "$PSScriptRoot\client-character\native-client-trade-wallet.cpp" "$PSScriptRoot\client-character\native-wallet-epoch.cpp" "$PSScriptRoot\client-character\native-trade-journal.cpp" "$PSScriptRoot\client-character\client-custody-protocol.cpp" "$PSScriptRoot\client-character\owner-custody-release.cpp" "$PSScriptRoot\ledger\shared-stock-custody.cpp" "$PSScriptRoot\client-character\native-multiplayer-load-guard.cpp" "$PSScriptRoot\gameplay\native-client-world.cpp" "$PSScriptRoot\gameplay\native-property-catalog.cpp" "$PSScriptRoot\day-transition\native-guest-company-delete.cpp" "$PSScriptRoot\gameplay\native-client-world-codec.cpp" "$PSScriptRoot\gameplay\native-company-charts.cpp" "$PSScriptRoot\gameplay\private-corporate-action.cpp" "$PSScriptRoot\gameplay\company-charts-data.cpp" "$PSScriptRoot\transport\worker\session-worker.cpp" "$PSScriptRoot\ledger\receipt-store.cpp" "$PSScriptRoot\ledger\trade-domain.cpp" "$PSScriptRoot\actor-initialization\guest-creation.cpp" "$PSScriptRoot\actor-initialization\character-selection.cpp" "$PSScriptRoot\actor-initialization\character-catalog-protocol.cpp" "$PSScriptRoot\actor-initialization\native-character-catalog.cpp" "$PSScriptRoot\actor-initialization\native-perk-draft.cpp" "$PSScriptRoot\actor-initialization\character-opening.cpp" "$PSScriptRoot\actor-initialization\private-asset-opening.cpp" "$PSScriptRoot\actor-initialization\private-contacts-opening.cpp" "$PSScriptRoot\gameplay\action-json.cpp" "$PSScriptRoot\gameplay\native-market.cpp" "$PSScriptRoot\gameplay\native-onboarding-market.cpp" "$PSScriptRoot\gameplay\native-gameplay.cpp" "$PSScriptRoot\gameplay\native-host-stock-guard.cpp" "$PSScriptRoot\gameplay\native-stock-time.cpp" "$PSScriptRoot\gameplay\native-amy-time.cpp" "$PSScriptRoot\gameplay\ordinary-long-eligibility.cpp" "$PSScriptRoot\options\options-clock.cpp" "$PSScriptRoot\clock-rate\native-clock-rate.cpp" "$PSScriptRoot\clock-rate\calendar-soak.cpp" "$PSScriptRoot\day-transition\native-daily-stages.cpp" "$PSScriptRoot\day-transition\native-dim-policy.cpp" "$PSScriptRoot\day-transition\native-company-day-inputs.cpp" "$PSScriptRoot\day-transition\native-host-day-capture.cpp" "$PSScriptRoot\day-transition\native-host-day-journal.cpp" "$PSScriptRoot\day-transition\native-character-loan-day.cpp" "$PSScriptRoot\title-menu\native-title-menu.cpp" "$PSScriptRoot\title-menu\native-toolbar-command.cpp" "$PSScriptRoot\title-menu\host-creation.cpp" "$PSScriptRoot\title-menu\host-creation-hooks.cpp" "$PSScriptRoot\title-menu\host-creation-binding.cpp" "$PSScriptRoot\title-menu\creation-store.cpp" "$PSScriptRoot\topbar\native-topbar.cpp" "$PSScriptRoot\actor-guards\actor-guards.cpp" "$PSScriptRoot\quote-probe\native-quote-probe.cpp" "$PSScriptRoot\actor-initialization\actor-initialization.cpp" "$PSScriptRoot\actor-initialization\native-fresh-capture.cpp" "$PSScriptRoot\actor-initialization\native-host-opening.cpp" "$PSScriptRoot\actor-initialization\native-actor-base.cpp" "$PSScriptRoot\actor-initialization\native-actor-base-store.cpp" "$PSScriptRoot\actor-initialization\native-actor-base-decode.cpp" "$PSScriptRoot\actor-initialization\native-save-evidence.cpp" "$PSScriptRoot\actor-initialization\native-client-checkpoint.cpp" "$PSScriptRoot\actor-initialization\native-host-checkpoint.cpp" "$PSScriptRoot\actor-initialization\world-checkpoint-bundle.cpp" "$PSScriptRoot\actor-initialization\native-host-load.cpp" "$PSScriptRoot\actor-initialization\host-checkpoint-store.cpp" "$PSScriptRoot\actor-initialization\client-checkpoint-store.cpp" "$PSScriptRoot\actor-initialization\native-client-checkpoint-load.cpp" "$PSScriptRoot\actor-initialization\native-client-checkpoint-canonical.cpp" "$PSScriptRoot\actor-initialization\native-client-checkpoint-restored.cpp" "$PSScriptRoot\client-character\client-checkpoint-reconcile.cpp" "$PSScriptRoot\client-character\client-checkpoint-reconcile-history.cpp" "$PSScriptRoot\client-character\native-checkpoint-journals.cpp" "$PSScriptRoot\client-character\native-checkpoint-reconcile.cpp" "$PSScriptRoot\client-character\native-checkpoint-reconcile-session.cpp" "$PSScriptRoot\actor-initialization\native-save-checkpoint.cpp" "$PSScriptRoot\actor-initialization\native-save-witness.cpp" "$PSScriptRoot\actor-initialization\native-world-witness.cpp" "$PSScriptRoot\actor-initialization\native-generation-store.cpp" "$PSScriptRoot\actor-initialization\native-snapshot-stager.cpp" "$PSScriptRoot\actor-initialization\actor-state.cpp" "$PSScriptRoot\actor-initialization\host-opening.cpp" "$PSScriptRoot\actor-initialization\host-opening-store.cpp" "$PSScriptRoot\actor-initialization\opening-codec.cpp" "$PSScriptRoot\actor-initialization\starting-cash.cpp" "$vendorRoot\YYToolkit\YYTK_Shared_Types.cpp" /link /OUT:"$buildRoot\StonksMultiplayer.dll" /IMPLIB:"$buildRoot\StonksMultiplayer.lib" /PDB:"$buildRoot\StonksMultiplayer.pdb" "$TlsLibraryRoot\library\Release\mbedtls.lib" "$TlsLibraryRoot\library\Release\mbedx509.lib" "$TlsLibraryRoot\tf-psa-crypto\core\Release\tfpsacrypto.lib" bcrypt.lib user32.lib ws2_32.lib
-exit /b %errorlevel%
+
 "@
-$batchPath = Join-Path $buildRoot 'compile.cmd'
-if($Incremental){
+if ($Incremental) {
     . (Join-Path $PSScriptRoot 'incremental-native-build.ps1')
-    Invoke-IncrementalNativeBuild -Batch $batch -BuildRoot $buildRoot -FingerprintRoots @($PSScriptRoot,$TlsSourceRoot) | Out-Null
-}else{
-    [System.IO.File]::WriteAllText($batchPath, $batch, [System.Text.Encoding]::ASCII)
-    & $env:ComSpec /d /c $batchPath
-    if ($LASTEXITCODE -ne 0) { throw "Native bridge build failed ($LASTEXITCODE)." }
+    Invoke-IncrementalNativeBuild -Prefix $prefix -Flags $flags -Sources $sources -LinkArguments $linkArguments `
+        -BuildRoot $buildRoot -FingerprintRoots @($PSScriptRoot,$TlsSourceRoot) | Out-Null
+} else {
+    $arguments = $flags + "/Fo$buildRoot\" + $sources + '/link' + $linkArguments
+    Invoke-NativeCompiler (Join-Path $buildRoot 'compile.cmd') $prefix $arguments
 }
 Get-Item -LiteralPath (Join-Path $buildRoot 'StonksMultiplayer.dll') | Select-Object Name,Length,LastWriteTime
 if ($CheckCompatibility) {
