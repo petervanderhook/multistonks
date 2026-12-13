@@ -404,7 +404,9 @@ uint64_t worldSteps = 0;
 uint64_t settlementEvents = 0;
 std::string lastWorldDate;
 int64_t activeBarId = -1;
-double barEntryDay = 0;
+constexpr uint64_t BarVisitDurationMs = 15'000;
+uint64_t barEnteredAtMs = 0;
+uint64_t barClearSinceMs = 0;
 stonks::timing::Profiler transitionTiming;
 std::unique_ptr<stonks::timing::NativeDailyStages> dailyStages;
 std::unique_ptr<stonks::timing::NativeDimPolicy> nativeDimPolicy;
@@ -3054,43 +3056,52 @@ bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
     const auto date = read("mydatetime");
     const auto previousTimer = read("timer");
     if (!date.IsNumberConvertible() || !previousTimer.IsNumberConvertible()) return false;
-    const double day = std::floor(date.ToDouble());
-        if (activeBarId != id.ToInt64()) {
-            activeBarId = id.ToInt64();
-            barEntryDay = day;
-            Log("bar_visit started; normal-speed exit at next calendar day");
-        }
-        if (day > barEntryDay) {
-            // A choice can outlive the visit. Returning Home underneath it
-            // would put the Home panels over a subsequent Blackjack hand.
-            // Keep the scene alive without stepping another bar encounter.
-            // The player's daily updates run separately from this event.
-            for (const char* name : {"o_window_q", "o_blackjack", "o_controlblackjack"}) {
-                const auto asset = engine->CallBuiltin("asset_get_index", {RValue(name)});
-                if (engine->CallBuiltin("instance_exists", {asset}).ToBoolean()) {
-                    event.Override(true);
-                    return true;
-                }
+    // The server calendar keeps running, even across multiple midnights.
+    const auto now = GetTickCount64();
+    if (activeBarId != id.ToInt64()) {
+        activeBarId = id.ToInt64();
+        barEnteredAtMs = now;
+        barClearSinceMs = now;
+        Log("bar_visit started; 15 real seconds");
+    }
+    if (now - barEnteredAtMs >= BarVisitDurationMs) {
+        // A choice can outlive the visit. Returning Home underneath it
+        // would put the Home panels over a subsequent Blackjack hand.
+        // Keep the scene alive without stepping another bar encounter.
+        // The player's daily updates run separately from this event.
+        for (const char* name : {"o_window_q", "o_blackjack", "o_controlblackjack"}) {
+            const auto asset = engine->CallBuiltin("asset_get_index", {RValue(name)});
+            if (engine->CallBuiltin("instance_exists", {asset}).ToBoolean()) {
+                barClearSinceMs = now;
+                event.Override(true);
+                return true;
             }
-            activeBarId = -1;
-            // Preserve native Destroy: charges, reservation cleanup and hooks.
-            engine->CallBuiltin("instance_destroy", {id});
-            write("vybr", RValue(1.0));
+        }
+        // The native dialogue chain destroys one question before spawning
+        // its successor. Do not return Home during that short gap.
+        if (now - barClearSinceMs < 750) {
             event.Override(true);
-            Log("bar_visit ended at next day; returning Home");
             return true;
         }
-        const double previousDate = date.ToDouble();
-        if (!event.CalledOriginal()) event.Call();
-        if (!engine->CallBuiltin("instance_exists", {control}).ToBoolean()) return true;
-        // The bar's independent +0.5 write must not accelerate the canonical
-        // controller. Do not undo an unexpected calendar/timer transition.
-        if (read("mydatetime").ToDouble() == previousDate
-            && std::abs(read("timer").ToDouble() - previousTimer.ToDouble() - 0.5) < 1e-9) {
-            write("timer", previousTimer);
-        }
-        write("time_speed", RValue(2.0));
-        write("time_speed_now", RValue(2.0));
+        activeBarId = -1;
+        // Preserve native Destroy: charges, reservation cleanup and hooks.
+        engine->CallBuiltin("instance_destroy", {id});
+        write("vybr", RValue(1.0));
+        event.Override(true);
+        Log("bar_visit ended elapsed_ms=" + std::to_string(now - barEnteredAtMs) + "; returning Home");
+        return true;
+    }
+    const double previousDate = date.ToDouble();
+    if (!event.CalledOriginal()) event.Call();
+    if (!engine->CallBuiltin("instance_exists", {control}).ToBoolean()) return true;
+    // The bar's independent +0.5 write must not accelerate the canonical
+    // controller. Do not undo an unexpected calendar/timer transition.
+    if (read("mydatetime").ToDouble() == previousDate
+        && std::abs(read("timer").ToDouble() - previousTimer.ToDouble() - 0.5) < 1e-9) {
+        write("timer", previousTimer);
+    }
+    write("time_speed", RValue(2.0));
+    write("time_speed_now", RValue(2.0));
     return true;
 }
 
@@ -4187,6 +4198,24 @@ void OnCodeDispatch(EngineCodeEvent& event) {
     // its draw passes before topbar/dimming wrappers can call the original.
     if(optionsClock&&eventName.starts_with("gml_Object_o_control_Draw_")
         &&optionsClock->HandleControl(event,eventName,clockProbeActive,RunClockProbe))return;
+    // Bar Blackjack shares RoomMain with the dashboard. The table has its
+    // own draw/input events. Replace Draw End with just the status row.
+    if (clockProbeActive && (eventName=="gml_Object_o_control_Draw_0"
+        || eventName=="gml_Object_o_control_Draw_73")) {
+        const auto table=engine->CallBuiltin("asset_get_index",{RValue("o_controlblackjack")});
+        if(engine->CallBuiltin("instance_exists",{table}).ToBoolean()){
+            if(eventName=="gml_Object_o_control_Draw_73"){
+                CInstance* global=nullptr;
+                if(AurieSuccess(engine->GetGlobalInstance(&global)) && global){
+                    RValue result;
+                    engine->CallGameScriptEx(result,"gml_Script_mods_call_event",global,global,
+                        {RValue("mp_activity_draw"),RValue(global)});
+                }
+            }
+            event.Override(true);
+            return;
+        }
+    }
     if (eventName=="gml_Object_o_control_Draw_73" && nativeTopbar
         && nativeTopbar->BeginDraw(name,std::get<0>(event.Arguments()),clockProbeActive)) {
         const auto shiftedBefore=nativeTopbar->ShiftedCalls();

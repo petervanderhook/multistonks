@@ -4016,23 +4016,26 @@ draw_reload_notice = fun (status) {
   draw_set_valign(vertical)
 }
 
--- Give both boards a strip above the entire playfield. Keeping the old
--- bottom edge fixed also moves native hit tests with the visible controls.
+-- Reserve the 13px status row plus clearance for controls drawn above
+-- the board. The native camera also maps pointer input to the resized view.
 activity_camera_update = fun (active) {
   let saved = multiplayer.activity_camera
   if (!active and is_undefined(saved)) { return }
+  let inset = 19
+  if (!is_undefined(saved)) { inset = saved.inset }
+  else if (instance_number(asset_get_index("o_pachinko")) > 0) { inset = 23 }
   let camera = view_get_camera(0)
   if (camera < 0) { return }
   let y = camera_get_view_y(camera)
   let height = camera_get_view_height(camera)
   if (!is_undefined(saved)) {
     if (camera == saved.id) {
-      if (active and height == saved.height + 13 and y == saved.y - 13) { return }
-      if (height == saved.height + 13) {
+      if (active and height == saved.height + inset and y == saved.y - inset) { return }
+      if (height == saved.height + inset) {
         height = saved.height
         camera_set_view_size(camera, camera_get_view_width(camera), height)
       }
-      if (y == saved.y - 13) {
+      if (y == saved.y - inset) {
         y = saved.y
         camera_set_view_pos(camera, camera_get_view_x(camera), y)
       }
@@ -4040,9 +4043,9 @@ activity_camera_update = fun (active) {
     multiplayer.activity_camera = undefined
   }
   if (active and height > 0) {
-    multiplayer.activity_camera = { id: camera, y: y, height: height }
-    camera_set_view_size(camera, camera_get_view_width(camera), height + 13)
-    camera_set_view_pos(camera, camera_get_view_x(camera), y - 13)
+    multiplayer.activity_camera = { id: camera, y: y, height: height, inset: inset }
+    camera_set_view_size(camera, camera_get_view_width(camera), height + inset)
+    camera_set_view_pos(camera, camera_get_view_x(camera), y - inset)
   }
 }
 
@@ -4709,7 +4712,8 @@ multiplayer_toolbar_visible = fun () {
   if (variable_global_exists("vybrano") and (global.vybrano == 31
       or (global.vybrano == 0 and multiplayer.world_step_tab == 31))) { return false }
   -- Bar Blackjack can run in RoomMain. Leave its chips and actions to the game.
-  if (native_question_owns_input() or instance_number(asset_get_index("o_blackjack")) > 0) {
+  if (!is_undefined(multiplayer.activity_camera) or native_question_owns_input()
+      or instance_number(asset_get_index("o_blackjack")) > 0 or instance_number(asset_get_index("o_controlblackjack")) > 0) {
     return false
   }
   -- These are the verified main HUD rooms. Private game rooms own their
@@ -5949,6 +5953,7 @@ activity_busy = fun () {
   let room = variable_global_get("stonks_mp_native_room_name")
   if (room != "RoomMain" and room != "r_city") { return room != "" and room != "r_init" }
   return instance_number(asset_get_index("o_bar")) > 0 or instance_number(asset_get_index("o_blackjack")) > 0
+      or instance_number(asset_get_index("o_controlblackjack")) > 0 or instance_number(asset_get_index("obj_poker_control")) > 0
       or instance_number(asset_get_index("o_horse")) > 0 or instance_number(asset_get_index("o_meeting")) > 0
 }
 
@@ -8593,9 +8598,13 @@ multiplayer = {
     }
     capture_host_speed_inputs()
     multiplayer.activity_out = !at_title and host_world_active() and activity_busy()
-    let sport = multiplayer.activity_out and (instance_number(asset_get_index("o_pachinko")) > 0
-        or instance_number(asset_get_index("o_player_golf")) > 0)
-    activity_camera_update(sport)
+    let board = multiplayer.activity_out and (instance_number(asset_get_index("o_pachinko")) > 0
+        or instance_number(asset_get_index("o_player_golf")) > 0
+        or instance_number(asset_get_index("o_blackjack")) > 0
+        or instance_number(asset_get_index("o_controlblackjack")) > 0
+        or instance_number(asset_get_index("obj_poker_control")) > 0
+        or instance_number(asset_get_index("obj_poker_table")) > 0)
+    activity_camera_update(board)
     let notice_index = array_length(multiplayer.notices) - 1
     while (notice_index >= 0) {
       let item = multiplayer.notices[notice_index]
@@ -8961,6 +8970,11 @@ multiplayer = {
   },
   mp_legacy_dim_policy: fun () {
     update_legacy_news_dim_policy()
+  },
+  mp_activity_draw: fun () {
+    let notice = reload_notice()
+    if (notice != "") { draw_reload_notice(notice) return }
+    if (!is_undefined(multiplayer.activity_camera)) { draw_news_ticker(true) }
   },
   mp_topbar_draw: fun () {
     if (is_undefined(multiplayer.activity_camera)) { draw_news_ticker(false) }
