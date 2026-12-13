@@ -1,27 +1,11 @@
 # Windows installer and build instructions
 
-## Friend test 218
+## Windows build 219
 
-Use `MultiStonks-friend-test-218-win-x64.zip` with Steam or GOG 0.11.0.5.
-The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
-Extract the whole archive before running `Multistonks.exe`. Read
-`FRIEND_TEST.txt` for setup and LAN play. All players need the same build.
-
-Enter your username to create your first multiplayer profile. It becomes the editable
-name in Host and Join. Choose whether to create a desktop shortcut and launch Multistonks.
-News and Inbox default to All and select the oldest pending message. Expired keeps its newest-first archive. Scroll Contacts or the shared IRC channel with the mouse wheel. Stonk Forum shows the top three online players in five categories. The host keeps daily net worth samples in memory for up to 365 in-game days. Restarting the host clears the graph.
-
-The launcher remembers the last profile you created or played. If you see
-**Saved identity rejected** after the host starts a new world, close the game
-and choose **New profile** in the launcher. Keep the old profile for its world.
-
-If character creation was interrupted before selecting a slot, join the same
-IP and port with the same profile to resume setup. Select **New profile**
-for a different world, even when it runs at the previous address.
-
-New hosts default to 200 slots including the host. Choose 3, 4 or 8 for a smaller
-world. Existing worlds keep their saved capacity. Contacts and IRC use a scrolling list that hides empty slots. The 200-slot option has been checked with simulated players.
-Live performance at capacity is unknown.
+Extract `MultiStonks-219.zip` and run `Multistonks.exe`. Select Steam or GOG,
+check the STONKS-9800 folder and install. Both editions require 0.11.0.5.
+Choose a username for your first profile, then select **Launch**.
+The default installation folder is `%LOCALAPPDATA%\MultiStonks-01105`.
 
 On a trusted LAN, choose **Host → All interfaces**. Guests enter the IP and
 port in **Join**. Any reachable guest can take a free slot without a code.
@@ -41,51 +25,69 @@ verifies the installer ZIP against the embedded RSA public key and updates
 while the game is closed. A failed check leaves Launch available. If a file
 replacement fails, rerun the same build's extracted installer to resume.
 
-Publishers sign the final Windows ZIP with `tools/distribution/sign-release.ps1 -Archive <zip>`
-under the original signing account. Attach the ZIP, its detached `.zip.sig`
-and the matching dependency sources to the same release before publishing.
+## Release hashes
+
+The Steam and GOG editions share one Windows x64 installer. In PowerShell, run
+`Get-FileHash .\MultiStonks-219.zip -Algorithm SHA256` before extracting it.
+Compare the output to the matching row. The [checksum file](https://github.com/petervanderhook/multistonks/releases/download/friend-test-219/SHA256SUMS.txt) also covers the DLL and mod script.
+
+| Build | File | SHA-256 |
+| --- | --- | --- |
+| 219 | MultiStonks-219.zip | `bfe1aab32e1062a90023c94f81e021dbf20abc02252f1925b77cb69cb1265649` |
+| 219 | Multistonks.exe | `acc2b571fff76417caddff8f6d6061a578765e5fea82cd55b808b711108e9d61` |
+| 219 | MultiStonks-219-dependencies.zip | `3601bc2600b80dc29d420826643f6b110e243dcade8a6a0a0c512965c0b39bbc` |
+| 218 | MultiStonks-friend-test-218-win-x64.zip | `753483afd99d451c0d858c2540211dae1eefab1efb3111acdfb82504413daa19` |
+| 218 | Multistonks.exe | `6445ea90d03742a99477eae3b61fe08168570d4155b59f1bd96756ee2ccfe9e2` |
+
+These hashes identify the published files. Local builds can differ because of
+compiler versions, build paths, timestamps and generated assembly identifiers.
 
 ## Build from source
 
-Use the tagged source on Windows x64 with PowerShell 7, Visual Studio 2022
-C++ Build Tools, the Windows SDK, CMake and the .NET Framework 4 compiler.
-Use a short checkout path. Run these commands in the repository root.
-Extract the matching dependency sources ZIP into `tools/native-bridge/build/deps`.
-It includes the Mbed TLS source distribution and the YYToolkit SDK plus
-the sources for the two loader projects.
+Use Windows x64 and PowerShell 7. Extract the [build 219 source](https://github.com/petervanderhook/multistonks/archive/refs/tags/friend-test-219.zip)
+to a short path and run the commands from the directory containing `tools` and `mods`.
+Choose fresh output directories for each build.
+
+### Compile Multistonks.exe only
+
+The launcher uses the .NET Framework 4 x64 C# compiler included with Windows.
+The script compiles `Multistonks.cs` and `GitHubUpdates.cs` and embeds the icon.
 
 ```powershell
+./tools/distribution/build.ps1 -LauncherOnly -OutputDirectory tools/native-bridge/build/launcher
+```
+
+The output is `tools/native-bridge/build/launcher/Multistonks.exe`.
+Installing the mod also requires the matching manifest and payload built below.
+
+### Build the complete Windows package
+
+Install Visual Studio 2022 Build Tools with the Desktop development with C++
+workload, the Windows SDK and CMake. Use Developer PowerShell with `cmake` on PATH.
+Save [MultiStonks-219-dependencies.zip](https://github.com/petervanderhook/multistonks/releases/download/friend-test-219/MultiStonks-219-dependencies.zip) in your Downloads folder.
+It includes the YYToolkit SDK, Mbed TLS sources and the three pinned loader
+binaries with their upstream sources and licenses.
+
+```powershell
+$archive = Join-Path $HOME 'Downloads/MultiStonks-219-dependencies.zip'
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '3601bc2600b80dc29d420826643f6b110e243dcade8a6a0a0c512965c0b39bbc') {
+    throw 'Dependency archive checksum mismatch'
+}
 $d = 'tools/native-bridge/build/deps'
+Expand-Archive $archive $d
 Expand-Archive "$d/yytk-d5cc007.zip" "$d/sdk"
 cmake -E chdir $d cmake -E tar xjf mbedtls-4.1.2.tar.bz2
 cmake -S "$d/mbedtls-4.1.2" -B "$d/mbedtls-build" -G "Visual Studio 17 2022" -A x64 -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DGEN_FILES=OFF -DMBEDTLS_FATAL_WARNINGS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
 cmake --build "$d/mbedtls-build" --config Release --parallel 4
-./tools/native-bridge/build.ps1 -CheckCompatibility
+./tools/native-bridge/build.ps1
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-219 -Version friend-test-219 -Release
 ```
 
-To check the native clock, save callbacks, daily processing and UI addresses,
-run the following with Node.js against both original games.
-
-```powershell
-node tools/native-bridge/compatibility/check-01105.cjs 'C:\path\to\SteamGame' 'C:\path\to\GogGame'
-```
-
-The older experimental constructor probe and its compiled-static catalog still
-target earlier builds. Keep that developer-only probe disabled on 0.11.0.5.
-The friend build uses the native character picker.
-
-The installer uses unmodified x64 binaries from
-[Aurie v2.0.2](https://github.com/AurieFramework/Aurie/releases/tag/v2.0.2)
-and [YYToolkit v5.0.0c](https://github.com/AurieFramework/YYToolkit/releases/tag/v5.0.0c).
-Place `AurieCore.dll`, `AuriePatcher.exe` and `YYToolkit.dll` in
-`tools/native-bridge/build/deps/loaders`. You can also copy these three files
-from the installer archive's `payload` folder. The build checks their SHA-256
-digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
-revision is d5cc007. The dependency archives include their upstream build files.
-
-```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-218 -Release
-```
+Run `tools/native-bridge/build/package-219/Multistonks.exe` with the rest of the
+package beside it. Setup uses your own installed copy of STONKS-9800.
+The build checks the x64 loader files from [Aurie v2.0.2](https://github.com/AurieFramework/Aurie/releases/tag/v2.0.2)
+and [YYToolkit v5.0.0c](https://github.com/AurieFramework/YYToolkit/releases/tag/v5.0.0c)
+against pinned hashes.
 
 The release option removes the local checkout prefix from source filenames
 in read-only diagnostic data in the packaged mod DLL. The package excludes
@@ -116,22 +118,11 @@ The original Steam or GOG installation and singleplayer saves stay in place.
 Custom installations and the maintenance command `--uninstall` retain the conservative
 file removal behavior. They preserve profiles and remove only recorded, unchanged game assets.
 
-Run the preservation/rejection checks against a fresh ignored directory:
+## Publishing signed updates
 
-```powershell
-./tools/distribution/test-installer.ps1 `
-  -PackageDirectory tools/native-bridge/build/package-test `
-  -TestDirectory tools/native-bridge/build/install-check `
-  -GameDirectory 'C:\path\to\your\original\STONKS-9800' `
-  -Edition Steam
-```
-
-The checks exercise real file copies, loader patching, removal and reinstallation.
-They deliberately change disposable package/ownership metadata to check rejection.
-They preserve the original executable/data hashes and check profile/settings bytes.
-They do not qualify native transactions, existing-character recovery, WAN play or
-the entire multiplayer product. Those require native connected gameplay evidence.
-
-The chooser is an interim launcher for the native Host/Join/Load screens. Completing
-the requested combined save-menu flow, bounded runtime diagnostics, source-complete
-release packaging, clean-PC prerequisites and installed two-PC gameplay remains work.
+Archive the package contents directly as `MultiStonks-219.zip`. Use the current
+release number in the filename and the matching `friend-test-219` tag.
+Signing is only needed to publish updates through the official launcher.
+Sign the final ZIP using `tools/distribution/sign-release.ps1 -Archive <zip>`
+with the release key. Attach the ZIP, its detached signature, the dependency
+archive and `SHA256SUMS.txt` to the release. Keep local build output out of Git.

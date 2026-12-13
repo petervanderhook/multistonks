@@ -51,6 +51,9 @@ if($Incremental){
 }
 Get-Item -LiteralPath (Join-Path $buildRoot 'StonksMultiplayer.dll') | Select-Object Name,Length,LastWriteTime
 if ($CheckCompatibility) {
+    if(!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'src\check-compatibility.cpp'))){
+        throw 'Optional compatibility diagnostics are local to the development checkout. Build without -CheckCompatibility.'
+    }
     $testBatch = @"
 @echo off
 call "$vcvars" >nul

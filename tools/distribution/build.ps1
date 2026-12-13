@@ -1,15 +1,22 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Version='friend-test-dev',
-    [switch]$Release
+    [switch]$Release,
+    [switch]$LauncherOnly
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $native=Join-Path $repo 'tools\native-bridge\build'
-$output=[IO.Path]::GetFullPath($OutputDirectory)
-if(!$output.StartsWith($native.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Build packages inside the ignored native-bridge/build folder.'}
+$output=[IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
+if(!$output.StartsWith($native.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Build packages inside the native-bridge/build folder.'}
 if(Test-Path -LiteralPath $output){throw 'Choose a new package directory. Existing packages are preserved.'}
 if($Version -notmatch '^[a-zA-Z0-9.-]{1,64}$'){throw 'Invalid package version.'}
+$compiler=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if(!(Test-Path -LiteralPath $compiler)){throw 'The Windows x64 .NET Framework C# compiler is missing.'}
+New-Item -ItemType Directory -Path $output | Out-Null
+& $compiler /nologo /target:winexe "/win32icon:$(Join-Path $PSScriptRoot 'Multistonks.ico')" /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs')
+if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed.'}
+if($LauncherOnly){Get-Item -LiteralPath (Join-Path $output 'Multistonks.exe');return}
 $inputs=[ordered]@{
     'StonksMultiplayer.dll'=Join-Path $native 'StonksMultiplayer.dll'
     'stonks_multiplayer.meow'=Join-Path $repo 'mods\stonks_multiplayer.meow'
@@ -29,11 +36,7 @@ $files=@(foreach($name in $inputs.Keys){
     if($pins.ContainsKey($name) -and $hash -cne $pins[$name]){throw "Pinned dependency changed: $name"}
     [ordered]@{name=$name;sha256=$hash}
 })
-$compiler=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if(!(Test-Path -LiteralPath $compiler)){throw 'The Windows x64 .NET Framework C# compiler is missing.'}
 New-Item -ItemType Directory -Path (Join-Path $output 'payload') | Out-Null
-& $compiler /nologo /target:winexe "/win32icon:$(Join-Path $PSScriptRoot 'Multistonks.ico')" /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs')
-if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed.'}
 foreach($name in $inputs.Keys){Copy-Item -LiteralPath $inputs[$name] -Destination (Join-Path $output 'payload')}
 if($Release){
     # MSVC and Mbed TLS include absolute __FILE__ strings in diagnostics.
@@ -65,15 +68,14 @@ if($Release){
 $utf8=[Text.UTF8Encoding]::new($false)
 $package=[ordered]@{schema=1;version=$Version;files=$files}
 [IO.File]::WriteAllText((Join-Path $output 'package.json'),($package|ConvertTo-Json -Depth 5),$utf8)
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FRIEND_TEST.txt') -Destination $output
 New-Item -ItemType Directory -Path (Join-Path $output 'licenses') | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'tools\native-bridge\vendor\YYToolkit-LICENSE') -Destination (Join-Path $output 'licenses\Aurie-YYToolkit-AGPL-3.0.txt')
 Copy-Item -LiteralPath (Join-Path $native 'deps\mbedtls-4.1.2\LICENSE') -Destination (Join-Path $output 'licenses\MbedTLS.txt')
 [IO.File]::WriteAllText((Join-Path $output 'SOURCE.txt'),@'
-Multistonks Windows development build
+Multistonks for Windows
 Build instructions are in tools/distribution/README.md. For published
 builds, use the tag matching package.json and the dependency sources
-attached to that release. Local builds may precede publication.
+attached to that release.
 https://github.com/petervanderhook/multistonks/releases
 No original game files, saves, identities or invitations are included.
 

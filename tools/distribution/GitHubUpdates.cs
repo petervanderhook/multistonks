@@ -53,7 +53,7 @@ public static partial class App {
   throw new InvalidDataException();
  }
  static readonly string[] PackageNames={
-  "Multistonks.exe","package.json","FRIEND_TEST.txt","SOURCE.txt","licenses/Aurie-YYToolkit-AGPL-3.0.txt",
+  "Multistonks.exe","package.json","SOURCE.txt","licenses/Aurie-YYToolkit-AGPL-3.0.txt",
   "licenses/MbedTLS.txt","payload/AurieCore.dll","payload/AuriePatcher.exe","payload/YYToolkit.dll",
   "payload/StonksMultiplayer.dll","payload/stonks_multiplayer.meow"
  };
@@ -92,7 +92,7 @@ public static partial class App {
   }else if(authenticated!=null)authenticated();
   var next=releases.Where(r=>!r.draft&&BuildNumber(r.tag_name)>current).OrderByDescending(r=>BuildNumber(r.tag_name)).FirstOrDefault();
   if(next==null)return null;
-  var name="MultiStonks-"+next.tag_name+"-win-x64.zip";
+  var name="MultiStonks-"+BuildNumber(next.tag_name)+".zip";
   long zip=next.assets.Single(a=>a.name==name).id;
   long sig=next.assets.Single(a=>a.name==name+".sig").id;
   Need(zip>0&&sig>0,"Invalid release.");
