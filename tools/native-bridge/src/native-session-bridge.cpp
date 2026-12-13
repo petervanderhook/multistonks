@@ -174,6 +174,7 @@ struct NativeSessionBridge::Impl {
     int hostCivilDay=0;
     std::uint64_t replacementBaselineIncarnation=0;
     bool firstNativeWorldReported=false;
+    bool profileNamePublished=false;
     // Declared before worker so its destructor joins before the lease releases.
     std::optional<hostsession::Record> hostSession;
     std::unique_ptr<hostsession::Lease> hostSessionLease;
@@ -819,6 +820,18 @@ struct NativeSessionBridge::Impl {
         if (inviteExportClearPending) {
             if (closing) invites.clear();
             ClearInviteExport();
+        }
+        if(!profileNamePublished){
+            // The launcher passes only the selected display label to this process.
+            // Never derive a public name from the Windows account or save path.
+            wchar_t label[65]{};
+            const DWORD size=GetEnvironmentVariableW(L"MULTISTONKS_PROFILE_NAME",label,65);
+            if(size>0&&size<65){
+                char utf8[257]{};
+                if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,label,static_cast<int>(size),utf8,256,nullptr,nullptr)>0)
+                    Set("stonks_mp_profile_name",RValue(utf8));
+            }
+            profileNamePublished=true;
         }
         Set("stonks_mp_native_available", RValue(1.0));
         Set("stonks_mp_native_api_version", RValue(3.0));

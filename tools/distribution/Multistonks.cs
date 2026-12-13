@@ -268,6 +268,7 @@ public static partial class App {
   if(state.selectedProfile!=world.id){state.selectedProfile=world.id; ReplaceState(root,state);}
   var start=new ProcessStartInfo(Exe(root),"-inawindow") {UseShellExecute=false,WorkingDirectory=Game(root),CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
   start.EnvironmentVariables["LOCALAPPDATA"]=Path.Combine(profile,"l"); start.EnvironmentVariables["APPDATA"]=Path.Combine(profile,"r"); start.EnvironmentVariables.Remove("STONKS_DEV_TEST_NAMESPACE");
+  start.EnvironmentVariables["MULTISTONKS_PROFILE_NAME"]=world.name;
   if(state.edition=="Steam") { start.EnvironmentVariables["SteamAppId"]="1539140"; start.EnvironmentVariables["SteamGameId"]="1539140"; }
   using(var process=Process.Start(start)) {
    // Drain immediately and stay alive. A pipe that nobody drains can block the
@@ -345,7 +346,7 @@ public static partial class App {
   readonly string root; readonly ComboBox worlds=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList }; readonly TextBox source=new TextBox(); readonly ComboBox edition=new ComboBox(); readonly Label status=new Label();
   Button ButtonAt(string text,int x,int y,int width,Action action) { var button=new Button {Text=text,Left=x,Top=y,Width=width,Height=32}; button.Click+=(s,e)=>{try {action();}catch(Exception error){MessageBox.Show(this,error.Message,"Multistonks",MessageBoxButtons.OK,MessageBoxIcon.Error);}}; Controls.Add(button); return button; }
   public Launcher(string root) {
-   this.root=root; Text="Multistonks — friend-test build"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
+   this.root=root; Icon=System.Drawing.Icon.ExtractAssociatedIcon(Image); Text="Multistonks — friend-test build"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
    Controls.Add(new Label {Text="Multistonks",Left=18,Top=16,Width=560,Height=35,Font=new System.Drawing.Font("Segoe UI",16)});
    if(!File.Exists(StatePath(root))) {
     Controls.Add(new Label {Text="Choose your installed STONKS-9800. Setup creates a separate 0.11.0.5 multiplayer copy.",Left=18,Top=62,Width=575,Height=35}); edition.Items.AddRange(new object[]{"Steam","GOG"}); edition.SelectedIndex=0; edition.DropDownStyle=ComboBoxStyle.DropDownList; edition.SetBounds(18,110,100,28); Controls.Add(edition);
@@ -359,13 +360,13 @@ public static partial class App {
     ButtonAt("Update multiplayer",18,255,180,()=>{UseWaitCursor=true;try {App.Update(root);FinishSetup("MultiStonks updated");}finally{UseWaitCursor=false;}});
    } else {
     RequireComplete(root);
-    Controls.Add(new Label {Text="Press Play, then choose Multiplayer in STONKS. Singleplayer saves stay separate.",Left=18,Top=62,Width=570,Height=35}); worlds.SetBounds(18,146,407,28); Controls.Add(worlds); RefreshWorlds();
-    Controls.Add(new Label {Text="Multiplayer profile",Left=18,Top=119,Width=475,Height=23});
-    Controls.Add(new Label {Text="Use New profile for a new world, even at the same IP and port.\nTo return to a character, choose its profile and use Load Game.",Left=18,Top=184,Width=575,Height=58});
-    ButtonAt("New profile…",438,142,150,()=>{using(var prompt=new Form {Text="New multiplayer save profile",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();}}});
-    AcceptButton=ButtonAt("Play",18,255,180,()=>{var state=State(root);var selected=state.worlds.Count==0?NewWorld(root,"Multiplayer"):state.worlds[Math.Max(0,worlds.SelectedIndex)];if(state.worlds.Count==0)RefreshWorlds();Hide();Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}finally{BeginInvoke((Action)(()=>Show()));}});});
-    ButtonAt("Singleplayer",211,255,160,()=>{var s=State(root);Process.Start(new ProcessStartInfo(Path.Combine(s.originalDirectory,"STONKS-9800.exe")) {UseShellExecute=true,WorkingDirectory=s.originalDirectory});});
-    ButtonAt("Remove mod",418,255,172,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);try{DesktopLink(root,true);}catch(Exception){/* Keep unrecognized or inaccessible shortcuts. */}Close();}});
+    ClientSize=new System.Drawing.Size(610,293);
+    Controls.Add(new Label {Text="Select or create a multiplayer profile and then play with friends through the Multiplayer option in the Main Menu.",Left=18,Top=60,Width=572,Height=39});
+    Controls.Add(new Label {Text="Multiplayer profile",Left=18,Top=108,Width=395,Height=22});
+    worlds.SetBounds(18,134,395,28); Controls.Add(worlds); RefreshWorlds();
+    ButtonAt("New profile…",426,130,164,()=>{using(var prompt=new Form {Icon=Icon,Text="Multiplayer profile",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();}}});
+    AcceptButton=ButtonAt("Launch",18,182,395,()=>{var state=State(root);var selected=state.worlds.Count==0?NewWorld(root,"Multiplayer"):state.worlds[Math.Max(0,worlds.SelectedIndex)];if(state.worlds.Count==0)RefreshWorlds();Hide();Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}finally{BeginInvoke((Action)(()=>Show()));}});});
+    ButtonAt("Remove mod",426,182,164,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);try{DesktopLink(root,true);}catch(Exception){/* Keep unrecognized or inaccessible shortcuts. */}Close();}});
    }
    status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
    if(File.Exists(StatePath(root))&&String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) SetupUpdates();

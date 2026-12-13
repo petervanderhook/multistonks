@@ -206,7 +206,19 @@ install_native_multiplayer_item = fun () {
 }
 
 mp_setup_defaults = fun () {
-  return { schema: 2, player_name: "Player", game_name: "My game", difficulty: 1,
+  let initial_name = "Player"
+  if (variable_global_exists("stonks_mp_profile_name")) {
+    let label = variable_global_get("stonks_mp_profile_name")
+    if (is_string(label) and string_length(label) <= 64) {
+      label = string_copy(string_trim(label), 1, 24)
+      while (string_byte_length(label) > 64) {
+        label = string_copy(label, 1, string_length(label) - 1)
+      }
+      label = string_trim(label)
+      if (label != "" and mp_setup_text_valid("player_name", label)) { initial_name = label }
+    }
+  }
+  return { schema: 2, player_name: initial_name, game_name: "My game", difficulty: 1,
       cash_preset: 2, company_count: 12, dividends_option: 0, luck_option: 0, players: 3, listen_scope: 0 }
 }
 

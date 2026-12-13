@@ -42,6 +42,7 @@ const context = vm.createContext({
   is_string:v=>typeof v === 'string', is_struct:v=>v !== null && typeof v === 'object' && !Array.isArray(v),
   is_undefined:v=>v === undefined, floor:Math.floor, max:Math.max,
   string_length:v=>v.length, string_byte_length:v=>Buffer.byteLength(v),
+  string_copy:(s,i,n)=>Array.from(s).slice(i-1,i-1+n).join(''),
   string_trim:v=>v.trim(), string_char_at:(s,i)=>s.charAt(i-1),
   string_pos:(c,s)=>s.indexOf(c)+1, ord:c=>c.charCodeAt(0),
   array_length:a=>a.length, json_stringify:JSON.stringify, string:String, real:Number,
@@ -73,13 +74,21 @@ for (const name of ['native_owned_host_enabled','native_host_creation_available'
   assert(end, name + ' terminator');
   vm.runInContext(translate(source.slice(start, end.index + end[0].length)), context);
 }
-function reset(saved) {
+function reset(saved,profile) {
   globals=new Map([['stonks_mp_host_bootstrap_ready',0],['stonks_mp_host_create_available',1]]);
   writes=[]; started=[]; rejected=[]; commands=[]; nativeAvailable=true; startSucceeds=true;
   if (saved) globals.set('stonks_mp_setup_draft',saved);
+  if (profile!==undefined) globals.set('stonks_mp_profile_name',profile);
   context.multiplayer=initial(); context.mp_setup_ensure();
 }
 const plain = v=>JSON.parse(JSON.stringify(v));
+for (const [profile,expected] of [['  Tokyo LAN 211 ', 'Tokyo LAN 211'],['', 'Player'],['bad|name','Player'],
+  [null,'Player'],['a'.repeat(35),'a'.repeat(24)],['東'.repeat(24),'東'.repeat(21)]]) {
+  reset(null,profile);
+  assert.equal(context.multiplayer.setup_draft.player_name,expected);
+}
+reset({schema:2,player_name:'Edited name'},'Profile');
+assert.equal(context.multiplayer.setup_draft.player_name,'Edited name');
 reset({schema:1,market:1,dividends:1,pace:3,companies:'23',starting_cash:'12345'});
 assert.deepEqual(plain(context.multiplayer.setup_draft),{
   schema:2,player_name:'Player',game_name:'My game',difficulty:1,cash_preset:2,

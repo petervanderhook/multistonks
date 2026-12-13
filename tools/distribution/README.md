@@ -1,14 +1,14 @@
 # Windows installer and build instructions
 
-## Friend test 214
+## Friend test 217
 
-Use `MultiStonks-friend-test-216-win-x64.zip` with Steam or GOG 0.11.0.5.
+Use `MultiStonks-friend-test-217-win-x64.zip` with Steam or GOG 0.11.0.5.
 The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 208 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. All players need the same build.
 
 After installation or update, choose whether to create a desktop shortcut
-and launch MultiStonks. **Play** automatically creates the first profile.
+and launch MultiStonks. **Launch** automatically creates the first profile.
 News and Inbox default to All and select the oldest pending message. Expired keeps its newest-first archive. Scroll Contacts or the shared IRC channel with the mouse wheel. Stonk Forum shows the top three online players in five categories. The host keeps daily net worth samples in memory for up to 365 in-game days. Restarting the host clears the graph.
 
 The launcher remembers the last profile you created or played. If you see
@@ -30,18 +30,15 @@ use **Load Game** and a private credential stored with their profile.
 
 ## Automatic updates
 
-Install build 210 or newer once. Open **GitHub updates** in the installed launcher.
-Create a fine-grained GitHub token limited to `petervanderhook/multistonks`
-with read-only **Contents** permission. Paste it only into the masked field
-and choose **Enable and check**. The account needs access to this private repo.
-If GitHub does not offer this repository, use the manual ZIP update.
+Choose **Check for updates**. If no public release is available, enter a fine-grained
+GitHub token limited to `petervanderhook/multistonks` with read-only **Contents**
+permission. The account needs access to this private repo.
 
-Windows protects the saved GitHub token for your Windows account. Use **Check now**
-with the field empty to reuse it. Pasting a new token replaces the saved one
-only after GitHub accepts it. **Disable and forget**
-removes it. On startup the launcher checks private friend-test releases,
+Windows protects the token for your account after GitHub accepts it.
+Right-click **Check for updates** and choose **Forget GitHub token** to remove it.
+With a saved token, the launcher checks private releases on startup,
 verifies the installer ZIP against the embedded RSA public key and updates
-while the game is closed. A failed check leaves Play available. If a file
+while the game is closed. A failed check leaves Launch available. If a file
 replacement fails, rerun the same build's extracted installer to resume.
 
 Publishers sign the final Windows ZIP with `tools/distribution/sign-release.ps1 -Archive <zip>`
@@ -87,7 +84,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-216 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-217 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

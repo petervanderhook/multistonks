@@ -16,11 +16,10 @@ Your existing multiplayer saves and settings stay in place.
 At the end of setup or update, you can create a desktop shortcut,
 launch MultiStonks immediately, or do both.
 
-For automatic updates, open GitHub updates in the installed launcher.
-Use a fine-grained token limited to this private repository with read-only
-Contents access. Enable and check saves it under your Windows account.
-When a token is saved, leave the field empty and choose Check now to reuse it.
-Disable and forget removes the saved token.
+Choose Check for updates. For private builds, enter a fine-grained GitHub
+token with read-only Contents access to this repository. Windows protects
+the token for your account. To remove it, right-click Check for updates
+and choose Forget GitHub token.
 
 News and Inbox open All at the oldest unread message that is still active.
 
@@ -35,7 +34,7 @@ New worlds default to 200 players including the host. Choose 3, 4 or 8 for
 smaller games. Existing worlds keep their original capacity. Live sessions
 at the 200-player limit have not been tested.
 
-Click Play. The launcher creates your first multiplayer save profile
+Click Launch. The launcher creates your first multiplayer save profile
 automatically. Use New profile only for another server or separate game.
 Use Load Game with the same profile to resume a saved character.
 If the network drops, allow up to 30 seconds for an automatic reconnect.
