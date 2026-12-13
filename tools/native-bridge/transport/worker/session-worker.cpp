@@ -23,6 +23,11 @@ namespace stonks::transport {
 namespace {
 using Clock = std::chrono::steady_clock;
 std::atomic<bool> processWorker{false};
+// Public protocol identifier, deliberately NOT a secret. New players use
+// TLS 1.3 ephemeral DH without peer authentication on the first connection.
+// Only the private slot key received inside that channel works for a rejoin.
+constexpr std::string_view OpenId="MultiStonks-open-v1";
+constexpr std::string_view OpenLabel="MultiStonks anonymous join TLS v1";
 struct Failure { Reason reason; };
 bool Nonzero(std::span<const unsigned char> bytes) {
     unsigned result=0;for(auto b:bytes)result|=b;return result!=0;
@@ -86,6 +91,7 @@ struct SessionWorker::Impl {
         Identity identity{};
         std::uint64_t generation;
         Adapter adapter=Adapter::Steam;
+        bool enrolling=false;
         bool identitySelected=false,connecting=false,authenticated=false,ready=false;
         Clock::time_point started=Clock::now(),lastWrite=Clock::now(),frameStarted=Clock::now();
         Clock::time_point retryAt{},retryUntil=started+std::chrono::seconds(12);
@@ -138,9 +144,16 @@ struct SessionWorker::Impl {
         ~Peer(){mbedtls_ssl_free(&ssl);mbedtls_ssl_config_free(&config);}
         static int SelectPsk(void* context,mbedtls_ssl_context* ssl,const unsigned char* id,std::size_t size){
             auto& peer=*static_cast<Peer*>(context);
+            if(size==OpenId.size()&&std::equal(OpenId.begin(),OpenId.end(),id)){
+                const auto& slots=peer.owner->host.openSlots;
+                if(std::find(slots.begin(),slots.end(),true)==slots.end())return -1;
+                peer.enrolling=true;peer.identitySelected=true;
+                return mbedtls_ssl_set_hs_psk(ssl,reinterpret_cast<const unsigned char*>(OpenLabel.data()),OpenLabel.size());
+            }
             if(size!=peer.identity.size())return -1;
             for(const auto& credential:peer.owner->host.guests){
                 if(std::equal(credential.identity.begin(),credential.identity.end(),id)){
+                    peer.enrolling=false;
                     peer.identity=credential.identity;peer.identitySelected=true;
                     return mbedtls_ssl_set_hs_psk(ssl,credential.key.data(),credential.key.size());
                 }
@@ -154,7 +167,7 @@ struct SessionWorker::Impl {
             mbedtls_ssl_conf_min_tls_version(&config,MBEDTLS_SSL_VERSION_TLS1_3);
             mbedtls_ssl_conf_max_tls_version(&config,MBEDTLS_SSL_VERSION_TLS1_3);
             mbedtls_ssl_conf_tls13_key_exchange_modes(&config,MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL);
-            // Certificate authentication is not used: TLS Finished authenticates a unique random PSK.
+            // Certificate authentication is not used: only returning players authenticate with private keys.
             mbedtls_ssl_conf_authmode(&config,MBEDTLS_SSL_VERIFY_NONE);
 #if defined(MBEDTLS_SSL_EARLY_DATA)
             mbedtls_ssl_conf_early_data(&config,MBEDTLS_SSL_EARLY_DATA_DISABLED);
@@ -166,8 +179,12 @@ struct SessionWorker::Impl {
 #endif
             }else{
                 const auto& credential=owner->join.credential;
+                enrolling=owner->join.newPlayer;
                 identity=credential.identity;identitySelected=true;
-                if(mbedtls_ssl_conf_psk(&config,credential.key.data(),credential.key.size(),identity.data(),identity.size())!=0)
+                const auto openKey=reinterpret_cast<const unsigned char*>(OpenLabel.data());
+                const auto openId=reinterpret_cast<const unsigned char*>(OpenId.data());
+                if(mbedtls_ssl_conf_psk(&config,enrolling?openKey:credential.key.data(),enrolling?OpenLabel.size():credential.key.size(),
+                    enrolling?openId:identity.data(),enrolling?OpenId.size():identity.size())!=0)
                     throw Failure{Reason::CryptoFailure};
 #if defined(MBEDTLS_SSL_SESSION_TICKETS)
                 mbedtls_ssl_conf_session_tickets(&config,MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
@@ -222,17 +239,39 @@ struct SessionWorker::Impl {
                 if(h.role!=Role::Guest || (h.type!=MessageType::Hello&&h.type!=MessageType::ActionRequest))return Reason::RoleViolation;
                 if(h.type==MessageType::ActionRequest)return HandleAction(h,payload);
                 if(ready||h.type!=MessageType::Hello||h.revision||!payload.empty())return Reason::MalformedFrame;
+                std::array<unsigned char,64> welcome{};
+                std::copy(owner->session.begin(),owner->session.end(),welcome.begin());
+                if(enrolling){
+                    // This worker processes Hellos serially. Claim at most once,
+                    // even when multiple clients completed TLS at the same time.
+                    auto& slots=owner->host.openSlots;
+                    const auto slot=std::find(slots.begin(),slots.end(),true);
+                    if(slot==slots.end())return Reason::Capacity;
+                    const auto& guest=owner->host.guests[slot-slots.begin()];
+                    *slot=false;identity=guest.identity;
+                    std::copy(identity.begin(),identity.end(),welcome.begin()+16);
+                    std::copy(guest.key.begin(),guest.key.end(),welcome.begin()+32);
+                }
                 for(const auto& peer:owner->peers)
                     if(peer.get()!=this && peer->authenticated && peer->ready && peer->identity==identity)return Reason::DuplicateIdentity;
                 adapter=h.adapter;ready=true;
-                Queue(MessageType::Welcome,0,std::string_view(reinterpret_cast<const char*>(owner->session.data()),owner->session.size()));
+                Queue(MessageType::Welcome,0,std::string_view(reinterpret_cast<const char*>(welcome.data()),enrolling?welcome.size():owner->session.size()));
+                SecureZeroMemory(welcome.data(),welcome.size());
                 if(owner->latest)Queue(MessageType::World,owner->latest->revision,owner->latest->json);
                 owner->UpdateStatus();Event event{EventType::PeerJoined,Reason::None,identity,adapter};event.connectionGeneration=generation;owner->Emit(std::move(event));
             }else{
                 if(h.role!=Role::Host)return Reason::RoleViolation;
                 if(!ready){
-                    if(h.type!=MessageType::Welcome||h.revision||payload.size()!=owner->session.size())return Reason::MalformedFrame;
-                    std::copy(payload.begin(),payload.end(),owner->session.begin());
+                    if(h.type!=MessageType::Welcome||h.revision||payload.size()!=(enrolling?64:owner->session.size()))return Reason::MalformedFrame;
+                    std::copy_n(payload.begin(),owner->session.size(),owner->session.begin());
+                    if(enrolling){
+                        Credential guest;
+                        std::copy_n(payload.begin()+16,16,guest.identity.begin());
+                        std::copy_n(payload.begin()+32,32,guest.key.begin());
+                        if(!ValidCredential(guest))return Reason::AuthenticationFailed;
+                        identity=guest.identity;
+                        std::lock_guard lock(owner->mutex);owner->paired=guest;
+                    }
                     if(!Nonzero(owner->session))return Reason::InvalidSession;
                     adapter=h.adapter;ready=true;
                     owner->UpdateStatus();Event connected{EventType::Connected,Reason::None,{},adapter};
@@ -309,6 +348,7 @@ struct SessionWorker::Impl {
                 frame.offset+=result;lastWrite=now;
                 if(frame.offset==frame.bytes.size()){
                     if(frame.type==MessageType::ActionReceipt)owner->CompleteReceipt(identity,generation,frame.requestId);
+                    if(enrolling&&frame.type==MessageType::Welcome)SecureZeroMemory(frame.bytes.data(),frame.bytes.size());
                     output.pop_front();
                 }
             }
@@ -333,6 +373,7 @@ struct SessionWorker::Impl {
                     bodyUsed+=result;
                     if(bodyUsed==body.size()){
                         auto error=HandleFrame();if(error!=Reason::None)return error;
+                        if(enrolling&&owner->role==Role::Guest){SecureZeroMemory(body.data(),body.size());enrolling=false;}
                         prefixUsed=0;bodyUsed=0;body.clear();
                     }
                 }
@@ -367,6 +408,7 @@ struct SessionWorker::Impl {
     Role role=Role::Guest;
     HostOptions host;
     JoinOptions join;
+    std::optional<Credential> paired;
     std::vector<std::unique_ptr<Peer>> peers;
     std::shared_ptr<voice::Channel> channel=std::make_shared<voice::Channel>();
     voice::Routes voiceRoutes{};
@@ -563,7 +605,7 @@ struct SessionWorker::Impl {
         host.guests.clear();
         SecureZeroMemory(join.credential.key.data(),join.credential.key.size());
         if(winsock)WSACleanup();
-        {std::lock_guard lock(mutex);pending.reset();latest.reset();commands.clear();status.ready=false;status.sessionId.fill(0);status.running=false;processWorker.store(false);running.store(false);}
+        {std::lock_guard lock(mutex);pending.reset();latest.reset();paired.reset();commands.clear();status.ready=false;status.sessionId.fill(0);status.running=false;processWorker.store(false);running.store(false);}
         Emit({EventType::Stopped,Reason::LocalStop});
         wake.notify_all();
     }
@@ -575,6 +617,7 @@ namespace {
 bool HostValid(const HostOptions& o){
     if(o.savedSession&&!Nonzero(*o.savedSession))return false;
     if(!ListenAddress(o.listenScope)||!wire::ValidAdapter(o.adapter)||o.guests.empty()||o.guests.size()>MaxPlayerConnections||!ValidTimeout(o.handshakeTimeout)||!ValidTimeout(o.sendTimeout))return false;
+    if(std::any_of(o.openSlots.begin()+o.guests.size(),o.openSlots.end(),[](bool open){return open;}))return false;
     for(std::size_t i=0;i<o.guests.size();++i){
         if(!ValidCredential(o.guests[i]))return false;
         for(std::size_t j=0;j<i;++j)if(o.guests[i].identity==o.guests[j].identity||EqualKey(o.guests[i],o.guests[j]))return false;
@@ -594,10 +637,14 @@ bool SessionWorker::StartHost(HostOptions options,Reason* failure){
         impl_->thread=std::thread([state=impl_]{state->Run();});
     }catch(...){impl_->host.guests.clear();SecureZeroMemory(impl_->join.credential.key.data(),impl_->join.credential.key.size());impl_->running=false;processWorker=false;if(failure)*failure=Reason::QueuePressure;return false;}return true;
 }
+std::optional<Credential> SessionWorker::TakePairedCredential(){
+    std::lock_guard lock(impl_->mutex);
+    auto result=impl_->paired;impl_->paired.reset();return result;
+}
 bool SessionWorker::Join(JoinOptions options,Reason* failure){
     if(failure)*failure=Reason::None;
     if(impl_->running.load()){if(failure)*failure=Reason::ProcessWorkerBusy;return false;}
-    if(!ValidAddress(options.hostAddress)||!options.port||!wire::ValidAdapter(options.adapter)||!ValidCredential(options.credential)||!ValidTimeout(options.handshakeTimeout)||!ValidTimeout(options.sendTimeout)){
+    if(!ValidAddress(options.hostAddress)||!options.port||!wire::ValidAdapter(options.adapter)||(options.newPlayer?(options.waitForSavedHost||Nonzero(options.credential.identity)||Nonzero(options.credential.key)):!ValidCredential(options.credential))||!ValidTimeout(options.handshakeTimeout)||!ValidTimeout(options.sendTimeout)){
         if(failure)*failure=Reason::InvalidConfiguration;return false;
     }
     {std::lock_guard lock(impl_->mutex);if(!impl_->actionEvents.empty()||!impl_->failureEvents.empty()){if(failure)*failure=Reason::QueuePressure;return false;}}

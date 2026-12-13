@@ -101,6 +101,10 @@ public:
     // retry is Duplicate before maturity checks and never resets actor state.
     ResultCode InitializeSeed(const Key& session,const Key& seedId,
         std::span<const OpeningActor> openingActors);
+    // Session lease holder only, once per slot before accepting connections.
+    // Never reuse a previously disclosed key for an abandoned creation.
+    struct GuestSlot { bool available=false; std::optional<Key> salt; };
+    GuestSlot RestoreGuestSlot(const Key& player);
     std::optional<ActorState> ReadActor(const Key& player);
     Result Lookup(const Request& request);
     // A mutation atomically replaces one actor state, advances both actor and

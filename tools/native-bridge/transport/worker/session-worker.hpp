@@ -66,6 +66,8 @@ struct HostOptions {
     std::optional<SessionId> savedSession;
     std::chrono::milliseconds handshakeTimeout{5000};
     std::chrono::milliseconds sendTimeout{5000};
+    // Only the game can mark unassigned player slots. Saved players stay reserved.
+    std::array<bool,MaxPlayerConnections> openSlots{};
 };
 struct JoinOptions {
     std::string hostAddress = "127.0.0.1"; // numeric IPv4; no DNS on engine thread
@@ -79,6 +81,7 @@ struct JoinOptions {
     std::chrono::milliseconds sendTimeout{5000};
     // Local Load Game only. A saved host can still be starting its worker.
     bool waitForSavedHost=false;
+    bool newPlayer=false;
 };
 struct Event {
     EventType type = EventType::Error;
@@ -117,6 +120,7 @@ public:
     // Drain reliable action/failure events before restarting; otherwise QueuePressure.
     bool StartHost(HostOptions options, Reason* failure = nullptr);
     bool Join(JoinOptions options, Reason* failure = nullptr);
+    std::optional<Credential> TakePairedCredential();
     // Host only. Latest-wins bounded mailbox; monotonically increasing nonzero revisions.
     // Opaque UTF-8 JSON bytes: caller validates its world schema; never interpreted as code.
     PublishResult PublishWorld(std::uint64_t revision, std::string worldJson);

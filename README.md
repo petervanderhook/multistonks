@@ -2,17 +2,24 @@
 
 A multiplayer mod for STONKS-9800 on Windows. Currently in development.
 
-**[Download build 207 for Windows x64](https://github.com/petervanderhook/multistonks/releases/download/friend-test-207/MultiStonks-friend-test-207-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
+**[Download build 208 for Windows x64](https://github.com/petervanderhook/multistonks/releases/download/friend-test-208/MultiStonks-friend-test-208-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
 
-Both players need MultiStonks 207 and STONKS-9800 0.11.0.5 on Steam or GOG.
-Build 207 installs separately in `%LOCALAPPDATA%\MultiStonks-01105` and starts with fresh worlds.
+Both players need MultiStonks 208 and STONKS-9800 0.11.0.5 on Steam or GOG.
+Build 208 installs separately in `%LOCALAPPDATA%\MultiStonks-01105`.
 
 Extract the full ZIP, run `Multistonks.exe`,
 and select your supported game installation. Keep the same build on all PCs.
+Setup offers a desktop shortcut and immediate launch. Click **Play** to create
+a first multiplayer profile automatically. For LAN play, the host selects
+**All interfaces**. Guests enter the host's IPv4 address and port in **Join**.
+Anyone who can reach the port can claim a free slot. Use a trusted network.
+First connections are encrypted but unauthenticated. Use **Load Game** and
+the same profile to return to an existing character.
+
 Real two-PC and internet play still need verification.
 
 Targets Steam 0.11.0.5 and GOG 0.11.0.5. The development build includes Host/Join,
-authenticated encrypted direct-IP sessions, native character/perk selection,
+encrypted direct-IP sessions, native character/perk selection,
 shared clock and market snapshots, and initial trade and character persistence.
 
 In Load Game, Wi-Fi marks a multiplayer save. A gold crown beside it means

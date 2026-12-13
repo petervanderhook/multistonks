@@ -1,11 +1,18 @@
 # Windows installer and build instructions
 
-## Friend test 207
+## Friend test 208
 
-Use `MultiStonks-friend-test-207-win-x64.zip` with Steam or GOG 0.11.0.5.
-The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Earlier installs and their worlds remain separate.
+Use `MultiStonks-friend-test-208-win-x64.zip` with Steam or GOG 0.11.0.5.
+The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Updates from 207 keep existing saves.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. Both players need the same build.
+
+After installation or update, choose whether to create a desktop shortcut
+and launch MultiStonks. **Play** automatically creates the first profile.
+On a trusted LAN, choose **Host → All interfaces**. Guests enter the IP and
+port in **Join**. Any reachable guest can take a free slot without a code.
+The initial TLS connection does not authenticate the host. Returning players
+use **Load Game** and a private credential stored with their profile.
 
 ## Build from source
 
@@ -46,14 +53,14 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-207 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-208 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames
 in read-only diagnostic data in the packaged mod DLL. The package excludes
 game assets, profiles, credentials and logs.
 
-`Multistonks.exe` provides setup and a local multiplayer world/profile chooser.
+`Multistonks.exe` provides setup and a multiplayer save profile chooser.
 Setup verifies the supported executable/data pair through the native guard before
 copying explicitly listed assets from the player's own installation. Only the copy
 gets the Aurie loader, mod and essential runtime flags. Multiplayer uses process-local

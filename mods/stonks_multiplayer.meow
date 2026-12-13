@@ -74,13 +74,6 @@ native_local_host_owner = fun () {
       and variable_global_get("stonks_mp_local_host_owner") == 1
 }
 
-native_invite_count = fun () {
-  if (native_local_host_owner() and variable_global_exists("stonks_mp_local_host_invite_count")) {
-    return variable_global_get("stonks_mp_local_host_invite_count")
-  }
-  return multiplayer.native_max_players - 1
-}
-
 native_host_creation_available = fun () {
   if (native_owned_host_enabled()) {
     return variable_global_exists("stonks_mp_owned_host_available")
@@ -255,7 +248,7 @@ mp_native_load_join_step = fun () {
   multiplayer.native_load_join_seen = request
   mp_title_open("join")
   multiplayer.guest_native_requested = false
-  multiplayer.session_note = "This Internet save requires its original host and the same private invite identity."
+  multiplayer.session_note = "This Internet save requires its original host and your original multiplayer profile."
   if (variable_global_exists("stonks_mp_native_load_join_status")) {
     let note = variable_global_get("stonks_mp_native_load_join_status")
     if (is_string(note) and string_byte_length(note) > 0 and string_byte_length(note) <= 256) {
@@ -386,7 +379,6 @@ mp_title_close = fun () {
   multiplayer.title_menu = false
   multiplayer.native_edit_field = ""
   multiplayer.native_edit_original = ""
-  multiplayer.native_join_credential = ""
   variable_global_set("stonks_mp_custom_title_open", 0)
   multiplayer.restore_native_submenu = was_setup
 }
@@ -432,13 +424,6 @@ mp_title_field = fun (x, y, width, label, field) {
   draw_set_valign(fa_top)
   let active = multiplayer.native_edit_field == field
   let value = mp_setup_get_text(field)
-  if (field == "invite") {
-    value = "Paste private invite"
-    if (string_length(multiplayer.native_join_credential) > 0) {
-      value = string_repeat("*", min(18, string_length(multiplayer.native_join_credential)))
-          + " " + string(string_length(multiplayer.native_join_credential)) + "/96"
-    }
-  }
   draw_set_alpha(0.82)
   draw_set_color(make_color_rgb(3, 12, 16))
   draw_rectangle(x, y + 10, x + width, y + 28, false)
@@ -449,7 +434,7 @@ mp_title_field = fun (x, y, width, label, field) {
   }
   draw_rectangle(x, y + 10, x + width, y + 28, true)
   draw_set_color(c_white)
-  if (active and field != "invite") {
+  if (active) {
     while (string_width(value + "|") > width - 9 and string_length(value) > 0) {
       value = string_delete(value, 1, 1)
     }
@@ -1400,10 +1385,10 @@ draw_title_probe = fun () {
       mp_title_panel(24, 52, 231, 190)
       mp_title_panel(245, 52, 456, 190)
       mp_title_label(35, 63, "Host a game")
-      mp_title_note(35, 83, 182, 64, "Create a private server. Everyone shares its date, companies and game rules.")
+      mp_title_note(35, 83, 182, 64, "Host a game. Everyone shares its date, companies and game rules.")
       mp_title_button(35, 160, 183, "Host [H]", true, false)
       mp_title_label(256, 63, "Join a game")
-      mp_title_note(256, 83, 184, 64, "Use the host's address and private invite. Your character belongs to that server.")
+      mp_title_note(256, 83, 184, 64, "Use the host's IP address and port. Your character belongs to that server.")
       mp_title_button(256, 160, 186, "Join [J]", true, false)
     } else if (page == "host" or page == "rules") {
       mp_title_button(24, 45, 114, "Connection", true, page == "host")
@@ -1415,7 +1400,7 @@ draw_title_probe = fun () {
         let players = ["3 players", "4 players", "8 players"]
         mp_title_button(129, 160, 98, players[multiplayer.setup_draft.players], multiplayer.session_role == "", false)
         mp_title_panel(244, 76, 454, 190)
-        mp_title_note(255, 86, 188, 64, "Trusted invites only. Create a world, then choose your character.")
+        mp_title_note(255, 86, 188, 64, "All interfaces lets anyone who can reach this port join a free slot.")
         let listen = ["Listen: This PC only", "Listen: All interfaces"]
         mp_title_button(255, 160, 188, listen[multiplayer.setup_draft.listen_scope], multiplayer.session_role == "", false)
       } else {
@@ -1440,10 +1425,8 @@ draw_title_probe = fun () {
       mp_title_field(27, 51, 200, "Your name", "player_name")
       mp_title_field(251, 51, 200, "Server address (IPv4)", "address")
       mp_title_field(27, 89, 92, "Port", "port")
-      mp_title_field(129, 89, 322, "Private invite", "invite")
-      mp_title_button(329, 126, 122, "Paste invite", multiplayer.session_role == "", false)
       mp_title_panel(27, 151, 451, 193)
-      let description = "Connect to resume your character or create one on this host."
+      let description = "Enter the host's IP and port to create a character. Returning players should use Load Game."
       if (!is_undefined(multiplayer.guest_world)) {
         let world = multiplayer.guest_world
         description = "Shared market: " + string(world.date.year) + "-" + string(world.date.month)
@@ -1457,14 +1440,13 @@ draw_title_probe = fun () {
     let busy = multiplayer.session_role != ""
     if (page == "host" or page == "rules") {
       if (multiplayer.session_role == "host" and multiplayer.session_ready) {
-        mp_title_button(24, 224, 133, "Copy invite " + string(multiplayer.native_invite_index + 1) + "/" + string(multiplayer.native_max_players - 1), true, false)
         mp_title_button(165, 224, 102, "Leave server", true, false)
       } else {
         mp_title_button(24, 224, 143, "Create host game", !busy and native_session_available()
             and native_host_creation_available(), false)
       }
     } else if (page == "join") {
-      let label = "Join connection"
+      let label = "Join game"
       if (multiplayer.session_role == "guest") {
         label = "Leave server"
       }
@@ -4904,12 +4886,6 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     mail_tab(ox + 184, oy + 41, 58, "IRC", "chat", multiplayer.irc_open, hover and mx >= 184 and mx <= 242, blue, ink)
   }
   mail_tab(ox + 108, oy + 41, 70, "Inbox", "folder", tab == "Inbox", hover and mx >= 108 and mx <= 178, blue, ink)
-  let invite = news_invite_button()
-  if (invite.visible) {
-    let label = news_invite_caption(multiplayer.native_invite_index, native_invite_count(), invite.right - invite.left - 23)
-    if (invite.busy) { label = "Copying..." }
-    mail_tab(ox + invite.left, oy + invite.top, invite.right - invite.left, label, "mail", false, news_invite_hit(invite, mx, my), blue, ink)
-  }
   let decisions = mail_decisions()
   let caption = "Decisions (" + string(array_length(decisions)) + ")"
   mail_tab(ox + 340, oy + 41, 117, caption, "mail", tab == "Decisions", hover and mx >= 340 and mx <= 457, blue, ink)
@@ -5348,26 +5324,6 @@ input_players = fun (x, y) {
   variable_global_set("stonks_mp_friends_request", json_stringify({kind: "friends", op: op, slot: i + 1, token: row.token}))
 }
 
-news_invite_button = fun () {
-  -- Fits between the active count and the separate incoming-call controls.
-  return { left: 248, right: 334, top: 41, bottom: 58,
-      visible: multiplayer.native_mode and (multiplayer.session_role == "host" or native_local_host_owner()) and multiplayer.session_ready,
-      busy: multiplayer.native_copy_requested }
-}
-
-news_invite_hit = fun (button, x, y) {
-  return button.visible and !button.busy and x >= button.left and x <= button.right
-      and y >= button.top and y <= button.bottom
-}
-
-news_invite_caption = fun (index, count, width) {
-  let ordinal = string(index + 1) + "/" + string(count)
-  let label = "Invite " + ordinal
-  if (string_width(label) <= width) { return label }
-  -- Keep the invite identity visible even with a wider native font.
-  return ordinal
-}
-
 pending_phone_notice = fun () {
   let call = player_phone_notice()
   if (!is_undefined(call)) { return call }
@@ -5677,10 +5633,7 @@ input_host_events = fun () {
     mouse_clear(mb_left)
     x = x * toolbar.width / display_get_gui_width()
     y = y * toolbar.height / display_get_gui_height()
-    let invite = news_invite_button()
-    if (news_invite_hit(invite, x, y)) {
-      copy_native_invite()
-    } else if (x >= 480 and x <= 496 and y >= 23 and y <= 36) {
+    if (x >= 480 and x <= 496 and y >= 23 and y <= 36) {
       multiplayer.events_open = false
       multiplayer.events_selected = undefined
     } else if (y >= 41 and y <= 58) {
@@ -5921,11 +5874,8 @@ close_session = fun (note) {
   variable_global_set("stonks_mp_toolbar_command", 0)
   -- Drop managed references to transient credentials on every close/reload path.
   -- The native stop command remains queued; never alter the user's clipboard.
-  multiplayer.native_join_credential = ""
   multiplayer.native_edit_original = ""
   multiplayer.native_edit_field = ""
-  multiplayer.native_copy_requested = false
-  variable_global_set("stonks_mp_native_invite", "")
   if (multiplayer.native_mode) {
     send_native_command("stop")
     variable_global_set("stonks_mp_native_world", "")
@@ -6176,18 +6126,7 @@ start_native_session = fun (role) {
     command = "host|" + port_text + "|" + string(multiplayer.native_max_players) + "|" + listen[multiplayer.setup_draft.listen_scope]
   }
   if (role == "guest") {
-    let invite = multiplayer.native_join_credential
-    if (invite == "") {
-      invite = string_lower(clipboard_get_text())
-    }
-    multiplayer.native_join_credential = ""
-    multiplayer.native_edit_original = ""
-    if (!native_hex(invite, 96)) {
-      multiplayer.session_note = "Copy a complete host invite first."
-      return
-    }
-    command = "join|" + multiplayer.native_address + "|" + port_text + "|" + invite
-    invite = ""
+    command = "join|" + multiplayer.native_address + "|" + port_text + "|new"
   }
   multiplayer.native_mode = true
   multiplayer.native_action_pending = false
@@ -6198,9 +6137,7 @@ start_native_session = fun (role) {
   mp_guest_reset()
   multiplayer.guest_character_name = multiplayer.setup_draft.player_name
   multiplayer.native_status_seen = ""
-  multiplayer.native_invite_index = 0
   variable_global_set("stonks_mp_native_world", "")
-  variable_global_set("stonks_mp_native_invite", "")
   send_native_command(command)
   write_probe("native session request queued " + string(multiplayer.native_expected_request))
   command = ""
@@ -6238,18 +6175,6 @@ step_native_session = fun () {
             publish_public_market()
           }
         }
-      }
-    }
-    if (variable_global_exists("stonks_mp_native_invite")) {
-      let invite = variable_global_get("stonks_mp_native_invite")
-      if (is_string(invite) and invite != "") {
-        variable_global_set("stonks_mp_native_invite", "")
-        if (multiplayer.native_copy_requested and (multiplayer.session_role == "host" or native_local_host_owner()) and native_hex(invite, 96)) {
-          clipboard_set_text(invite)
-          multiplayer.session_note = "Private invite copied."
-        }
-        multiplayer.native_copy_requested = false
-        invite = ""
       }
     }
     mp_guest_step()
@@ -6507,9 +6432,6 @@ mp_setup_get_text = fun (field) {
   if (field == "port") {
     return multiplayer.native_port
   }
-  if (field == "invite") {
-    return multiplayer.native_join_credential
-  }
   return variable_struct_get(multiplayer.setup_draft, field)
 }
 
@@ -6525,9 +6447,6 @@ mp_setup_text_valid = fun (field, text) {
   } else if (field == "port") {
     maximum = 5
     allowed = "0123456789"
-  } else if (field == "invite") {
-    maximum = 96
-    allowed = "0123456789abcdefABCDEF"
   } else if (field == "actor_name") {
     maximum = 32
     if (string_byte_length(text) > 64) {
@@ -6565,8 +6484,6 @@ mp_setup_set_text = fun (field, value) {
     multiplayer.native_address = value
   } else if (field == "port") {
     multiplayer.native_port = value
-  } else if (field == "invite") {
-    multiplayer.native_join_credential = string_lower(value)
   } else if (field == "actor_name") {
     multiplayer.guest_character_name = value
   } else if (field == "trade_quantity") {
@@ -6603,7 +6520,7 @@ mp_title_fields = fun () {
     return ["trade_quantity"]
   }
   if (multiplayer.title_page == "join") {
-    return ["player_name", "address", "port", "invite"]
+    return ["player_name", "address", "port"]
   }
   if (multiplayer.title_page == "rules") {
     return []
@@ -6797,17 +6714,6 @@ mp_title_native_row_input = fun () {
   return false
 }
 
-mp_title_paste_invite = fun () {
-  let invite = clipboard_get_text()
-  if (native_hex(string_lower(invite), 96)) {
-    multiplayer.native_join_credential = string_lower(invite)
-    multiplayer.session_note = "Private invite ready."
-  } else {
-    multiplayer.session_note = "Copy a complete private invite from the host."
-  }
-  invite = ""
-}
-
 mp_title_validate_host = fun () {
   let draft = multiplayer.setup_draft
   if (!mp_setup_text_valid("player_name", draft.player_name) or !mp_setup_text_valid("game_name", draft.game_name)
@@ -6963,10 +6869,6 @@ mp_title_connect = fun (role) {
     multiplayer.session_note = "Enter your name."
     return
   }
-  if (role == "guest" and !native_hex(multiplayer.native_join_credential, 96)) {
-    multiplayer.session_note = "Paste the host's complete private invite."
-    return
-  }
   if (role == "host") {
     let previous = multiplayer.host_create_expected
     if (variable_global_exists("stonks_mp_host_create_counter")) {
@@ -7002,17 +6904,6 @@ mp_title_connect = fun (role) {
     multiplayer.host_create_pending = undefined
     multiplayer.host_create_note = multiplayer.session_note
     multiplayer.host_create_phase = "failed"
-  }
-}
-
-copy_native_invite = fun () {
-  if (multiplayer.native_mode and (multiplayer.session_role == "host" or native_local_host_owner()) and multiplayer.session_ready) {
-    multiplayer.native_copy_requested = true
-    send_native_command("invite|" + string(multiplayer.native_invite_index))
-    multiplayer.native_invite_index += 1
-    if (multiplayer.native_invite_index >= native_invite_count()) {
-      multiplayer.native_invite_index = 0
-    }
   }
 }
 
@@ -7070,9 +6961,6 @@ input_title_menu = fun () {
   } else if (keyboard_check_pressed(ord("J")) and page == "choose") {
     keyboard_clear(ord("J"))
     mp_title_open("join")
-  } else if (keyboard_check_pressed(ord("C")) and multiplayer.session_role == "host") {
-    keyboard_clear(ord("C"))
-    copy_native_invite()
   } else if (keyboard_check_pressed(ord("D")) and multiplayer.native_mode) {
     keyboard_clear(ord("D"))
     reject_session("Left the multiplayer session.")
@@ -7154,19 +7042,13 @@ input_title_menu = fun () {
       } else if (y >= 99 and y <= 117) {
         if (x >= 27 and x <= 119) {
           begin_native_edit("port")
-        } else if (x >= 129 and x <= 451) {
-          begin_native_edit("invite")
         }
-      } else if (x >= 329 and x <= 451 and y >= 126 and y <= 143) {
-        mp_title_paste_invite()
       }
     }
     if (y >= 224 and y <= 241) {
       if (page == "host" or page == "rules") {
         if (multiplayer.session_role == "host" and multiplayer.session_ready) {
-          if (x >= 24 and x <= 157) {
-            copy_native_invite()
-          } else if (x >= 165 and x <= 267) {
+          if (x >= 165 and x <= 267) {
             reject_session("Left the multiplayer session.")
           }
         } else if (editable and x >= 24 and x <= 167) {
@@ -7331,7 +7213,6 @@ multiplayer = {
   host_create_phase: "idle",
   host_create_note: "",
   native_session_state: "",
-  native_join_credential: "",
   was_title: false,
   session_socket: -1,
   session_receive: -1,
@@ -7339,7 +7220,7 @@ multiplayer = {
   development_clock_ui: file_exists("native-clock-probe.enabled"),
   development_share_introduction: undefined,
   session_role: "",
-  session_note: "Choose Host or copy an invite.",
+  session_note: "Host a game or join by IP and port.",
   native_mode: false,
   native_action_pending: false,
   native_last_probe_id: 0,
@@ -7349,8 +7230,6 @@ multiplayer = {
   native_port: "49312",
   native_status_seen: "",
   native_expected_request: 0,
-  native_copy_requested: false,
-  native_invite_index: 0,
   native_max_players: 8,
   native_edit_field: "",
   native_edit_original: "",

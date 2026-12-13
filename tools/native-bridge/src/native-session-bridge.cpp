@@ -11,6 +11,7 @@
 #include "../transport/worker/session-worker.hpp"
 #include "../ledger/receipt-store.hpp"
 #include "../actor-initialization/opening-codec.hpp"
+#include <bcrypt.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -123,9 +124,9 @@ bool SafeWorldJson(std::string_view text) {
 }
 const char* Note(net::Reason reason) {
     switch (reason) {
-    case net::Reason::AuthenticationFailed: return "Invite was not accepted.";
+    case net::Reason::AuthenticationFailed: return "No free slot or connection rejected. Use Load Game to return.";
     case net::Reason::ProtocolMismatch: return "Incompatible multiplayer protocol.";
-    case net::Reason::DuplicateIdentity: return "That invite is already connected.";
+    case net::Reason::DuplicateIdentity: return "That player is already connected.";
     case net::Reason::Capacity: return "The session is full.";
     case net::Reason::Timeout: return "The connection timed out.";
     case net::Reason::SocketFailure: return "Could not open address or port.";
@@ -397,10 +398,6 @@ struct NativeSessionBridge::Impl {
             if(request->kind==worldcontrol::Kind::Status){
                 response="{\"kind\":\"world_owner_status\",\"schema\":1,\"owner\":"+std::to_string(owner?1:0)
                     +",\"invitations\":"+std::to_string(owner?invites.size()-1:0)+"}";
-            }else if(worldcontrol::CanInvite(*request,owner,static_cast<unsigned>(invites.size()))){
-                const auto& invite=invites[request->index];std::string secret;StringWipe wipe(secret);
-                AppendHex(secret,invite.identity.data(),invite.identity.size());AppendHex(secret,invite.key.data(),invite.key.size());
-                response="{\"kind\":\"world_owner_invitation\",\"schema\":1,\"index\":"+std::to_string(request->index)+",\"invite\":\""+secret+"\"}";
             }else if(owner&&ownedWorldSave&&(request->kind==worldcontrol::Kind::Save||request->kind==worldcontrol::Kind::SaveStatus)){
                 const bool duplicate=lastOwnedSaveRequest&&lastOwnedSaveRequest->session==context.session
                     &&lastOwnedSaveRequest->player==context.player&&lastOwnedSaveRequest->connectionGeneration==context.connectionGeneration
@@ -609,23 +606,6 @@ struct NativeSessionBridge::Impl {
             ResetBootstrap();
             return;
         }
-        if (fields[0] == "invite" && fields.size() == 2) {
-            unsigned index = 7;
-            const auto result = std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), index);
-            if(role=="guest"&&ready&&result.ec==std::errc{}&&result.ptr==fields[1].data()+fields[1].size()
-                &&localOwnerInvitation&&localOwnerInvitation(index))return;
-            if (role == "host" && ready && result.ec == std::errc{}
-                && result.ptr == fields[1].data() + fields[1].size() && index < invites.size()) {
-                const auto& credential = invites[index];
-                std::string encoded;
-                StringWipe wipe(encoded);
-                encoded.reserve(2*(credential.identity.size()+credential.key.size()));
-                AppendHex(encoded,credential.identity.data(),credential.identity.size());
-                AppendHex(encoded,credential.key.data(),credential.key.size());
-                Set("stonks_mp_native_invite", RValue(encoded));
-            }
-            return;
-        }
         if (!worker.IsStopped()) { note = "Leave the current session first."; return; }
         interrupted.reset();continuing.reset();
         closing = false;
@@ -660,6 +640,7 @@ struct NativeSessionBridge::Impl {
             hostSession=std::move(generated);invites=hostSession->guests;
             options.savedSession=hostSession->session;
             options.guests = invites;
+            for(std::size_t i=ownedWorldControl?1:0;i<invites.size();++i)options.openSlots[i]=true;
             if (worker.StartHost(std::move(options), &reason)) {
                 launched = true;
                 role = "host"; state = "starting"; ready = false; port = requestedPort;
@@ -668,12 +649,15 @@ struct NativeSessionBridge::Impl {
                 receipts.reset(); receiptSession = {}; actorRoster.reset(); replies.clear();
             } else { invites.clear();hostSession.reset();hostSessionLease.reset(); Failure(reason); }
         } else if (fields[0] == "join" && fields.size() == 4
-            && Port(fields[2], requestedPort) && fields[3].size() == 96) {
+            && Port(fields[2], requestedPort) && (fields[3].size() == 96 || fields[3] == "new")) {
             net::JoinOptions options;
             options.adapter = adapter; options.hostAddress = std::string(fields[1]); options.port = requestedPort;
             options.worldDay=wireWorldDay;
             options.waitForSavedHost=savedPlayer;
-            if (!Unhex(fields[3].substr(0, 32), options.credential.identity.data(), 16)
+            if(fields[3]=="new"){
+                if(savedPlayer){Failure(reason);return;}
+                options.newPlayer=true;
+            }else if (!Unhex(fields[3].substr(0, 32), options.credential.identity.data(), 16)
                 || !Unhex(fields[3].substr(32), options.credential.key.data(), 32)) { Failure(reason); return; }
             joinIdentity=options.credential.identity;
             if(playerConnectionContext)pendingJoinCredential=options;
@@ -694,6 +678,13 @@ struct NativeSessionBridge::Impl {
             ready = true; state = "hosting"; port = event.port;
             note = "Hosting. Waiting for multiplayer world creation."; InitializeReceipts(); break;
         case net::EventType::Connected:
+            if(auto paired=worker.TakePairedCredential()){
+                joinIdentity=paired->identity;
+                if(pendingJoinCredential){
+                    pendingJoinCredential->credential=*paired;
+                    pendingJoinCredential->newPlayer=false;
+                }
+            }
             if(reconnectPin&&event.sessionId!=reconnectPin->session){worker.Stop();Failure(net::Reason::InvalidSession);break;}
             ready = true; state = "connected"; note = "Connected; waiting for host market.";bootstrapRefreshRequested=true;break;
         case net::EventType::WorldSnapshot:
@@ -1048,6 +1039,22 @@ bool NativeSessionBridge::StartSavedHost(const SessionApplicationKey& session,st
     net::HostOptions options;options.adapter=s.adapter;options.port=port;
     options.listenScope=allInterfaces?net::ListenScope::AllInterfaces:net::ListenScope::Loopback;
     options.savedSession=saved.record->session;options.guests=saved.record->guests;
+    try{
+        const auto database=s.directory/"multiplayer-development"/(Hex(session.data(),session.size())+".sqlite");
+        if(!std::filesystem::is_regular_file(database))return false;
+        ledger::ReceiptStore store(database);
+        if(store.CurrentSession()!=session)return false;
+        // Slot zero is always the local creator on a dedicated world worker.
+        for(std::size_t i=s.ownedWorldControl?1:0;i<options.guests.size();++i){
+            auto& guest=options.guests[i];
+            auto slot=store.RestoreGuestSlot(guest.identity);
+            options.openSlots[i]=slot.available;
+            if(slot.salt){
+                auto master=guest;
+                if(BCryptHash(BCRYPT_HMAC_SHA256_ALG_HANDLE,master.key.data(),32,slot.salt->data(),16,guest.key.data(),32)<0)return false;
+            }
+        }
+    }catch(...){return false;}
     s.hostSession=saved.record;s.hostSessionLease=std::move(lease);s.invites=saved.record->guests;s.resumingHost=true;
     net::Reason reason;
     if(!s.worker.StartHost(std::move(options),&reason)){

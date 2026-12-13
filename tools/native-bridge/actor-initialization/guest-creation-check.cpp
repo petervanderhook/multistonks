@@ -59,7 +59,11 @@ void Store(const std::filesystem::path& root){
         return gc::FinancialOpening{"{\"fixture\":true,\"incarnation\":"+std::to_string(f.incarnation)+",\"cash\":"+std::to_string(f.openingCash)+"}"};
     };
     Check(gc::ReadStatus(first,Id(1),Id(3),Id(2)).phase==gc::Phase::SelectionPending,"uninitialized authenticated guest starts in selection pending");
+    const auto abandoned=first.RestoreGuestSlot(Id(2)),next=second.RestoreGuestSlot(Id(2));
+    Check(abandoned.available&&next.available&&abandoned.salt&&next.salt&&abandoned.salt!=next.salt,"abandoned creation gets a fresh key on restart");
     const auto born=gc::Submit(first,Context(),Catalog(),Selection(),factory);
+    const auto protectedSlot=second.RestoreGuestSlot(Id(2));
+    Check(!protectedSlot.available&&protectedSlot.salt==next.salt,"created player keeps the same private slot after reopening");
     Check(born.code==gc::Code::Prepared&&born.receipt&&calls==1&&second.ReadCharacter(Id(2))->openingCash==750000,"cash grant private financial state and receipt commit together");
     Check(second.ReadCharacterSelection(Id(2),1)==gc::CanonicalSelection(Context(),Catalog(),Selection()),"canonical name and native profile persist in same grant transaction");
     const auto metadata=gc::ReadSelection(second,Id(1),Id(3),Id(2),1,7);
@@ -76,6 +80,8 @@ void Store(const std::filesystem::path& root){
     Check(gc::ReadStatus(first,Id(1),Id(8),Id(2)).phase==gc::Phase::Unavailable,"foreign world cannot adopt actor financial state");
     auto other=gc::Submit(first,Context(4),Catalog(),Selection(),factory);
     Check(other.code==gc::Code::Prepared&&calls==2&&first.ReadCharacter(Id(4))->incarnation==1,"second authenticated actor coexists with same selection and world");
+    const auto legacy=second.RestoreGuestSlot(Id(4));
+    Check(!legacy.available&&!legacy.salt,"existing unsalted player keeps the original key");
     const auto world=first.WorldRevision();
     auto failed=gc::Submit(first,Context(5),Catalog(),Selection(),[](const auto&)->std::optional<gc::FinancialOpening>{return {};});
     Check(failed.code==gc::Code::FactoryUnavailable&&!first.ReadCharacter(Id(5))&&first.WorldRevision()==world&&first.ReadActor(Id(5))->revision==0,"unavailable native recipe rolls back grant and all revisions");

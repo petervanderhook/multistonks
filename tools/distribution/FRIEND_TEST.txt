@@ -9,32 +9,27 @@ assets to a separate multiplayer folder, and patches only that copy.
 Your original game installation and singleplayer saves stay untouched.
 No administrator installation or system-wide environment changes are needed.
 
-Setup uses %LOCALAPPDATA%\MultiStonks-01105. Earlier builds keep their
-own installations and saves. Start a new world for this version.
-Both players need the 0.11.0.5 game and the same mod build.
+Setup uses %LOCALAPPDATA%\MultiStonks-01105. Both PCs need build 208.
+To update from 207, close the game and installed launcher. Extract the
+new ZIP separately, open Multistonks.exe and choose Update multiplayer.
+Your existing multiplayer saves and settings stay in place.
+At the end of setup or update, you can create a desktop shortcut,
+launch MultiStonks immediately, or do both.
 
-To update a 0.11.0.5 installation, close the game and installed launcher.
-Extract the new package in a separate folder, run its Multistonks.exe and
-choose Update multiplayer. Reopen the installed launcher to play. If the
-update stops partway through, rerun it from the same extracted package.
+Click Play. The launcher creates your first multiplayer save profile
+automatically. Use New profile only for another server or separate game.
+Use Load Game with the same profile to resume a saved character.
 
-After setup, open Multistonks.exe in the installation folder.
-Create a multiplayer world entry, select it and click Play. Use the game's
-Multiplayer -> Host/Join menus, or Load Game for that world's character.
-Choose a separate world entry when joining a different hosted world.
-Characters and their native saves stay bound to that world entry.
-
-For two PCs on the same home network, install the same build on each PC.
-On the first PC, choose Multiplayer -> Host. Select All interfaces for
-Listen, leave room for your guest, and note the TCP port (default 49312).
-After entering the world, open News and click Invite 1/3 (the total
-depends on player count). This copies one private player code. Each click
-advances to the next guest slot. Give each person a different code privately.
-
-On the second PC, choose Multiplayer -> Join. Enter your name, the host's
-LAN IPv4 address and port. Copy only your private code and click Paste invite.
-The code identifies your slot. Keep it out of IRC, screenshots and logs.
-Keep both world entries so each PC can resume its own character.
+On a home network, choose Multiplayer -> Host. Set Listen to All interfaces
+and share your LAN IPv4 address and TCP port (default 49312).
+On the second PC choose Multiplayer -> Join, enter that address and
+port, then click Join game. No code or host approval is needed.
+Anyone who can reach the port can take an unused slot. Use a trusted
+network. First connections are encrypted but do not verify who is on
+the other end. Keep your saved profile private. Use Load Game to
+reconnect with the same character. Join is for new players.
+If a guest leaves before creating a character, restarting the host
+makes that unused slot available again.
 
 Use the yen button in Charts to see actual starting prices for each period.
 The percent button compares changes from a shared zero baseline.
@@ -66,8 +61,7 @@ The host relays the audio between the participants over the game's
 encrypted connections. The host can access audio in transit. The mod does
 not save recordings. Update everyone together for the new voice protocol.
 
-Keep private invitations and connection identity data private. Use the
-existing encrypted Host/Join connection flow. No public matchmaking exists.
+There is no public matchmaking.
 Everyone needs the same mod version. Steam and GOG players can use the
 same mod package with their respective supported game versions.
 An internet host still needs a reachable listen port/port forwarding.

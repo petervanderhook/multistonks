@@ -411,6 +411,32 @@ ResultCode ReceiptStore::InitializeSeed(const Key& session,const Key& seed,std::
     }catch(const DbError& error){return ErrorCode(error.code);}
     catch(...){return ResultCode::StorageFailure;}
 }
+ReceiptStore::GuestSlot ReceiptStore::RestoreGuestSlot(const Key& player) {
+    auto& s=*impl_;
+    Transaction transaction(s.api,s.db);
+    const auto actor=ReadActor(player);
+    if(!actor)throw DbError{20};
+    GuestSlot slot;
+    slot.available=actor->revision==0 && actor->bytes==R"({"state":"uninitialized"})" && !ReadCharacter(player);
+    Exec(s.api,s.db,"CREATE TABLE IF NOT EXISTS guest_slot_salts(player BLOB PRIMARY KEY REFERENCES actors(player),salt BLOB NOT NULL CHECK(length(salt)=16)) WITHOUT ROWID");
+    if(slot.available){
+        slot.salt.emplace();
+        if(BCryptGenRandom(nullptr,slot.salt->data(),16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)throw DbError{20};
+        Statement write(s.api,s.db,"INSERT OR REPLACE INTO guest_slot_salts(player,salt) VALUES(?1,?2)");
+        write.Blob(1,player);write.Blob(2,*slot.salt);write.Run();
+    }else{
+        // An existing character without a salt retains its original reconnect key.
+        Statement query(s.api,s.db,"SELECT salt FROM guest_slot_salts WHERE player=?1");
+        query.Blob(1,player);
+        if(query.Next()){
+            const auto bytes=query.Bytes(0,16);
+            if(bytes.size()!=16)throw DbError{20};
+            slot.salt.emplace();std::memcpy(slot.salt->data(),bytes.data(),16);
+        }
+    }
+    transaction.Commit();
+    return slot;
+}
 std::optional<ActorState> ReceiptStore::ReadActor(const Key& player) {
     if (!ValidKey(player)) return std::nullopt;
     return impl_->Actor(player);
