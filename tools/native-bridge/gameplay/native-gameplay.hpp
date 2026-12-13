@@ -65,9 +65,6 @@ public:
     ~NativeGameplay();
     void Tick(DWORD engineThread,const std::optional<creation::Record>&,
         const std::optional<saveevidence::WorldObservation>&);
-    // Fixed isolated development fixture only; never invoked by wire actions.
-    // Self must come directly from the original o_control Step callback.
-    void RunLocalCompanyFixture(DWORD,YYTK::CInstance* actualController)noexcept;
     // Financial supply protection only. NativeStockTime separately retains
     // owned-world clock scope even while no guest factory is available.
     bool Active()const noexcept;

@@ -181,13 +181,7 @@ std::uint64_t nativeCalendarLoggedSequence=0;
 std::string nativeCalendarDiagnostic;
 std::unique_ptr<stonks::hostorigin::NativeHostOrigin> nativeHostOrigin;
 std::unique_ptr<stonks::retirement::NativeRetirementCoordinator> nativeHostRetirement;
-bool nativeHostRetirementBindAttempted=false,nativeBankruptcyFixtureEnabled=false,nativeBankruptcyFixtureAttempted=false;
-bool nativeBankruptcyFixtureWaitGuest=false,nativeRetiredWorldClockProbeEnabled=false;
-bool nativeGuestBankruptcyFixtureEnabled=false,nativeGuestBankruptcyFixtureAttempted=false;
-bool nativeWorldsaveScenarioEnabled=false,nativeWorldsaveScenarioRejected=false;
-std::uint64_t nativeWorldsaveScenarioNextPoll=0;
-// Bounded native startup experiment, not the production Host launcher. The
-// eventual supervisor supplies validated settings/isolated process ownership.
+bool nativeHostRetirementBindAttempted=false;
 bool nativeWorldWorkerRequested=false;
 unsigned nativeWorldWorkerStartup=0;
 bool nativeWorkerResumeChecked=false;
@@ -199,13 +193,9 @@ struct NativeGuestRetirementReport {
     bool voluntary=false,titleRejected=false;
     std::uint64_t deadline=0;
 } nativeGuestRetirementReport;
-bool nativeRetiredWorldClockProbeEntered=false,nativeRetiredWorldClockProbeFinished=false;
-double nativeRetiredWorldClockProbeFirstDate=0;
+bool retiredHostClockLogged=false;
 bool nativeRetiredHostSaveFlagReady=false,nativeRetiredWorldClockScopeActive=false;
 std::uint64_t nativeRetiredSaveScopesLogged=0;
-bool nativeParttimeCalendarFixtureEnabled=false,nativeParttimeCalendarFixtureAttempted=false;
-bool nativeGuestParttimeCalendarFixtureEnabled=false,nativeGuestParttimeCalendarFixtureAttempted=false;
-std::uint64_t nativeParttimeCalendarFixtureNextPoll=0,nativeGuestParttimeCalendarFixtureNextPoll=0;
 std::string nativeHostOriginDiagnostic,nativeHostRetirementDiagnostic;
 std::unique_ptr<stonks::saveevidence::NativeSaveEvidence> saveEvidence;
 std::unique_ptr<stonks::gameplay::NativeGameplay> nativeGameplay;
@@ -478,6 +468,22 @@ std::optional<stonks::hostorigin::SavedHost> CurrentSavedNativeHost() {
     if(slot.m_Kind!=VALUE_STRING)return {};
     return stonks::hostorigin::SavedHost{saved->creation,saved->opening,host->session,host->hostIdentity,
         id.ToInt64(),slot.ToString(),stonks::gameplay::NativeConfigurationRevision,saved->resumedController.has_value()};
+}
+
+bool NativeBuildApproved() { return currentBuild && !engineReadsDisabled; }
+
+auto CurrentHostBinding() {
+    return nativeHostOrigin ? nativeHostOrigin->CurrentBinding() : std::nullopt;
+}
+
+template<class Source>
+std::optional<Source> CurrentSavedSource() {
+    const auto saved = CurrentSavedNativeHost();
+    const auto binding = CurrentHostBinding();
+    if (!saved || !binding) return {};
+    const auto facts = stonks::hostorigin::detail::FromSaved(*saved);
+    if (!facts || facts->initial != *binding) return {};
+    return Source{*binding, facts->source};
 }
 
 std::optional<stonks::actorcontext::calendar::Context> CurrentNativeCalendarContext(){
@@ -1749,14 +1755,6 @@ void TickNativeGuestRetirement() noexcept {try{
         if(!engine->CallBuiltin("variable_global_exists",{RValue("totalbankrupt")}).ToBoolean())return;
         const auto loss=engine->CallBuiltin("variable_global_get",{RValue("totalbankrupt")});
         if(!local||!nativeClientTrades->QuiescentForRetirement())return;
-        // Fixed isolated reproduction only: cash alone is changed AFTER one
-        // completed native trade. Original personal days must cause the loss.
-        if(nativeGuestBankruptcyFixtureEnabled&&!nativeGuestBankruptcyFixtureAttempted&&loss.IsNumberConvertible()&&loss.ToDouble()==0
-            &&nativeClientTrades->CompletedForCheckpoint()){
-            nativeGuestBankruptcyFixtureAttempted=true;
-            engine->CallBuiltin("variable_global_set",{RValue("money"),RValue(-1000000000.0)});
-            Log("guest_bankruptcy_fixture cash_after=-1000000000 totalbankrupt_setter_called=0 original_loss_pending=1");
-        }
         if(!loss.IsNumberConvertible()||loss.ToDouble()!=1)return;
         const auto joined=nativeSession->GetJoinBootstrap();if(!joined||joined->session!=local->affinity.session
             ||joined->player!=local->affinity.player||joined->permit.world!=local->affinity.remoteWorld
@@ -1797,86 +1795,6 @@ void TickNativeGuestRetirement() noexcept {try{
     if(const auto id=nativeSession->SubmitNativeAction(json))report.request=*id;
     report.nextAttempt=GetTickCount64()+500;
 }catch(...){static bool logged=false;if(!logged){logged=true;try{Log("native_guest_retirement unavailable=1 native_replacement_created=0");}catch(...){}}}}
-
-void TickNativeWorldsaveScenario() noexcept {try{
-    // Local disposable-cohort controls, never a DATA command or a worker path.
-    // The trigger is exactly world16/player16/incarnation8; there is no input
-    // amount, arbitrary variable name, script, native pointer or remote path.
-    if(!nativeWorldsaveScenarioEnabled||nativeWorldWorkerRequested||GetCurrentThreadId()!=engineThread
-        ||!nativeSession||nativeSession->Hosting()||!nativeClientTrades||nativeClientDay.active
-        ||(saveEvidence&&saveEvidence->ClientCheckpointBusy())||!nativeClientTrades->QuiescentForRetirement()
-        ||(nativeClientProperties&&!nativeClientProperties->Quiescent()))return;
-    const auto now=GetTickCount64();if(now<nativeWorldsaveScenarioNextPoll)return;nativeWorldsaveScenarioNextPoll=now+500;
-    const auto local=CurrentLocalCharacter();const auto joined=nativeSession->GetJoinBootstrap();
-    if(!local||!joined||local->affinity.remoteWorld!=joined->permit.world||local->affinity.session!=joined->session
-        ||local->affinity.player!=joined->player||local->affinity.incarnation!=joined->permit.incarnation
-        ||local->affinity.connectionGeneration!=joined->connectionGeneration)return;
-    for(const bool loss:{false,true}){
-        if(loss&&!nativeClientTrades->CompletedForCheckpoint())continue;
-        const auto trigger=gameDirectory/(loss?"native-worldsave-loss.trigger":"native-worldsave-rich.trigger");
-        const auto attributes=GetFileAttributesW(trigger.c_str());if(attributes==INVALID_FILE_ATTRIBUTES)continue;
-        bool valid=!(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
-        HANDLE file=valid?CreateFileW(trigger.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr):INVALID_HANDLE_VALUE;
-        std::array<unsigned char,40> token{};DWORD bytes=0;BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
-        valid=file!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(file,&info)&&info.nNumberOfLinks==1
-            &&!(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&GetFileSizeEx(file,&size)&&size.QuadPart==40
-            &&ReadFile(file,token.data(),40,&bytes,nullptr)&&bytes==40;
-        if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
-        std::uint64_t incarnation=0;for(unsigned i=0;i<8;++i)incarnation|=static_cast<std::uint64_t>(token[32+i])<<(8*i);
-        valid=valid&&std::equal(joined->permit.world.begin(),joined->permit.world.end(),token.begin())
-            &&std::equal(joined->player.begin(),joined->player.end(),token.begin()+16)&&incarnation==joined->permit.incarnation;
-        if(!valid){if(!nativeWorldsaveScenarioRejected){nativeWorldsaveScenarioRejected=true;Log("worldsave_scenario rejected_token=1 native_cash_writes=0");}continue;}
-        const auto cash=engine->CallBuiltin("variable_global_get",{RValue("money")});
-        if((cash.m_Kind!=VALUE_REAL&&cash.m_Kind!=VALUE_INT32&&cash.m_Kind!=VALUE_INT64)||!std::isfinite(cash.ToDouble()))return;
-        const auto consumed=std::filesystem::path(trigger.native()+L"."+std::to_wstring(incarnation)+L".consumed");
-        if(!MoveFileExW(trigger.c_str(),consumed.c_str(),MOVEFILE_WRITE_THROUGH))continue;
-        engine->CallBuiltin("variable_global_set",{RValue("money"),RValue(loss?-1000000000.0:1000000000000.0)});
-        Log(std::string("worldsave_scenario applied=")+(loss?"loss":"rich")+" incarnation="+std::to_string(incarnation)
-            +" world_player_checked=1 totalbankrupt_setter_called=0 share_or_ledger_writes=0");return;
-    }
-}catch(...){try{Log("worldsave_scenario unavailable=1");}catch(...){}}}
-
-bool ParttimeCalendarFixtureTriggered(bool guest){
-    auto& next=guest?nativeGuestParttimeCalendarFixtureNextPoll:nativeParttimeCalendarFixtureNextPoll;
-    const auto now=GetTickCount64();if(now<next)return false;next=now+1000;
-    const auto trigger=gameDirectory/(guest?"native-guest-parttime-calendar-fixture.trigger":"native-parttime-calendar-fixture.trigger");
-    const auto attributes=GetFileAttributesW(trigger.c_str());
-    return attributes!=INVALID_FILE_ATTRIBUTES&&!(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
-}
-void TickNativeGuestParttimeCalendarFixture() noexcept {try{
-    if(!nativeGuestParttimeCalendarFixtureEnabled||nativeGuestParttimeCalendarFixtureAttempted
-        ||!nativeClientTrades||!nativeSession||nativeSession->Hosting()||!nativeClientWorld||nativeClientWorld->Faulted()
-        ||!nativeClientWorld->GuestBound()||!nativeGuestStockTimeReady||!nativeGuestStockTime
-        ||nativeGuestStockTime->Counts().scopeFailures||nativeClientTrades->PortfolioReserved())return;
-    if(!ParttimeCalendarFixtureTriggered(true))return;
-    const auto local=CurrentLocalCharacter();const auto joined=nativeSession->GetJoinBootstrap();
-    if(!local||!joined||!local->nativeCharacterPresent||!local->nativeSaveListed||!lastGuestWorldSnapshot||!nativeWorldBinding)return;
-    const auto& a=local->affinity;const auto& frame=*lastGuestWorldSnapshot;
-    const stonks::clientworld::Context expected{joined->permit.world,joined->session,joined->connectionGeneration};
-    if(a.remoteWorld!=joined->permit.world||a.session!=joined->session||a.player!=joined->player||a.remoteHost!=joined->permit.host
-        ||a.configurationRevision!=joined->permit.configurationRevision||a.creationEpoch!=joined->permit.creationEpoch
-        ||a.incarnation!=joined->permit.incarnation||a.connectionGeneration!=joined->connectionGeneration
-        ||*nativeWorldBinding!=expected||nativeWorldController!=local->controller
-        ||frame.world!=expected.world||frame.session!=expected.session||frame.schema!=stonks::clientworld::Schema
-        ||!frame.sequence||frame.sequence!=nativeClientWorld->LastSequence()
-        ||!nativeClientWorld->SuppressIndependentClock(local->controller))return;
-    const auto asset=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
-    if(engine->CallBuiltin("instance_number",{asset}).ToDouble()!=1)return;
-    const auto self=engine->CallBuiltin("instance_find",{asset,RValue(0)});
-    if(!engine->CallBuiltin("instance_exists",{self}).ToBoolean()
-        ||engine->CallBuiltin("variable_instance_get",{self,RValue("id")}).ToInt64()!=local->controller)return;
-    const auto date=engine->CallBuiltin("variable_instance_get",{self,RValue("mydatetime")});
-    if((date.m_Kind!=VALUE_REAL&&date.m_Kind!=VALUE_INT32&&date.m_Kind!=VALUE_INT64)
-        ||date.ToDouble()!=lastGuestLocalClock.nativeDateTime)return;
-    nativeGuestParttimeCalendarFixtureAttempted=true;
-    if(!engine->CallBuiltin("variable_global_exists",{RValue("parttimework_days")}).ToBoolean())throw 1;
-    const auto before=engine->CallBuiltin("variable_global_get",{RValue("parttimework_days")});
-    if(before.m_Kind!=VALUE_REAL||before.m_Real!=0.0)throw 1;
-    engine->CallBuiltin("variable_global_set",{RValue("parttimework_days"),RValue(9.0)});
-    const auto after=engine->CallBuiltin("variable_global_get",{RValue("parttimework_days")});
-    if(after.m_Kind!=VALUE_REAL||after.m_Real!=9.0)throw 1;
-    Log("guest_parttime_calendar_fixture authenticated_ready=1 applied_world_current=1 private_days_before=0 private_days_after=9 holyday_setter_called=0 original_calendar_replay=0");
-}catch(...){try{Log("guest_parttime_calendar_fixture rejected=1");}catch(...){}}}
 
 void TickNativeWorldWorker() noexcept {try{
     if(!nativeWorldWorkerRequested||nativeWorldWorkerStartup>=3||!nativeSession||!nativeHostCreation||!multiplayerProfile
@@ -2068,40 +1986,6 @@ void TickNativeHostRetirement() noexcept {try{
     }
     if(binding&&retired.bound&&retired.initialLookupComplete&&retired.storageHealthy&&!retired.lostIncarnationFenced)
         ProbeNativePrivateResources();
-    // Isolated calendar regression: change only this actor's work duration.
-    // Normal check_day_now must produce its personal weekday closure while
-    // the passive observer retains the independent shared holiday/storm.
-    if(nativeParttimeCalendarFixtureEnabled&&!nativeParttimeCalendarFixtureAttempted&&binding&&retired.bound
-        &&retired.initialLookupComplete&&retired.storageHealthy&&!retired.lostIncarnationFenced&&ParttimeCalendarFixtureTriggered(false)){
-        nativeParttimeCalendarFixtureAttempted=true;
-        if(!engine->CallBuiltin("variable_global_exists",{RValue("parttimework_days")}).ToBoolean())throw 1;
-        const auto before=engine->CallBuiltin("variable_global_get",{RValue("parttimework_days")});
-        if(before.m_Kind!=VALUE_REAL||before.m_Real!=0.0||binding->actor.player!=binding->actor.host)throw 1;
-        engine->CallBuiltin("variable_global_set",{RValue("parttimework_days"),RValue(9.0)});
-        const auto after=engine->CallBuiltin("variable_global_get",{RValue("parttimework_days")});
-        if(after.m_Kind!=VALUE_REAL||after.m_Real!=9.0)throw 1;
-        Log("parttime_calendar_fixture private_days_before=0 private_days_after=9 holyday_setter_called=0 original_calendar_replay=0");
-    }
-    // Explicit disposable-cohort fixture, never part of normal multiplayer.
-    // Change only cash; the NORMAL next Other10 must produce the actual loss.
-    // Applied once after both durable initial identity and observer are ready.
-    if(nativeBankruptcyFixtureEnabled&&!nativeBankruptcyFixtureAttempted&&binding&&retired.bound
-        &&retired.initialLookupComplete&&retired.storageHealthy&&!retired.lostIncarnationFenced
-        &&(!nativeBankruptcyFixtureWaitGuest||(nativeGameplay&&nativeGameplay->RegisteredNativeGuests()>0))){
-        nativeBankruptcyFixtureAttempted=true;
-        CInstance* global=nullptr;
-        if(!AurieSuccess(engine->GetGlobalInstance(&global))||!global)throw 1;
-        const auto exists=engine->CallBuiltin("variable_global_exists",{RValue("money")});
-        const auto cash=engine->CallBuiltin("variable_global_get",{RValue("money")});
-        const auto bankrupt=engine->CallBuiltin("variable_global_get",{RValue("totalbankrupt")});
-        if(!exists.ToBoolean()||cash.m_Kind!=VALUE_REAL||!std::isfinite(cash.m_Real)
-            ||!bankrupt.IsNumberConvertible()||bankrupt.ToDouble()!=0||binding->actor.player!=binding->actor.host)throw 1;
-        engine->CallBuiltin("variable_global_set",{RValue("money"),RValue(-1000000000.0)});
-        const auto after=engine->CallBuiltin("variable_global_get",{RValue("money")});
-        const auto lossAfter=engine->CallBuiltin("variable_global_get",{RValue("totalbankrupt")});
-        if(after.m_Kind!=VALUE_REAL||after.m_Real!=-1000000000.0||lossAfter.m_Kind!=bankrupt.m_Kind||lossAfter.ToDouble()!=0)throw 1;
-        Log("bankruptcy_fixture cash_before="+std::to_string(cash.m_Real)+" cash_after=-1000000000.000000 totalbankrupt_before=0 totalbankrupt_setter_called=0 original_loss_pending=1");
-    }
 }catch(...){try{Log("host_retirement root_adapter_unavailable world_continued=0 replacement_granted=0");}catch(...){}}}
 
 void CallObservedHostSettlement(EngineCodeEvent& event) {
@@ -2404,7 +2288,7 @@ void TickHostCheckpointEvidence() noexcept {try{
         }else Log("host_checkpoint coherent_test_shutdown_deferred=1 newer_shared_state_preserved=1");
     }
 }catch(...){}}
-std::optional<stonks::custody::Key> BeginNativeClientCheckpoint(const stonks::clientcharacter::LocalCharacter& c,bool manual=false,bool repair=false){
+std::optional<stonks::custody::Key> BeginNativeClientCheckpoint(const stonks::clientcharacter::LocalCharacter& c,bool repair=false){
     const auto wait=[](const char* stage)->std::optional<stonks::custody::Key>{
         static std::string previous;
         if(previous!=stage){previous=stage;Log(std::string("client_checkpoint preparation_wait stage=")+stage);}
@@ -2422,7 +2306,7 @@ std::optional<stonks::custody::Key> BeginNativeClientCheckpoint(const stonks::cl
     if(!AurieSuccess(engine->GetBuiltin("id",control,NULL_INDEX,id))||id.ToInt64()!=c.controller||!AurieSuccess(engine->GetBuiltin("object_index",control,NULL_INDEX,type))||type.ToInt64()!=expected.ToInt64())return {};
     if(!saveEvidence->ArmClientCheckpoint())return wait(saveEvidence->ClientCheckpointPreparationStage());
     const auto ticket=saveEvidence->ClientCheckpointTicket();if(!ticket)throw 1;
-    RValue result;if(!AurieSuccess(engine->CallGameScriptEx(result,"gml_Script_savegame",control,control,{RValue(c.localCreation.context.slotKey),RValue(manual?"manual":"auto"),RValue()})))throw 1;
+    RValue result;if(!AurieSuccess(engine->CallGameScriptEx(result,"gml_Script_savegame",control,control,{RValue(c.localCreation.context.slotKey),RValue("auto"),RValue()})))throw 1;
     const auto armed=saveEvidence->ClientCheckpointTicket();if(!armed||armed->generation!=ticket->generation)throw 1;
     // A starter stock allocation can already request this same save. Reuse
     // it only if the full history was installed when the native save ran.
@@ -2437,26 +2321,6 @@ std::optional<stonks::clientcheckpointstore::Record> NativeClientCheckpointRecor
     const auto record=clientCheckpointStore->LookupNativeRow(context.world,context.player,context.incarnation,saved.pendingRow);
     if(record.code!=stonks::clientcheckpointstore::Code::Stored||!record.record||record.record->observation.ticket.generation!=generation)throw 1;return record.record;
 }
-void TickNativeManualSaveTest()noexcept{try{
-    // Explicit local candidate-runner gate only. The only action is the fixed
-    // original native Save routine; no DATA command, setter or supplied path.
-    if(gameDirectory.filename()!="smoke-gog-stock22"||currentBuild!=&builds[1]||nativeWorldWorkerRequested
-        ||!nativeClientTrades||!nativeClientTrades->QuiescentForRetirement()||!multiplayerProfile
-        ||!fs::is_regular_file(gameDirectory/"native-checkpoint-save-test.enabled"))return;
-    static bool requested=false;static std::uint64_t next=0;if(requested||GetTickCount64()<next)return;next=GetTickCount64()+500;
-    const auto local=CurrentLocalCharacter();if(!local)return;
-    const auto path=gameDirectory/"native-checkpoint-save-test.trigger";
-    HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);if(file==INVALID_HANDLE_VALUE)return;
-    std::array<unsigned char,40> token{};BY_HANDLE_FILE_INFORMATION info{};DWORD n=0;
-    const bool regular=GetFileInformationByHandle(file,&info)&&info.nNumberOfLinks==1&&info.nFileSizeHigh==0&&info.nFileSizeLow==token.size()
-        &&!(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&ReadFile(file,token.data(),static_cast<DWORD>(token.size()),&n,nullptr)&&n==token.size();CloseHandle(file);
-    std::uint64_t incarnation=0;for(unsigned i=0;i<8;++i)incarnation|=static_cast<std::uint64_t>(token[32+i])<<(8*i);
-    if(!regular||!std::equal(local->affinity.remoteWorld.begin(),local->affinity.remoteWorld.end(),token.begin())
-        ||!std::equal(local->affinity.player.begin(),local->affinity.player.end(),token.begin()+16)||incarnation!=local->affinity.incarnation)return;
-    if(BeginNativeClientCheckpoint(*local,true)){requested=true;const auto consumed=fs::path(path.native()+L".consumed");
-        if(!MoveFileExW(path.c_str(),consumed.c_str(),MOVEFILE_WRITE_THROUGH))Log("manual_save_test trigger_retained=1 rearm_forbidden=1");
-        Log("manual_save_test original_native_save_requested=1 native_financial_writes=0");}
-}catch(...){try{Log("manual_save_test failed=1 original_files_preserved=1");}catch(...){}}}
 // The native monthly save runs halfway through the personal day. Publish it
 // after the host market has replaced local estimates, including IPO history.
 // Only the verified newday caller can set pending. Keep ordinary saves intact.
@@ -2592,7 +2456,7 @@ void TickClientCheckpointCanonicalProbe() noexcept {try{
     const auto record=historical.LookupReceipt(receipt);
     if(record.code!=stonks::clientcheckpointstore::Code::Stored||!record.record)throw 1;
     stonks::clientcheckpointcanonical::Callbacks callbacks;
-    callbacks.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
+    callbacks.nativeBuildApproved=NativeBuildApproved;
     stonks::clientcheckpointcanonical::NativeClientCheckpointCanonical canonical(engine,currentBuild==&builds[0],std::move(callbacks));
     if(!canonical.BindEngineThread(engineThread))throw 1;
     const auto result=canonical.PrepareExpected(record.record->observation);
@@ -3419,10 +3283,9 @@ bool RunClockProbe(EngineCodeEvent& event, const std::string& eventName) {
     // Keep the existing world running after this host character's real loss.
     // Requires its durable retirement, private stock-action fence and a save
     // scope that serializes the true loss flag. This is not a new character.
-    // The explicit disposable probe alone stops after16 days; ordinary owned
-    // MP worlds continue while replacement is pending.
-    bool retiredWorldProbe=false;
-    if(nativeRetiredHostSaveFlagReady&&(!nativeRetiredWorldClockProbeEnabled||!nativeRetiredWorldClockProbeFinished)
+    // The shared world continues while the host chooses a replacement.
+    bool advanceRetiredWorld=false;
+    if(nativeRetiredHostSaveFlagReady
         &&bankrupt&&bankrupt->ToDouble()==1&&date&&std::isfinite(date->ToDouble())
         &&nativeSession&&nativeSession->Hosting()&&nativeGameplay&&nativeHostOrigin&&nativeHostRetirement){
         const auto current=nativeHostOrigin->CurrentBinding();
@@ -3433,16 +3296,11 @@ bool RunClockProbe(EngineCodeEvent& event, const std::string& eventName) {
             &&status.storageHealthy&&status.privateActionsBlocked
             &&world->world==current->actor.world&&world->session==current->session
             &&world->controller==LocalControllerId(control)&&current->controller==world->controller){
-            if(!nativeRetiredWorldClockProbeEntered){
-                nativeRetiredWorldClockProbeEntered=true;nativeRetiredWorldClockProbeFirstDate=std::floor(date->ToDouble());
-                Log(nativeRetiredWorldClockProbeEnabled
-                    ?"retired_world_clock_probe entered=1 durable_original_loss=1 private_actions_blocked=1 max_days=16 production_replacement=0"
-                    :"host_retired_world_clock active=1 durable_original_loss=1 stock_actions_blocked=1 native_save_loss_preserved=1 replacement_pending=1");
+            if(!retiredHostClockLogged){
+                retiredHostClockLogged=true;
+                Log("host_retired_world_clock active=1 durable_original_loss=1 stock_actions_blocked=1 native_save_loss_preserved=1 replacement_pending=1");
             }
-            if(nativeRetiredWorldClockProbeEnabled&&std::floor(date->ToDouble())-nativeRetiredWorldClockProbeFirstDate>=16){
-                nativeRetiredWorldClockProbeFinished=true;
-                Log("retired_world_clock_probe completed=1 native_days=16 loss_flag_restored=1 production_replacement=0");
-            }else retiredWorldProbe=true;
+            advanceRetiredWorld=true;
         }
     }
     // startgame2 is a one-shot forced settlement flag, reset to zero by
@@ -3453,7 +3311,7 @@ bool RunClockProbe(EngineCodeEvent& event, const std::string& eventName) {
     if (!date || !timer || !replay || !std::isfinite(date->ToDouble())
         || !std::isfinite(timer->ToDouble()) || !std::isfinite(replay->ToDouble())
         || replay->ToDouble() >= 0
-        || !bankrupt || (bankrupt->ToDouble() != 0&&!retiredWorldProbe)) return false;
+        || !bankrupt || (bankrupt->ToDouble() != 0&&!advanceRetiredWorld)) return false;
     const bool retainedGuest=nativeClientRejoin&&nativeClientRejoin->HoldsRestoredController(LocalControllerId(control));
     if(!retainedGuest){
         if (!engine->CallBuiltin("variable_global_exists", {RValue("stonks_mp_native_world_ready")}).ToBoolean())return false;
@@ -3488,12 +3346,12 @@ bool RunClockProbe(EngineCodeEvent& event, const std::string& eventName) {
         // the surrounding stop/stoptime world-update gates are satisfied.
         ScopedNumber windowOpen(NumberRef(global, "windowopen"), 0);
         ScopedNumber worldTab(gatedTab, 0);
-        ScopedNumber retiredClockScope(retiredWorldProbe?bankrupt:nullptr,0);
+        ScopedNumber retiredClockScope(advanceRetiredWorld?bankrupt:nullptr,0);
         struct RetiredStepScope {
             bool previous=nativeRetiredWorldClockScopeActive;
             explicit RetiredStepScope(bool active){nativeRetiredWorldClockScopeActive=active;}
             ~RetiredStepScope(){nativeRetiredWorldClockScopeActive=previous;}
-        } retiredStep(retiredWorldProbe);
+        } retiredStep(advanceRetiredWorld);
         // Execute the actual complete controller Step once. Calendar changes,
         // daily effects and settlement remain in their native order.
         if (!event.CalledOriginal()) {
@@ -4494,12 +4352,9 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             const bool restoringNativeCharacter=TickNativeRejoin(eventName.c_str(),std::get<0>(event.Arguments()));
             if(nativeClientCharacter&&!restoringNativeCharacter)nativeClientCharacter->Tick(engineThread);
             if(nativeClientTrades)nativeClientTrades->Tick(engineThread);
-            TickNativeManualSaveTest();
             if(nativeClientProperties)nativeClientProperties->Tick(engineThread);
             TickOpeningSave();
-            TickNativeWorldsaveScenario();
             TickNativeGuestRetirement();
-            TickNativeGuestParttimeCalendarFixture();
             if(hostOpening) {
                 const auto ticket=nativeHostCreation?nativeHostCreation->PendingHostCharacter():std::nullopt;
                 if(hostOpeningWorld&&(!ticket||ticket->worldId!=*hostOpeningWorld)) {
@@ -4631,8 +4486,6 @@ void OnCodeDispatch(EngineCodeEvent& event) {
     if (DrawCityLabel(event,eventName)) return;
     if (DrawWithoutKnownNewsDim(event,eventName)) return;
     if (RunBarVisit(event, eventName)) return;
-    if(nativeGameplay&&eventName=="gml_Object_o_control_Step_1")
-        nativeGameplay->RunLocalCompanyFixture(engineThread,std::get<0>(event.Arguments()));
     if(nativeClientTrades&&eventName=="gml_Object_o_control_Step_1")
         nativeClientTrades->RunCompanyClosures(std::get<0>(event.Arguments()),engineThread);
     if (optionsClock && optionsClock->HandleControl(event,eventName,clockProbeActive,RunClockProbe)) return;
@@ -5398,10 +5251,10 @@ AurieStatus InitializeBridge(AurieModule* module) {
         nativeFieldContextMigrationEnabled=fs::is_regular_file(gameDirectory/"native-field-context-migration.enabled");
         nativeFieldNamespaceEnabled=nativeFieldContextMigrationEnabled&&fs::is_regular_file(gameDirectory/"native-field-namespace.enabled");
         stonks::actorcontext::fieldcontext::Callbacks callbacks;
-        callbacks.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
+        callbacks.nativeBuildApproved=NativeBuildApproved;
         callbacks.nativeCharacterReady=[]{return CurrentLocalCharacter().has_value()
             ||(nativeHostOrigin&&nativeHostOrigin->CurrentBinding().has_value());};
-        callbacks.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
+        callbacks.currentSavedHost=CurrentHostBinding;
         callbacks.conflictingProbeConfigured=[]{return fs::is_regular_file(gameDirectory/"native-global-average-probe.enabled")
             ||fs::is_regular_file(gameDirectory/"native-short-costs-probe.enabled")
             ||fs::is_regular_file(gameDirectory/"native-self-debt-probe.enabled");};
@@ -5447,7 +5300,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
             }
             if(quoteProbe&&saveEvidence&&saveEvidenceLifetime&&fs::exists(gameDirectory/"native-multiplayer-world.enabled")){
                 stonks::actorcontext::calendar::Callbacks calendar;
-                calendar.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
+                calendar.nativeBuildApproved=NativeBuildApproved;
                 calendar.currentHostContext=CurrentNativeCalendarContext;
                 nativeCalendarObserver=std::make_unique<stonks::actorcontext::calendar::NativeCalendarObserver>(engine,module,currentBuild==&builds[0],std::move(calendar),true);
                 nativeGameplay=std::make_unique<stonks::gameplay::NativeGameplay>(engine,module,nativeSession.get(),quoteProbe.get(),
@@ -5464,88 +5317,51 @@ AurieStatus InitializeBridge(AurieModule* module) {
                 fs::create_directory(originRoot);fs::create_directory(retiredRoot);
                 stonks::hostorigin::Callbacks origin;origin.savedHost=CurrentSavedNativeHost;
                 nativeHostOrigin=std::make_unique<stonks::hostorigin::NativeHostOrigin>(originRoot,nativeEvidenceProfileRoot,std::move(origin),true);
-                stonks::retirement::Callbacks retired;retired.currentSavedActor=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
+                stonks::retirement::Callbacks retired;retired.currentSavedActor=CurrentHostBinding;
                 nativeHostRetirement=std::make_unique<stonks::retirement::NativeRetirementCoordinator>(engine,currentBuild==&builds[0],retiredRoot,nativeEvidenceProfileRoot,std::move(retired),true);
                 if(fs::is_regular_file(gameDirectory/"native-day-context-capture.enabled")){
                     stonks::actorcontext::daycontext::Callbacks context;
-                    context.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-                    context.currentSavedSource=[]()->std::optional<stonks::actorcontext::daycontext::Source>{
-                        const auto saved=CurrentSavedNativeHost();
-                        const auto binding=nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;
-                        if(!saved||!binding)return {};
-                        const auto facts=stonks::hostorigin::detail::FromSaved(*saved);
-                        if(!facts||facts->initial!=*binding)return {};
-                        return stonks::actorcontext::daycontext::Source{*binding,facts->source};
-                    };
+                    context.nativeBuildApproved=NativeBuildApproved;
+                    context.currentSavedSource=CurrentSavedSource<stonks::actorcontext::daycontext::Source>;
                     const auto currentSource=context.currentSavedSource;
                     nativeDayContextFrame=std::make_unique<stonks::actorcontext::daycontext::NativeDayContextFrame>(engine,currentBuild==&builds[0],std::move(context),true);
                     nativeDayContextFamilyEnabled=fs::is_regular_file(gameDirectory/"native-day-context-family.enabled");
                     if(fs::is_regular_file(gameDirectory/"native-day-context-resources.enabled")){
                         stonks::actorcontext::resources::Callbacks snapshot;
-                        snapshot.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-                        snapshot.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
+                        snapshot.nativeBuildApproved=NativeBuildApproved;
+                        snapshot.currentSavedHost=CurrentHostBinding;
                         snapshot.currentSavedSource=currentSource;
                         nativeDayCurrentSnapshot=std::make_unique<stonks::actorcontext::resources::NativeContextResourceSnapshot>(engine,currentBuild==&builds[0],std::move(snapshot),true);
                         nativeFinancialRowsEnabled=fs::is_regular_file(gameDirectory/"native-financial-rows.enabled");
                         stonks::actorcontext::privateresources::Callbacks resources;
-                        resources.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-                        resources.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
+                        resources.nativeBuildApproved=NativeBuildApproved;
+                        resources.currentSavedHost=CurrentHostBinding;
                         resources.currentSavedSource=currentSource;
                         nativeDayCurrentResources=std::make_unique<stonks::actorcontext::privateresources::NativePrivateResourceSet>(engine,currentBuild==&builds[0],std::move(resources),true);
                     }
                 }
                 if(nativeFieldContext&&!nativeFieldContextMigrationEnabled&&fs::is_regular_file(gameDirectory/"native-actor-cells.enabled")){
                     stonks::actorcontext::actorcells::Callbacks cells;
-                    cells.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-                    cells.currentSavedSource=[]()->std::optional<stonks::actorcontext::actorcells::Source>{
-                        const auto saved=CurrentSavedNativeHost();
-                        const auto binding=nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;
-                        if(!saved||!binding)return {};
-                        const auto facts=stonks::hostorigin::detail::FromSaved(*saved);
-                        if(!facts||facts->initial!=*binding)return {};
-                        return stonks::actorcontext::actorcells::Source{*binding,facts->source};
-                    };
+                    cells.nativeBuildApproved=NativeBuildApproved;
+                    cells.currentSavedSource=CurrentSavedSource<stonks::actorcontext::actorcells::Source>;
                     nativeActorCellFrame=std::make_unique<stonks::actorcontext::actorcells::NativeActorCellFrame>(engine,currentBuild==&builds[0],std::move(cells),true);
                 }
                 if(fs::is_regular_file(gameDirectory/"native-context-resources.enabled")){
                     stonks::actorcontext::resources::Callbacks resources;
-                    resources.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-                    resources.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
+                    resources.nativeBuildApproved=NativeBuildApproved;
+                    resources.currentSavedHost=CurrentHostBinding;
                     nativeContextResources=std::make_unique<stonks::actorcontext::resources::NativeContextResourceSnapshot>(engine,currentBuild==&builds[0],std::move(resources),true);
                 }
                 if(nativeContextResources&&fs::is_regular_file(gameDirectory/"native-private-resources.enabled")){
                     stonks::actorcontext::privateresources::Callbacks resources;
-                    resources.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
-                    resources.currentSavedHost=[]{return nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;};
+                    resources.nativeBuildApproved=NativeBuildApproved;
+                    resources.currentSavedHost=CurrentHostBinding;
                     nativePrivateResources=std::make_unique<stonks::actorcontext::privateresources::NativePrivateResourceSet>(engine,currentBuild==&builds[0],std::move(resources),true);
                 }
                 // Fixed disposable namespace AND a deliberate local flag.
                 // Never expose test cash to packets, Meow or normal host forms.
-                nativeBankruptcyFixtureEnabled=(gameDirectory.filename()=="smoke-steam-w13"||gameDirectory.filename()=="smoke-steam-w22"
-                    ||gameDirectory.filename()=="smoke-steam-hostfront")
-                    &&fs::is_regular_file(gameDirectory/"native-bankruptcy-fixture.enabled");
-                nativeBankruptcyFixtureWaitGuest=fs::is_regular_file(gameDirectory/"native-bankruptcy-fixture-wait-guest.enabled");
-                nativeRetiredWorldClockProbeEnabled=gameDirectory.filename()=="smoke-steam-w22"
-                    &&fs::is_regular_file(gameDirectory/"native-retired-world-clock-probe.enabled");
-                nativeParttimeCalendarFixtureEnabled=gameDirectory.filename()=="smoke-steam-w18"&&nativeCalendarObserver
-                    &&fs::is_regular_file(gameDirectory/"native-parttime-calendar-fixture.enabled");
             }
             if(fs::is_regular_file(gameDirectory/"native-client-characters.enabled")){
-                // Owned-world frontends are ordinary clients on both editions.
-                // Keep this local, once-after-trade reproduction confined to
-                // fixed development copies; never arm the hidden world worker.
-                nativeGuestBankruptcyFixtureEnabled=nativeClientDay.enabled
-                    &&(gameDirectory.filename()=="smoke-gog-w22"||gameDirectory.filename()=="smoke-gog-hostfront"
-                        ||gameDirectory.filename()=="smoke-gog-hostpeer"||gameDirectory.filename()=="smoke-steam-hostpeer"
-                        ||gameDirectory.filename()=="smoke-gog-ownerhide"||gameDirectory.filename()=="smoke-steam-ownerhide")
-                    &&fs::is_regular_file(gameDirectory/"native-guest-bankruptcy-fixture.enabled");
-                nativeWorldsaveScenarioEnabled=!nativeWorldWorkerRequested&&nativeClientDay.enabled
-                    &&(gameDirectory.filename()=="smoke-steam-worldsave"||gameDirectory.filename()=="smoke-gog-worldsave"||gameDirectory.filename()=="smoke-steam-worldclient"
-                        ||(gameDirectory.filename()=="smoke-gog-corpsource"
-                            &&fs::is_regular_file(gameDirectory/"native-local-profile-reuse.enabled"))
-                        ||((gameDirectory.filename()=="smoke-gog-estate"||gameDirectory.filename()=="smoke-steam-estate")
-                            &&fs::is_regular_file(gameDirectory/"native-property-market.enabled")))
-                    &&fs::is_regular_file(gameDirectory/"native-worldsave-scenarios.enabled");
                 nativeClientWorld=std::make_unique<stonks::clientworld::NativeClientWorld>(engine,currentBuild==&builds[0],nativeCalendarObserver.get());
                 nativeGuestStockTime=std::make_unique<stonks::gameplay::NativeStockTime>(engine,module,currentBuild==&builds[0],[]{
                     return nativeClientWorld&&nativeClientWorld->GuestBound()&&nativeWorldController>=0
@@ -5583,7 +5399,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
                     load.privateRoot=nativeHostStateRoot;
                     load.nativeRoot=multiplayerProfile->NativeGameRoot();
                     load.checkpointRoot=load.nativeRoot.parent_path().parent_path()/"host-checkpoints";
-                    load.buildApproved=[]{return currentBuild&&!engineReadsDisabled;};
+                    load.buildApproved=NativeBuildApproved;
                     load.calendar=nativeCalendarObserver.get();
                     load.recover=[]{return nativeGameplay&&nativeHostLoad&&nativeGameplay->ResumeSavedHost(engineThread,*nativeHostLoad);};
                     load.bindAfterLoad=BindNativeAfterLoadObserver;
@@ -5687,13 +5503,13 @@ AurieStatus InitializeBridge(AurieModule* module) {
                         if(!latestAuthenticatedGuestWorld||!latestAuthenticatedGuestWorldSource)return {};
                         return stonks::nativecheckpointreconcile::AuthenticatedWorldSnapshot{*latestAuthenticatedGuestWorldSource,latestAuthenticatedGuestWorld->snapshot};
                     };
-                    rejoin.nativeBuildApproved=[]{return currentBuild&&!engineReadsDisabled;};
+                    rejoin.nativeBuildApproved=NativeBuildApproved;
                     rejoin.noGuestFrameApplied=[]{return nativeClientWorld&&!nativeClientWorld->HasAppliedGuestFrame()
                         &&!nativeClientWorld->HasAttemptedGuestWrite()
                         &&!nativeClientWorld->GuestBound()&&!nativeClientWorld->Faulted();};
                     rejoin.selectedNativeLoad=[]{return nativeTitleLoadSelection;};
                     rejoin.launchNativeLoad=[](CInstance* self,std::string_view path,std::string_view slot){return nativeMultiplayerLoadGuard&&nativeMultiplayerLoadGuard->RunTrustedLoadStart(self,path,slot);};
-                    rejoin.beginRepairCheckpoint=[](const auto& c){return BeginNativeClientCheckpoint(c,false,true);};
+                    rejoin.beginRepairCheckpoint=[](const auto& c){return BeginNativeClientCheckpoint(c,true);};
                     rejoin.repairCheckpoint=NativeClientCheckpointRecord;
                     rejoin.tradedCheckpointResumeEnabled=fs::is_regular_file(gameDirectory/"native-client-checkpoint-resume.enabled");
                     rejoin.selectedCheckpoint=[]()->std::optional<stonks::hostopening::Key>{
@@ -5780,8 +5596,6 @@ AurieStatus InitializeBridge(AurieModule* module) {
                             properties.log=Log;
                             nativeClientProperties=std::make_unique<stonks::clientproperties::NativeClientProperties>(engine,module,currentBuild==&builds[0],*nativeSession,std::move(properties));
                         }
-                        nativeGuestParttimeCalendarFixtureEnabled=gameDirectory.filename()=="smoke-steam-w19"
-                            &&fs::is_regular_file(gameDirectory/"native-guest-parttime-calendar-fixture.enabled");
                     }
                 }
                 if(nativeGameplay&&fs::is_regular_file(gameDirectory/"native-client-trades.enabled")){
@@ -5800,7 +5614,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
             nativeWorldSupervisor=std::make_unique<stonks::worldprocess::NativeWorldSupervisor>(engine,*nativeSession,*multiplayerProfile,
                 static_cast<unsigned>(currentBuild-builds+1),parentEnabled,std::move(nativeWorkerEndpoint),[](unsigned index)->std::optional<stonks::worldprocess::Invitation>{
                     const auto ticket=nativeHostLoad&&nativeHostLoad->Ready()?nativeHostLoad->Ticket():(nativeHostCreation?nativeHostCreation->PendingHostCharacter():std::nullopt);
-                    const auto origin=nativeHostOrigin?nativeHostOrigin->CurrentBinding():std::nullopt;
+                    const auto origin=CurrentHostBinding();
                     if(!ticket||!origin||!nativeGameplay||!nativeGameplay->WorldAvailable()||!nativeGameplay->OwnsWorldClock()
                         ||ticket->worldId!=origin->actor.world)return {};
                     const auto source=nativeSession?nativeSession->ReadLocalHostInvitation(index):std::nullopt;if(!source)return {};

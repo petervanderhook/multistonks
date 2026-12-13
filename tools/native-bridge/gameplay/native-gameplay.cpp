@@ -127,86 +127,6 @@ struct NativeGameplay::Impl {
     bool companyCaptureFailed=false,companyRetentionFailed=false,companyPublicationPending=false,splitAwaitingDate=false;std::uint64_t companySourceRetryAt=0;
     bool CompanySourceWaiting()const noexcept{return !companyCaptureFailed&&!companyRetentionFailed
         &&(companyCollecting.has_value()||companyMerger.has_value()||!companySources.empty());}
-    // Disposable native test only: fixed GOG namespace + local flag, no wire
-    // action. Invoke the original bankruptcy confirmation after a real buy.
-    bool companyBankruptcyFixture=false,companyMergerFixture=false,companyFixtureFinished=false;unsigned companyFixtureAttempts=0;
-    std::filesystem::path companyMergerFireFile;bool companyMergerFired=false;std::uint64_t nextMergerFireRead=0;
-    std::optional<onboarding::Date> companyFixtureDay;std::optional<Key> companyFixtureIssuer;
-    void ArmCompanyMergerFixture(CInstance* owner){
-        if(!companyMergerFixture||companyFixtureFinished||companyCaptureFailed||!frame||!custodyStore||!ticket||!OwnedWorld())return;
-        if(!companyMergerFired){const auto now=GetTickCount64();if(now<nextMergerFireRead)return;nextMergerFireRead=now+250;
-            if(!std::filesystem::is_regular_file(companyMergerFireFile)||std::filesystem::is_symlink(companyMergerFireFile)
-                ||(GetFileAttributesW(companyMergerFireFile.c_str())&FILE_ATTRIBUTE_REPARSE_POINT))return;
-            const auto consumed=companyMergerFireFile.wstring()+L".consumed-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(now);
-            Need(MoveFileW(companyMergerFireFile.c_str(),consumed.c_str())!=FALSE);companyMergerFired=true;Say("company_merger_fixture manual_fire_observed=1 requires_two_holders=1");
-        }
-        if(companyFixtureDay&&*companyFixtureDay==frame->date)return;
-        if(companyFixtureAttempts>=4){companyFixtureFinished=true;Say("company_merger_fixture exhausted=1 original_delete_called_by_fixture=0");return;}
-        const auto beforeStage=stage;stage="merger_fixture_select";
-        for(const auto& target:frame->issuers){if(!target.active||!target.generation)continue;
-            const auto issuer=FreshWorldIssuer(ticket->worldId,target.slot,target.generation);
-            if(companyFixtureIssuer&&*companyFixtureIssuer!=issuer)continue;
-            const auto actual=custodyStore->ReadIssuer(ticket->worldId,issuer);if(!actual||!actual->active||!actual->playerOwned)continue;
-            const auto holders=custodyStore->ReadMergerHolders(ticket->worldId,issuer);Need(holders.has_value());if(holders->size()<2)continue;
-            std::vector<const NativeIssuer*> candidates;
-            for(const auto& acquirer:frame->issuers)if(acquirer.active&&acquirer.issued&&acquirer.generation&&acquirer.slot!=target.slot)candidates.push_back(&acquirer);
-            const auto field=NativeUInt(CompanyCell("company_field",target.slot));
-            std::stable_sort(candidates.begin(),candidates.end(),[&](const auto* a,const auto* b){
-                return (NativeUInt(CompanyCell("company_field",a->slot))==field)>(NativeUInt(CompanyCell("company_field",b->slot))==field);});
-            if(companyFixtureAttempts>=candidates.size()){companyFixtureFinished=true;stage=beforeStage;return;}
-            const auto& acquirer=*candidates[companyFixtureAttempts];
-            stage="merger_fixture_controller";RValue ownerId;
-            Need(owner&&clockController&&Aurie::AurieSuccess(engine->GetBuiltin("id",owner,NULL_INDEX,ownerId))&&NativeUInt(ownerId,true)==static_cast<std::uint64_t>(*clockController));
-            stage="merger_fixture_pinned_hook";Need(module&&Aurie::AurieSuccess(Aurie::MmHookExists(module,"StonksMP.GuestCompany.Merger")));
-            const auto pin=guestcompany::detail::Pin(steam,guestcompany::Operation::Merger);
-            auto* entry=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+pin.entry;
-            Need(Aurie::MmGetHookTrampoline(module,"StonksMP.GuestCompany.Merger")!=nullptr);
-            companyFixtureDay=frame->date;companyFixtureIssuer=issuer;++companyFixtureAttempts;
-            if(log)log("gameplay company_merger_fixture armed=1 attempt="+std::to_string(companyFixtureAttempts)+" acquirer="+std::to_string(acquirer.slot)+" target="+std::to_string(target.slot)+" original_delete_called_by_fixture=0 holdings_fabricated=0");
-            // Enter the installed, fully pinned native routine, including its
-            // observer. Undefined option preserves the original native default.
-            // No world/price/quantity setter and no native delete call here.
-            stage="merger_fixture_original_call";RValue output,a(static_cast<double>(acquirer.slot)),t(static_cast<double>(target.slot)),option;RValue* arguments[]{&a,&t,&option};
-            auto& returned=reinterpret_cast<PFUNC_YYGMLScript>(entry)(owner,owner,output,3,arguments);
-            Need(&returned==&output&&output.m_Kind==VALUE_BOOL);
-            if(log)log("gameplay company_merger_fixture original_returned=1 result="+std::to_string(NativePredicate(output))+" original_delete_called_by_fixture=0");
-            stage=beforeStage;return;
-        }stage=beforeStage;
-    }
-    void ArmCompanyBankruptcyFixture(CInstance* owner){if(!companyBankruptcyFixture||companyFixtureFinished||companyCaptureFailed||!frame||!custodyStore||!ticket||!OwnedWorld())return;
-        if(companyFixtureDay&&*companyFixtureDay==frame->date)return;if(companyFixtureAttempts>=4){companyFixtureFinished=true;Say("company_bankruptcy_fixture exhausted=1 original_delete_called_by_fixture=0");return;}
-        const auto beforeStage=stage;stage="company_fixture_select";
-        for(const auto& native:frame->issuers){if(!native.slot||!native.active||!native.generation)continue;const auto issuer=FreshWorldIssuer(ticket->worldId,native.slot,native.generation);
-            if(companyFixtureIssuer&&*companyFixtureIssuer!=issuer)continue;const auto actual=custodyStore->ReadIssuer(ticket->worldId,issuer);if(!actual||!actual->active||!actual->playerOwned)continue;
-            stage="company_fixture_bankrupt_scalar";
-            auto selected=engine->CallBuiltin("variable_global_get",{RValue("bankrupt_dali")});Need(selected.m_Kind==VALUE_REAL||selected.m_Kind==VALUE_INT32||selected.m_Kind==VALUE_INT64);const auto previous=selected.ToDouble();Need(std::isfinite(previous));if(previous!=-1&&previous!=native.slot){stage=beforeStage;return;}
-            stage="company_fixture_reserve_entry";
-            auto reserves=engine->CallBuiltin("variable_global_get",{RValue("company_rezerv")});RValue* cell=nullptr;Need(reserves.m_Kind==VALUE_ARRAY&&Aurie::AurieSuccess(engine->GetArrayEntry(reserves,native.slot,cell))&&cell);
-            Need(cell->m_Kind==VALUE_REAL||cell->m_Kind==VALUE_INT32||cell->m_Kind==VALUE_INT64);const auto before=cell->ToDouble();Need(std::isfinite(before));
-            // This fixed original routine performs its own native decision.
-            // No arbitrary script/name/argument or deletion call is accepted.
-            const auto pin=guestcompany::detail::BankruptcyCaller(steam);auto* entry=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr))+pin.entry;
-            stage="company_fixture_pinned_original";custody::Digest hash{};
-            Need(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,entry,pin.size,hash.data(),static_cast<ULONG>(hash.size()))>=0&&HexDigest(hash)==pin.hash);
-            stage="company_fixture_controller";
-            // Root supplies Self from the actual o_control Step callback. The
-            // SDK room-list lookup is not reliable for this pinned runner.
-            RValue ownerId;Need(owner&&clockController&&Aurie::AurieSuccess(engine->GetBuiltin("id",owner,NULL_INDEX,ownerId))
-                &&NativeUInt(ownerId,true)==static_cast<std::uint64_t>(*clockController));
-            stage="company_fixture_original_trampoline";
-            Need(module&&Aurie::AurieSuccess(Aurie::MmHookExists(module,"StonksMP.GuestCompany.Bankruptcy")));
-            auto* original=Aurie::MmGetHookTrampoline(module,"StonksMP.GuestCompany.Bankruptcy");Need(original&&original!=entry);
-            companyFixtureDay=frame->date;companyFixtureIssuer=issuer;++companyFixtureAttempts;
-            stage="company_fixture_native_inputs";
-            *cell=RValue(-1000000000.0);Set("company_rezerv",reserves);Set("bankrupt_dali",RValue(static_cast<double>(native.slot)));
-            if(log)log("gameplay company_bankruptcy_fixture armed=1 attempt="+std::to_string(companyFixtureAttempts)+" slot="+std::to_string(native.slot)+" generation="+std::to_string(native.generation)+" reserve_before="+Real(before)+" reserve_after=-1000000000 original_bankruptcy_confirmation_invoked=1 original_delete_called_by_fixture=0 financial_receipt_fabricated=0");
-            // Native option1 is the original confirmation/forced-bankruptcy
-            // branch. Option0 may restructure a healthy-hype company instead.
-            stage="company_fixture_original_call";RValue output,confirmation(1.0);RValue* arguments[]{&confirmation};
-            auto& returned=reinterpret_cast<PFUNC_YYGMLScript>(original)(owner,owner,output,1,arguments);
-            Need(&returned==&output&&output.m_Kind==VALUE_UNDEFINED);stage=beforeStage;return;
-        }stage=beforeStage;
-    }
     std::string CompanySourceColumns(unsigned slot){std::string out="[";bool comma=false;
         for(const char* name:{"company_name","company_field","company_price","company_stockprice","company_number_a","company_liq","company_profit","company_hype"}){
             auto array=engine->CallBuiltin("variable_global_get",{RValue(name)});std::size_t count=0;Need(array.m_Kind==VALUE_ARRAY&&Aurie::AurieSuccess(engine->GetArraySize(array,count))&&count<=4096&&slot<count);
@@ -994,13 +914,6 @@ NativeGameplay::NativeGameplay(YYTK::YYTKInterface* engine,Aurie::AurieModule* m
     s.propertyMarketAllowed=std::filesystem::is_regular_file(settings/"native-property-market.enabled");
     s.perkProbeAllowed=std::filesystem::is_regular_file(settings/"native-perk-draft-probe.enabled");
     s.nativeClientOwnedAllowed=std::filesystem::is_regular_file(settings/"native-client-characters.enabled");
-    s.companyBankruptcyFixture=!steam&&settings.filename()=="smoke-gog-corpforce"
-        &&std::filesystem::is_regular_file(settings/"native-company-bankruptcy-fixture.enabled");
-    const auto mergerMarker=settings/"native-company-merger-fixture.enabled";
-    s.companyMergerFixture=!steam&&settings.filename()=="smoke-gog-corpforce"&&!s.companyBankruptcyFixture
-        &&std::filesystem::is_regular_file(mergerMarker)&&!std::filesystem::is_symlink(mergerMarker)
-        &&!(GetFileAttributesW(mergerMarker.c_str())&FILE_ATTRIBUTE_REPARSE_POINT);
-    s.companyMergerFireFile=settings/"native-company-merger-fire.enabled";
     Need(engine&&module&&session&&quote);s.stockTime=std::make_unique<NativeStockTime>(engine,module,steam,[this]{return impl_->OwnedWorld();});
     s.amyTime=std::make_unique<NativeAmyTime>(engine,module,steam,[this]{return impl_->OwnedWorld();});
     Need(session->SetApplicationHandlers([this](const auto& c){try{return impl_->Bootstrap(c);}catch(...){game::ActorBootstrap out;out.phase=game::ActorBootstrapPhase::Unavailable;return out;}},[this](const auto& c,std::string_view bytes)->std::optional<std::string>{try{return impl_->Action(c,bytes);}catch(...){return Error("action_rejected");}}));
@@ -1021,9 +934,6 @@ void NativeGameplay::Tick(DWORD thread,const std::optional<creation::Record>& ti
         // commit its retained disposition before publishing the changed market.
         if(s.companyPublicationPending||GetTickCount64()>=s.nextRead){s.nextRead=GetTickCount64()+100;if(!s.Sync()&&!s.splitAwaitingDate&&!s.CompanySourceWaiting()&&!s.ControllerInactiveDuringOwnedUi())s.Suspend();}if(s.propertyMarketAllowed&&GetTickCount64()>=s.nextPropertyRead){s.nextPropertyRead=GetTickCount64()+1000;s.RefreshProperties();}s.ProbeCapturedPerks();s.session->AllowWorldPublication(s.configured&&!s.failed&&!s.companyPublicationPending&&!s.CompanySourceWaiting());
     }catch(...){s.Suspend();}}
-void NativeGameplay::RunLocalCompanyFixture(DWORD thread,CInstance* actualController)noexcept{auto& s=*impl_;
-    if((!s.companyBankruptcyFixture&&!s.companyMergerFixture)||!s.configured||s.failed||!thread||thread!=s.thread||thread!=GetCurrentThreadId()||!s.session->Hosting())return;
-    try{if(s.companyMergerFixture)s.ArmCompanyMergerFixture(actualController);else s.ArmCompanyBankruptcyFixture(actualController);}catch(...){s.Suspend();}}
 bool NativeGameplay::Active()const noexcept{try{impl_->CheckClock();return impl_->stockProtectionRequired&&impl_->OwnedWorld();}catch(...){return impl_->clockController.has_value();}}
 bool NativeGameplay::WorldAvailable()const noexcept{return impl_->configured&&!impl_->failed;}
 bool NativeGameplay::ResumeSavedHost(DWORD thread,hostload::NativeHostLoad& owner){auto& s=*impl_;try{
@@ -1156,7 +1066,6 @@ bool NativeGameplay::ObserveNativeCompanyDelete(CInstance* self,CInstance* other
         &&NativeUInt(s.CompanyCell("company_stockprice",c.slot))==0&&NativeUInt(s.CompanyCell("company_liq",c.slot))==1);
         const auto encoded=companyclosure::Encode(*c.bankruptcy);Need(!encoded.empty());c.data+=",\"bankruptcyFact\":"+Json(encoded);}
     c.data+='}';Need(c.data.size()<=4096);
-    if(s.companyFixtureIssuer&&c.issuer==*s.companyFixtureIssuer)s.companyFixtureFinished=true;
     if(s.companyMerger){
         // Deletion's normal return is not the enclosing merger's normal
         // return. Retain nothing as a completed merger until both finish.

@@ -178,7 +178,6 @@ struct NativeClientTrades::Impl {
     const char* closureStage="idle";bool closureMutationStarted=false,closureSharesReturned=false,closureDeleteReturned=false;
     void LogClosureFailure(){if(callbacks.log)callbacks.log(std::string("native_company_closure failed=1 replay_forbidden=1 stage=")+closureStage
         +" mutation_started="+std::to_string(closureMutationStarted)+" shares_returned="+std::to_string(closureSharesReturned)+" delete_returned="+std::to_string(closureDeleteReturned));}
-    bool unownedFixtureChecked=false,unownedFixtureEnabled=false,unownedFixtureAttempted=false;
     static std::string KeyHex(const auto& key){constexpr char h[]="0123456789abcdef";std::string out;for(auto b:key){out+=h[b>>4];out+=h[b&15];}return out;}
     void ClosureNeed(bool yes){if(!yes)throw 1;}
     bool ClosureBusy()const noexcept{return closing.has_value()||closureFault;}
@@ -194,26 +193,9 @@ struct NativeClientTrades::Impl {
         if(value.empty())return prefix;ClosureNeed(value.starts_with(prefix)&&value.size()<=prefix.size()+4096*65&&(value.size()-prefix.size())%65==0);
         for(auto i=prefix.size();i<value.size();i+=65){for(unsigned j=0;j<64;++j)ClosureNeed((value[i+j]>='0'&&value[i+j]<='9')||(value[i+j]>='a'&&value[i+j]<='f'));ClosureNeed(value[i+64]==';');}return value;
     }
-    void ReplayUnownedViewFixture(std::optional<clientworld::Snapshot>& previous,const clientworld::Snapshot& incoming){
-        if(!unownedFixtureChecked){unownedFixtureChecked=true;std::array<wchar_t,1024> image{};const auto size=GetModuleFileNameW(nullptr,image.data(),static_cast<DWORD>(image.size()));
-            if(!steam&&size&&size<image.size()){const auto root=std::filesystem::path(std::wstring(image.data(),size)).parent_path();
-                const auto attributes=GetFileAttributesW((root/L"native-unowned-merger-view-fixture.enabled").c_str());
-                unownedFixtureEnabled=root.filename()==L"smoke-gog-hostpeer"&&attributes!=INVALID_FILE_ATTRIBUTES&&!(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));}}
-        if(!unownedFixtureEnabled||unownedFixtureAttempted||!previous||!character||!TradeQuiet()||CheckpointBusy())return;
-        const auto current=std::find_if(incoming.companies.begin(),incoming.companies.end(),[](const auto& c){return c.slot==2;});
-        const auto old=std::find_if(previous->companies.begin(),previous->companies.end(),[](const auto& c){return c.slot==2;});
-        if(current==incoming.companies.end()||old==previous->companies.end()||current->generation!=2||current->liquidation==1||current->name.empty()||current->name=="Mirubisi")return;
-        for(const char* name:{"company_ac","company_short","company_short_borrowed","company_pending_shares","company_pending_own"})if(ClosureNumber(ClosureCell(name,2))!=0)return;
-        // Fixed isolated regression for the retained native Mirubisi merger:
-        // alter ONE DETACHED previous-view row only. Authenticated incoming
-        // packets, actual globals, clock, money and holdings remain untouched.
-        old->generation=1;old->name="Mirubisi";old->liquidation=0;unownedFixtureAttempted=true;
-        if(callbacks.log)callbacks.log("native_unowned_merger_view_fixture stale_local_view=1 slot=2 canonical_packets_modified=0 native_financial_writes=0");
-    }
     bool PrepareClosures(const clientworld::Snapshot& incoming){if(closureFault)return false;if(closing)return false;
-        auto previous=callbacks.currentWorld?callbacks.currentWorld():std::nullopt;
+        const auto previous=callbacks.currentWorld?callbacks.currentWorld():std::nullopt;
         if(!previous)return true;ClosureNeed(incoming.world==previous->world&&incoming.session==previous->session);
-        ReplayUnownedViewFixture(previous,incoming);
         for(const auto& before:previous->companies){if(before.liquidation==1||before.name.empty()||!before.generation)continue;
             const auto now=std::find_if(incoming.companies.begin(),incoming.companies.end(),[&](const auto& c){return c.slot==before.slot;});
             if(now!=incoming.companies.end()&&now->generation==before.generation&&now->liquidation!=1&&!now->name.empty())continue;
