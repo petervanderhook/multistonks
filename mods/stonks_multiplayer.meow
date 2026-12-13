@@ -4701,6 +4701,10 @@ native_question_owns_input = fun () {
 }
 
 multiplayer_toolbar_visible = fun () {
+  -- The newspaper (tab 31) owns the footer, including its issue and page
+  -- controls. Its arrows overlap the Exchange and Profile hit boxes.
+  if (variable_global_exists("vybrano") and (global.vybrano == 31
+      or (global.vybrano == 0 and multiplayer.world_step_tab == 31))) { return false }
   -- Bar Blackjack can run in RoomMain. Leave its chips and actions to the game.
   if (native_question_owns_input() or instance_number(asset_get_index("o_blackjack")) > 0) {
     return false
