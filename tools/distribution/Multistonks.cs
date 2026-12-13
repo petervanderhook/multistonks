@@ -123,7 +123,7 @@ public static class App {
   Need(!String.Equals(root,source,StringComparison.OrdinalIgnoreCase)&&!Under(root,source)&&!Under(source,root),"Keep the multiplayer installation separate from the original game."); OrdinaryAncestors(source); OrdinaryAncestors(root);
   Need(!File.Exists(StatePath(root)),"This destination already has a multiplayer installation. Launch it or choose a new folder."); Idle(root);
   Need(!File.Exists(Path.Combine(root,"incomplete-installation.json")),"An interrupted setup is preserved here. Remove that partial installation first, or choose a new folder.");
-  var package=Payload(PackageRoot); var dll=Path.Combine(PackageRoot,"payload","StonksMultiplayer.dll"); Need(Probe(dll,Path.Combine(source,"STONKS-9800.exe"))==(edition=="Steam"?1:2),"Unsupported or changed game files. This build supports Steam 0.11.0.4 and GOG 0.11.0.3.");
+  var package=Payload(PackageRoot); var dll=Path.Combine(PackageRoot,"payload","StonksMultiplayer.dll"); Need(Probe(dll,Path.Combine(source,"STONKS-9800.exe"))==(edition=="Steam"?1:2),"Unsupported or changed game files. This build supports Steam 0.11.0.5 and GOG 0.11.0.5.");
   var originalExe=Hash(Path.Combine(source,"STONKS-9800.exe")); var originalData=Hash(Path.Combine(source,"data.win")); var state=new InstallState {edition=edition,originalDirectory=source,originalExecutableSha256=originalExe,originalDataSha256=originalData};
   var archive=Directory.Exists(root)?Directory.GetFiles(root,"uninstalled-*.json").OrderByDescending(Path.GetFileName,StringComparer.Ordinal).FirstOrDefault():null;
   InstallState previous=null;
@@ -286,7 +286,7 @@ public static class App {
  static void Result(Dictionary<string,string> args,object value) { if(args.ContainsKey("--result")) WriteNew(Path.GetFullPath(args["--result"]),Json.Serialize(value)); }
  [STAThread] public static int Main(string[] argv) {
   Dictionary<string,string> args=null; try {
-   args=Arguments(argv); var root=Full(args.ContainsKey("--root")?args["--root"]:(File.Exists(StatePath(PackageRoot))?PackageRoot:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks")));
+   args=Arguments(argv); var root=Full(args.ContainsKey("--root")?args["--root"]:(File.Exists(StatePath(PackageRoot))?PackageRoot:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-01105")));
    if(args.ContainsKey("--install")) { var state=Install(args["--game"],root,args["--edition"]); Result(args,new {ok=true,root=root,edition=state.edition,originalsUnchanged=true}); return 0; }
    if(args.ContainsKey("--update")) { Update(root); Result(args,new {ok=true,savesPreserved=true}); return 0; }
    if(args.ContainsKey("--uninstall")) { Uninstall(root); Result(args,new {ok=true,savesPreserved=true}); return 0; }
@@ -304,10 +304,10 @@ public static class App {
    this.root=root; Text="Multistonks — friend-test build"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
    Controls.Add(new Label {Text="Multistonks",Left=18,Top=16,Width=560,Height=35,Font=new System.Drawing.Font("Segoe UI",16)});
    if(!File.Exists(StatePath(root))) {
-    Controls.Add(new Label {Text="Choose your installed STONKS-9800. Setup makes a separate multiplayer copy.",Left=18,Top=62,Width=575,Height=35}); edition.Items.AddRange(new object[]{"Steam","GOG"}); edition.SelectedIndex=0; edition.DropDownStyle=ComboBoxStyle.DropDownList; edition.SetBounds(18,110,100,28); Controls.Add(edition);
+    Controls.Add(new Label {Text="Choose your installed STONKS-9800. Setup creates a separate 0.11.0.5 multiplayer copy.",Left=18,Top=62,Width=575,Height=35}); edition.Items.AddRange(new object[]{"Steam","GOG"}); edition.SelectedIndex=0; edition.DropDownStyle=ComboBoxStyle.DropDownList; edition.SetBounds(18,110,100,28); Controls.Add(edition);
     source.SetBounds(18,153,475,28); source.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"); Controls.Add(source);
     ButtonAt("Browse…",500,150,90,()=>{using(var picker=new FolderBrowserDialog()) if(picker.ShowDialog(this)==DialogResult.OK) source.Text=picker.SelectedPath;});
-    Controls.Add(new Label {Text="Steam 0.11.0.4 / GOG 0.11.0.3\nYour original installation and singleplayer saves stay untouched.",Left=18,Top=200,Width=570,Height=55});
+    Controls.Add(new Label {Text="Steam 0.11.0.5 / GOG 0.11.0.5\nYour original installation and singleplayer saves stay untouched.",Left=18,Top=200,Width=570,Height=55});
     ButtonAt("Install multiplayer",18,270,180,()=>{UseWaitCursor=true;try {Install(source.Text,root,(string)edition.SelectedItem);MessageBox.Show(this,"Installed. Open Multistonks.exe in:\n"+root,"Multistonks");Close();}finally{UseWaitCursor=false;}});
    } else if(!String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) {
     var version=Payload(PackageRoot).version;

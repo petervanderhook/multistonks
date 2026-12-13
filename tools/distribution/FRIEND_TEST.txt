@@ -1,6 +1,6 @@
 MULTISTONKS - PRIVATE DEVELOPMENT BUILD
 
-Supports Windows x64, Steam 0.11.0.4 and GOG 0.11.0.3.
+Supports Windows x64, Steam 0.11.0.5 and GOG 0.11.0.5.
 This is an installation test package, not a completed multiplayer release.
 
 Open Multistonks.exe and choose your own installed STONKS-9800 folder.
@@ -9,7 +9,11 @@ assets to a separate multiplayer folder, and patches only that copy.
 Your original game installation and singleplayer saves stay untouched.
 No administrator installation or system-wide environment changes are needed.
 
-To update an existing installation, close the game and installed launcher.
+Setup uses %LOCALAPPDATA%\MultiStonks-01105. Earlier builds keep their
+own installations and saves. Start a new world for this version.
+Both players need the 0.11.0.5 game and the same mod build.
+
+To update a 0.11.0.5 installation, close the game and installed launcher.
 Extract the new package in a separate folder, run its Multistonks.exe and
 choose Update multiplayer. Reopen the installed launcher to play. If the
 update stops partway through, rerun it from the same extracted package.

@@ -1,4 +1,4 @@
--- Multiplayer development mod for Steam 0.11.0.4 and GOG 0.11.0.3.
+-- Multiplayer development mod for Steam 0.11.0.5 and GOG 0.11.0.5.
 native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
 -- A local click is valid only for this loaded mod instance.

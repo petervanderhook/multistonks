@@ -1,9 +1,9 @@
 # Windows installer and build instructions
 
-## Friend test 205
+## Friend test 207
 
-Download `MultiStonks-friend-test-205-win-x64.zip` from the
-[GitHub prerelease](https://github.com/petervanderhook/multistonks/releases/tag/friend-test-205).
+Use `MultiStonks-friend-test-207-win-x64.zip` with Steam or GOG 0.11.0.5.
+The default folder is `%LOCALAPPDATA%\MultiStonks-01105`. Earlier installs and their worlds remain separate.
 Extract the whole archive before running `Multistonks.exe`. Read
 `FRIEND_TEST.txt` for setup and LAN play. Both players need the same build.
 
@@ -22,8 +22,19 @@ Expand-Archive "$d/yytk-d5cc007.zip" "$d/sdk"
 cmake -E chdir $d cmake -E tar xjf mbedtls-4.1.2.tar.bz2
 cmake -S "$d/mbedtls-4.1.2" -B "$d/mbedtls-build" -G "Visual Studio 17 2022" -A x64 -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DGEN_FILES=OFF -DMBEDTLS_FATAL_WARNINGS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
 cmake --build "$d/mbedtls-build" --config Release --parallel 4
-./tools/native-bridge/build.ps1
+./tools/native-bridge/build.ps1 -CheckCompatibility
 ```
+
+To check the native clock, save callbacks, daily processing and UI addresses,
+run the following with Node.js against both original games.
+
+```powershell
+node tools/native-bridge/compatibility/check-01105.cjs 'C:\path\to\SteamGame' 'C:\path\to\GogGame'
+```
+
+The older experimental constructor probe and its compiled-static catalog still
+target earlier builds. Keep that developer-only probe disabled on 0.11.0.5.
+The friend build uses the native character picker.
 
 The installer uses unmodified x64 binaries from
 [Aurie v2.0.2](https://github.com/AurieFramework/Aurie/releases/tag/v2.0.2)
@@ -35,7 +46,7 @@ digests. The YYToolkit runtime revision is 86c133d and the compile-time SDK
 revision is d5cc007. The dependency archives include their upstream build files.
 
 ```powershell
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-205 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-test -Version friend-test-207 -Release
 ```
 
 The release option removes the local checkout prefix from source filenames

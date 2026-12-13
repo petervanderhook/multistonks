@@ -71,9 +71,9 @@ Copy-Item -LiteralPath (Join-Path $repo 'tools\native-bridge\vendor\YYToolkit-LI
 Copy-Item -LiteralPath (Join-Path $native 'deps\mbedtls-4.1.2\LICENSE') -Destination (Join-Path $output 'licenses\MbedTLS.txt')
 [IO.File]::WriteAllText((Join-Path $output 'SOURCE.txt'),@'
 Multistonks Windows development build
-The repository tag matching the version in package.json provides the mod
-source and build instructions. See tools/distribution/README.md and the
-matching dependency sources attached to the GitHub release.
+Build instructions are in tools/distribution/README.md. For published
+builds, use the tag matching package.json and the dependency sources
+attached to that release. Local builds may precede publication.
 https://github.com/petervanderhook/multistonks/releases
 No original game files, saves, identities or invitations are included.
 

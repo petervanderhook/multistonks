@@ -2,13 +2,16 @@
 
 A multiplayer mod for STONKS-9800 on Windows. Currently in development.
 
-**[Download the Windows installer ZIP](https://github.com/petervanderhook/multistonks/releases/download/friend-test-205/MultiStonks-friend-test-205-win-x64.zip)** · [Setup and build instructions](tools/distribution/README.md)
+[Setup and build instructions](tools/distribution/README.md)
 
-Friend test 205 is a prerelease. Extract the full ZIP, run `Multistonks.exe`,
+Friend test 207 targets game version 0.11.0.5. The older [205 release](https://github.com/petervanderhook/multistonks/releases/tag/friend-test-205) requires Steam 0.11.0.4 or GOG 0.11.0.3.
+Build 207 installs separately in `%LOCALAPPDATA%\MultiStonks-01105` and starts with fresh worlds.
+
+Extract the full ZIP, run `Multistonks.exe`,
 and select your supported game installation. Keep the same build on all PCs.
 Real two-PC and internet play still need verification.
 
-Targets Steam 0.11.0.4 and GOG 0.11.0.3. The development build includes Host/Join,
+Targets Steam 0.11.0.5 and GOG 0.11.0.5. The development build includes Host/Join,
 authenticated encrypted direct-IP sessions, native character/perk selection,
 shared clock and market snapshots, and initial trade and character persistence.
 
