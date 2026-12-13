@@ -2849,6 +2849,7 @@ market_mail = fun (story) {
   }
   array_push(multiplayer.notices, notice)
   multiplayer.news_sequence = notice.id
+  mail_focus_arrival(notice)
   news_insert_history(notice)
   multiplayer.news_dirty = true
 }
@@ -3106,7 +3107,7 @@ replace_host_information_notices = fun () {
         decline: decline,
         answer_bind: answer_bind,
         state: "pending",
-        game_timed: timed, expires: starts + duration
+        game_timed: timed, expires: starts + duration, minimum_until: get_timer() + 15000000
       }
       if (variable_struct_exists(candidate, "house_terms") and !is_undefined(candidate.house_terms)) {
         notice.house_terms = candidate.house_terms
@@ -3143,6 +3144,7 @@ replace_host_information_notices = fun () {
         array_push(multiplayer.notices, notice)
       }
       multiplayer.news_sequence = notice.id
+      mail_focus_arrival(notice)
       news_insert_history(notice)
       multiplayer.news_dirty = true
       -- Follow the phone handler's actual new question, even when it is
@@ -3423,8 +3425,17 @@ news_game_seconds = fun () {
   return multiplayer.mail_seconds
 }
 
+-- A fast calendar cannot run out a live decision before the reader has
+-- 15 real seconds. Native eligibility checks still run at answer time.
+news_grace_seconds = fun (notice) {
+  if (!variable_struct_exists(notice, "minimum_until") or is_undefined(notice.minimum_until)
+      or news_game_seconds() < notice.expires) { return 0 }
+  return max(0, ceil((notice.minimum_until - get_timer()) / 1000000))
+}
+
 news_now = fun (notice) {
   if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
+    if (news_grace_seconds(notice) > 0) { return notice.expires - 1 }
     return news_game_seconds()
   }
   return get_timer()
@@ -3567,6 +3578,23 @@ filtered_news = fun () {
     index -= 1
   }
   return items
+}
+
+-- Only live delivery can fill an empty reader. A folder change can also
+-- clear the selection for one frame, so check its rows before inserting.
+mail_focus_arrival = fun (notice) {
+  if (!multiplayer.events_open or multiplayer.irc_open or multiplayer.players_open
+      or multiplayer.decisions_open or multiplayer.forum_open or is_undefined(multiplayer.mail_start)
+      or !is_undefined(multiplayer.events_selected) or multiplayer.events_category == "Expired"
+      or !news_pending(notice)) { return }
+  if (!is_undefined(multiplayer.call_follow) and get_timer() <= multiplayer.call_follow.until_time) { return }
+  if (array_length(filtered_news()) > 0) { return }
+  if (!news_matches_category(notice, multiplayer.events_category)) {
+    multiplayer.events_category = "All"
+    multiplayer.folder_start = 0
+  }
+  multiplayer.events_selected = notice
+  multiplayer.mail_start = undefined
 }
 
 mail_open_inbox = fun () {
@@ -4320,7 +4348,7 @@ news_archive_data = fun () {
     index += 1
   }
   journey_sample()
-  return { schema: 1, sequence: multiplayer.news_sequence, news_archive: records, journey: journey_live(),
+  return { schema: 1, sequence: multiplayer.news_sequence, news_archive: records, journey: journey_live(), winnings: forum_winnings(),
       market_day: multiplayer.market_day, market_delivered: multiplayer.market_delivered }
 }
 
@@ -4990,6 +5018,68 @@ draw_medal = fun (x, y, place) {
   draw_line(x + 2, y + 5, x + 3, y + 5)
 }
 
+-- Each Forum row uses one original pixel icon. Rows are ordered gold,
+-- silver, bronze within each board. The palette is shared across ranks.
+forum_icons = fun () {
+  return [
+    -- Mansion, house, trailer
+    [".......##.......", "......#yy#......", "..####rrrr####..", ".#rrrrrrrrrrrr#.", "################", "#wwww#wwww#wwww#", "#wbbw#wyyw#wbbw#", "#wbbw#wwww#wbbw#", "######rrrr######", "#wbbw#wwww#wbbw#", "#wbbw#w##w#wbbw#", "#wwwww#yy#wwwww#", "################"],
+    [".......##.....##","......#rr#....##",".....#rrrr#####.","....#rrrrrr#rr#.","...#rrrrrrrr#r#.","..##############","...#wwwwwwwwww#.","...#wbbww###ww#.","...#wbbww#r#ww#.","...#wwwww#y#ww#.","...#wwwww#r#ww#.","...############."],
+    [".#############..","#wwwwwwwwwwwww#.","#w####ww####ww#.","#w#bb#ww#bb#ww#.","#w####ww#ww#ww#.","#bbbbbbb#wy#bb#.","#wwwwwww#ww#ww##","################","..###......###..","..#w#......#w#..","..###......###.."],
+    -- Limousine, sports coupe, compact
+    ["...#########....","..#bw#bb#bbw#...",".#bbb#bb#bbbb##.","################","#rw###########y#","#ww##########ww#","################","..###......###..","..#s#......#s#..","..###......###.."],
+    ["......#####.....","....##bbw#b#....","...#bbbb#bbb##..",".##rrrrrrrrrrr#.","#wrrrrrrr####rr#","#y##rrrrrrrr##r#","################","..#s#......#s#..","..###......###.."],
+    ["....#######.....","...#bww#bww#....","..#bbbb#bbbb#...","..#bbbb#bbbb##..","..#ggggggggggg#.","..#rgggggggggw#.","..#g##ggggg##g#.","..#############.","....#s#....#s#..","....###....###.."],
+    -- Ornate landscape, portrait, sketch
+    ["##.##########.##","#y#yyyyyyyyyy#y#",".#y##########y#.","#yy#bbbbbbyy#yy#","#yy#bbwbbbyy#yy#","#yy#bwwwbbbb#yy#","#yy#ggggbbgg#yy#","#yy#gggggggg#yy#",".#y##########y#.","#y#yyyyyyyyyy#y#","##.##########.##"],
+    ["..############..","..#rrrrrrrrrr#..","..#r########r#..","..#r#ww##ww#r#..","..#r#w####w#r#..","..#r#w#yy#w#r#..","..#r#wwyyww#r#..","..#r#wbbbbw#r#..","..#r#bbbbbb#r#..","..#r########r#..","..#rrrrrrrrrr#..","..############.."],
+    ["...########.....","...#wwwwww##....","...#wwwwww#w#...","...#wwwwww####..","...#wwwww#www#..","...#wwww#w#ww#..","...#www#www#w#..","...#ww#wwwww##..","...#w#########..","...#wwwwwwwww#..","...###########.."],
+    -- Bundle of banknotes, single note, coins
+    ["..##############","..#ggggwwgggggg#","..#gwggwwggggwg#","..#ggggwwgggggg#","..##############",".#wwwwwyywwwww#.",".##############.","#wwwwwyywwwww#..","##############..","#wwwwwyywwwww#..","##############.."],
+    ["################","#gggggggggggggg#","#gwwggg##gggwwg#","#gwggg#yy#gggwg#","#ggggg#yy#ggggg#","#gwgggg##ggggwg#","#gwwggggggggwwg#","#gggggggggggggg#","################"],
+    ["..######........",".#wwyyyy#.......",".#yyyyyy#.......","..######..####..",".#yyyyyy##wyyy#.","..#######yyyyyy#",".#yyyyyy#yyyyyy#","..#######yyyyyy#",".#yyyyyy##yyyy#.","..######..####.."],
+    -- Crown, diamond, gold bar
+    [".......##.......","#.....#yy#.....#","##.....##.....##","#y#...#yy#...#y#","#yy#.#yyyy#.#yy#","#yyy#yywwyy#yyy#",".#yyyyyrryyyyy#.",".#yybyyrryybyy#.",".#yyyyyyyyyyyy#.","..############..","..#ywywywywyw#..","..############.."],
+    ["...##########...","..#ww#bbbb#ww#..",".#ww#bbbbbb#ww#.","################",".#bb#wwwwww#bb#.","..#bb#wwww#bb#..","...#b#wwwb#b#...","....#b#ww#b#....",".....##wb##.....","......#bb#......",".......##......."],
+    ["....##########..","...#wwwwwwww#w#.","..#wwyyyyyy#yy#.",".##########yyy#.",".#yyyyyyyy#yyy#.","#yywwyyyyy#yy#..","#yyyyyyyyyy##...","############...."],
+    -- Slot machine, playing cards, die
+    ["..###########...","..#ryyyyyyyr#..#","..#rrrrrrrrr#..#","..###########..#","..#www#www#w####","..#rww#rww#r#..#","..#wrw#wrw#w####","..#www#www#w#...","..###########...","..#yyyyyyyyy#...","..###wwwww###...",".#############.."],
+    ["..########......","..#wwwwww#......","..#wrwwww#####..","..#www#wwwwww#..","..#www#ww##ww#..","..#www#w####w#..","..#www#ww##ww#..","..#####wwwwww#..","......#wwww#w#..","......########.."],
+    ["....########....","...#wwwwwwww#...","...#wrwwwwrw#...","...#wwwwwwww#...","...#wwwrrwww#...","...#wwwrrwww#...","...#wwwwwwww#...","...#wrwwwwrw#...","...#wwwwwwww#...","....########...."],
+    -- Arcade cabinet, joystick, capsule
+    ["..############..","..#ryryryryry#..","..############..","..#b########b#..","..#b#wwbbww#b#..","..#b#bbwwbb#b#..","..#b########b#..",".##rrrrrrrrrr##.","#yy##yyyyggggy#.","###############.","..#bbbbbbbbbb#..","..#bbb####bbb#..","..############.."],
+    ["......###.......",".....#wrr#......",".....#rrr#......","......###.......",".......#........",".......#...##...","...########rr#..","..#bbbbbbbbbb#..",".##############.",".#ssssssssssss#.",".##############."],
+    ["......####......","....##rrrr##....","...#rwrrrrrr#...","...#rrrrrrrr#...","..############..","..#ssssssssss#..","..############..","...#wwwwwwww#...","...#wwwwwwww#...","....##wwww##....","......####......"]
+  ]
+}
+
+draw_forum_icon = fun (x, y, board, rank) {
+  if (is_undefined(multiplayer.forum_icons)) {
+    multiplayer.forum_icons = forum_icons()
+    multiplayer.forum_colors = [make_color_rgb(24, 24, 47), 16777215, make_color_rgb(249, 195, 46),
+        make_color_rgb(209, 52, 49), make_color_rgb(71, 164, 232), make_color_rgb(26, 151, 85), make_color_rgb(174, 192, 205)]
+  }
+  let rows = multiplayer.forum_icons[(board - 1) * 3 + rank - 1]
+  let top = y + floor((18 - array_length(rows)) / 2)
+  let i = 0
+  while (i < array_length(rows)) {
+    let row = rows[i]
+    let start = 1
+    while (start <= string_length(row)) {
+      let pixel = string_char_at(row, start)
+      let stop = start + 1
+      while (stop <= string_length(row) and string_char_at(row, stop) == pixel) { stop += 1 }
+      let color = string_pos(pixel, "#wyrbgs")
+      if (color > 0) {
+        draw_set_color(multiplayer.forum_colors[color - 1])
+        mail_rectangle(x + start - 1, top + i, x + stop - 2, top + i, false)
+      }
+      start = stop
+    }
+    i += 1
+  }
+}
+
 forum_reset = fun () {
   multiplayer.leaders = []
   multiplayer.focus_slot = 0
@@ -5000,7 +5090,7 @@ forum_reset = fun () {
 forum_click = fun (x, y) {
   if (x < 19 or x >= 494) { return }
   if (y >= 65 and y <= 79) {
-    let board = 1 + floor((x - 19) / 95)
+    let board = 1 + floor((x - 19) / 68)
     if (multiplayer.board == board) { return }
     multiplayer.board = board
     forum_reset()
@@ -5108,15 +5198,15 @@ forum_plot = fun (ox, oy, blue, ink) {
 
 draw_forum = fun (ox, oy, blue, ink) {
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 17)
-  let titles = ["Real estate", "Cars", "Art", "Cash", "Net worth"]
+  let titles = ["Property", "Cars", "Art", "Cash", "Net worth", "Gambling", "Arcade"]
   let i = 0
-  while (i < 5) {
-    let left = ox + 19 + 95 * i
-    mail_button(left, oy + 65, left + 93, oy + 79, titles[i], multiplayer.board == i + 1, blue, ink)
+  while (i < array_length(titles)) {
+    let left = ox + 19 + 68 * i
+    mail_button(left, oy + 65, left + 66, oy + 79, titles[i], multiplayer.board == i + 1, blue, ink)
     i += 1
   }
   let worth = multiplayer.board == 5
-  let units = [" properties", " cars", " artworks"]
+  let units = ["", " cars", " artworks", "", "", "", " collectibles"]
   i = 0
   while (i < array_length(multiplayer.leaders)) {
     let leader = multiplayer.leaders[i]
@@ -5129,18 +5219,22 @@ draw_forum = fun (ox, oy, blue, ink) {
     mail_rectangle(ox + 19, top, ox + 492, top + 17, false)
     let y = mail_text_y(top, top + 17)
     draw_medal(mail_x(ox + 24), y, i + 1)
+    draw_forum_icon(ox + 38, top, multiplayer.board, i + 1)
     draw_set_color(ink)
     if (selected) { draw_set_color(16777215) }
     let label = player_yen(leader.count)
-    if (multiplayer.board <= 3) { label = string(leader.count) + units[multiplayer.board - 1] }
+    if (units[multiplayer.board - 1] != "") { label = string(leader.count) + units[multiplayer.board - 1] }
     let amount_x = mail_x(ox + 484) - string_width(label)
-    draw_text(mail_x(ox + 45), y, mail_fit(leader.name, amount_x - mail_x(ox + 52)))
+    draw_text(mail_x(ox + 61), y, mail_fit(leader.name, amount_x - mail_x(ox + 68)))
     draw_text(amount_x, y, label)
     i += 1
   }
   if (worth) { forum_plot(ox, oy, blue, ink) }
   draw_set_color(ink)
   let note = "Top 3 online / Includes starter items"
+  if (multiplayer.board == 1) { note = "Top 3 online / Property value including your starting home" }
+  if (multiplayer.board == 6) { note = "Top 3 online / Total winnings this character" }
+  if (multiplayer.board == 7) { note = "Top 3 online / Unique arcade collectibles" }
   if (multiplayer.board == 4) { note = "Top 3 online / Cash on hand" }
   if (worth) { note = "Select a player to view their net worth history." }
   if (i == 0) { note = "No rankings yet." }
@@ -5354,6 +5448,7 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
     if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
       let hours = ceil((notice.expires - news_now(notice)) / 3600)
       time = string(hours) + "h"
+      if (news_grace_seconds(notice) > 0) { time = string(news_grace_seconds(notice)) + "s" }
       if (hours > 48) { time = string(ceil(hours / 24)) + "d" }
       if (variable_struct_exists(notice, "same_day") and notice.same_day) { time = "Today" }
       if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { time = "On trip" }
@@ -5534,6 +5629,7 @@ draw_host_notice = fun (origin_x, origin_y) {
     if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
       let hours = ceil((notice.expires - news_now(notice)) / 3600)
       status = string(hours) + "h left"
+      if (news_grace_seconds(notice) > 0) { status = string(news_grace_seconds(notice)) + "s left" }
       if (!notice.phone and hours > 24) { status = string(ceil(hours / 24)) + " days left" }
       if (variable_struct_exists(notice, "same_day") and notice.same_day) { status = "Today only" }
       if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { status = "During vacation" }
@@ -5599,10 +5695,57 @@ player_directory_reset = fun () {
 player_owned_count = fun (key) {
   if (!variable_global_exists(key)) { return undefined }
   let list = variable_global_get(key)
-  if (!is_real(list) or !ds_exists(list, ds_type_list)) { return undefined }
+  if (is_undefined(list) or !ds_exists(list, ds_type_list)) { return undefined }
   let size = ds_list_size(list)
   if (mp_setup_index_valid(size, 10000)) { return size }
   return undefined
+}
+
+-- Read every owned row, including the starter apartment. Native house
+-- strings retain the leading separator and use field 9 for the yen price.
+forum_estate = fun () {
+  let count = player_owned_count("houses")
+  if (is_undefined(count)) { return undefined }
+  let total = 0
+  let i = 0
+  while (i < count) {
+    let row = ds_list_find_value(global.houses, i)
+    if (!is_string(row)) { return undefined }
+    let fields = string_split(row, "_")
+    if (array_length(fields) < 11 or fields[0] != "") { return undefined }
+    let price = string_trim(fields[9])
+    let value = 0
+    do { value = real(price) } catch error { return undefined }
+    if (!journey_number(value) or value < 0) { return undefined }
+    total += value
+    i += 1
+  }
+  if (journey_number(total)) { return round(total) }
+  return undefined
+}
+
+forum_arcade = fun () {
+  if (!variable_global_exists("gacha_shtuki") or !is_array(global.gacha_shtuki)) { return undefined }
+  let owned = 0
+  let i = 0
+  while (i < array_length(global.gacha_shtuki)) {
+    let series = global.gacha_shtuki[i]
+    if (!is_array(series)) { return undefined }
+    let j = 0
+    while (j < array_length(series)) {
+      if (series[j] > 0) { owned += 1 }
+      j += 1
+    }
+    i += 1
+  }
+  return owned
+}
+
+forum_winnings = fun () {
+  if (!variable_global_exists("stonks_mp_winnings")) { return 0 }
+  let amount = variable_global_get("stonks_mp_winnings")
+  if (!journey_number(amount) or amount < 0) { return 0 }
+  return round(amount)
 }
 
 player_report = fun () {
@@ -5637,13 +5780,17 @@ player_report = fun () {
       report.worthNeg = 0
       if (global.fortune < 0) { report.worthNeg = 1 }
     }
-    let homes = player_owned_count("houses")
+    let homes = forum_estate()
+    let arcade = forum_arcade()
+    if (!is_undefined(arcade)) { report.arcade = arcade }
+    report.winnings = forum_winnings()
     let cars = player_owned_count("cars")
     if (!is_undefined(homes)) { report.homes = homes }
     if (!is_undefined(cars)) { report.cars = cars }
   }
   if (multiplayer.irc_open) { report.after = multiplayer.irc_after }
-  if (multiplayer.player_share and variable_global_exists("fortune") and journey_number(global.fortune)) {
+  -- History requests reserve the last two fields of the 16-key packet.
+  if (multiplayer.player_share and !variable_struct_exists(report, "focus") and variable_global_exists("fortune") and journey_number(global.fortune)) {
     let amount = round(global.fortune)
     report.amount = abs(amount)
     report.negative = 0
@@ -5662,9 +5809,12 @@ player_phone_action = fun (slot, ticket, op) {
 player_phone_notice = fun () {
   let item = multiplayer.player_call
   if (is_undefined(item)) { return undefined }
-  if (item.phone != "connected" and news_game_seconds() >= item.answerBy) { return undefined }
+  let minimum = undefined
+  if (variable_struct_exists(item, "minimum_until")) { minimum = item.minimum_until }
+  if (item.phone != "connected" and news_game_seconds() >= item.answerBy
+      and (is_undefined(minimum) or get_timer() >= minimum)) { return undefined }
   return { player_call: item.phone, slot: item.slot, ticket: item.ticket,
-      title: item.name, call_id: item.callId, game_timed: true, expires: item.answerBy, duration: 172800 }
+      title: item.name, call_id: item.callId, game_timed: true, expires: item.answerBy, duration: 172800, minimum_until: minimum }
 }
 
 players_refresh = fun () {
@@ -5742,6 +5892,10 @@ players_refresh = fun () {
                   or !variable_struct_exists(item, "answerSecond") or !is_real(item.answerSecond)
                   or item.answerSecond < 0 or item.answerSecond >= 86400 or item.answerSecond != floor(item.answerSecond)
                   or item.state == "you") { return }
+              if (variable_struct_exists(item, "answerMs")) {
+                if (!is_real(item.answerMs) or item.answerMs < 0 or item.answerMs > 15000) { return }
+                item.minimum_until = get_timer() + item.answerMs * 1000
+              }
               item.answerBy = item.answerDay * 86400.0 + item.answerSecond
               if ((item.phone == "dialing" or item.phone == "ringing") != (item.answerBy > 0)) { return }
               if (!variable_struct_exists(item, "callId") or !is_real(item.callId) or floor(item.callId) != item.callId
@@ -5764,7 +5918,7 @@ players_refresh = fun () {
             i += 1
           }
           if (ranking) {
-            if (!mp_setup_index_valid(reply.board, 5) or reply.board == 0 or !is_array(reply.leaders)
+            if (!mp_setup_index_valid(reply.board, 7) or reply.board == 0 or !is_array(reply.leaders)
                 or !mp_setup_index_valid(reply.rankTotal, 3) or reply.rankOffset != 0
                 or array_length(reply.leaders) != reply.rankTotal) { return }
             i = 0
@@ -5773,7 +5927,7 @@ players_refresh = fun () {
               if (!is_struct(leader) or !mp_setup_index_valid(leader.slot, 200) or leader.slot == 0
                   or !is_string(leader.name) or string_byte_length(leader.name) > 96
                   or !journey_number(leader.count) or floor(leader.count) != leader.count
-                  or (reply.board <= 3 and !mp_setup_index_valid(leader.count, 10000))) { return }
+                  or ((reply.board == 2 or reply.board == 3 or reply.board == 7) and !mp_setup_index_valid(leader.count, 10000))) { return }
               i += 1
             }
             if (multiplayer.forum_open and reply.board == multiplayer.board) {
@@ -5784,9 +5938,9 @@ players_refresh = fun () {
             }
           } else {
             if (compact and variable_struct_exists(reply, "medals")) {
-              if (!is_array(reply.medals) or array_length(reply.medals) != 15) { return }
+              if (!is_array(reply.medals) or (array_length(reply.medals) != 15 and array_length(reply.medals) != 21)) { return }
               i = 0
-              while (i < 15) {
+              while (i < array_length(reply.medals)) {
                 if (!mp_setup_index_valid(reply.medals[i], 200)) { return }
                 i += 1
               }
@@ -6042,6 +6196,7 @@ phone_caption = fun (notice) {
   }
   if (!variable_struct_exists(notice, "player_call") or notice.player_call != "connected") {
     suffix = " " + string(max(0, ceil((notice.expires - news_game_seconds()) / 3600))) + "h"
+    if (news_grace_seconds(notice) > 0) { suffix = " " + string(news_grace_seconds(notice)) + "s" }
   }
   let name = string_copy(notice.title, 1, 24)
   while (string_length(name) > 0 and string_width(prefix + name + suffix) > width) {
@@ -8006,6 +8161,8 @@ multiplayer = {
   player_call: undefined,
   directory: false,
   forum_open: false,
+  forum_icons: undefined,
+  forum_colors: undefined,
   board: 1,
   leaders: [],
   medals: [],
@@ -8181,6 +8338,7 @@ multiplayer = {
     prepare_host_world_tab()
   },
   start_game_before: fun () {
+    variable_global_set("stonks_mp_winnings", 0)
     variable_global_set("stonks_mp_journey_live", undefined)
     variable_global_set("stonks_mp_guest_world_applied", 0)
     -- Both pinned Create bodies emit this before generate_company. Reset and
@@ -8320,6 +8478,9 @@ multiplayer = {
       }
     }
     variable_global_set("stonks_mp_guest_world_applied", 0)
+    let earned = 0
+    if (is_struct(state) and variable_struct_exists(state, "winnings") and journey_number(state.winnings) and state.winnings >= 0) { earned = round(state.winnings) }
+    variable_global_set("stonks_mp_winnings", earned)
     journey_restore(state)
     news_restore_archive(state)
   },
@@ -8353,6 +8514,7 @@ multiplayer = {
     }
     array_push(multiplayer.notices, notice)
     multiplayer.news_sequence = notice.id
+    mail_focus_arrival(notice)
     news_insert_history(notice)
     multiplayer.news_dirty = true
     news_prune_history()
@@ -8378,6 +8540,7 @@ multiplayer = {
     }
     array_push(multiplayer.notices, notice)
     multiplayer.news_sequence = notice.id
+    mail_focus_arrival(notice)
     news_insert_history(notice)
     multiplayer.news_dirty = true
     news_prune_history()
@@ -8434,6 +8597,7 @@ multiplayer = {
     }
     array_push(multiplayer.notices, notice)
     multiplayer.news_sequence = notice.id
+    mail_focus_arrival(notice)
     news_insert_history(notice)
     multiplayer.news_dirty = true
     news_prune_history()

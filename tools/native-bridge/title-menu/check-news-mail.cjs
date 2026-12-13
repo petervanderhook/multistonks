@@ -43,10 +43,10 @@ assert.doesNotMatch(tokens(source),/\btry\s*\{/, 'Catspeak requires do before a 
 for (const match of tokens(source).matchAll(/\blet\s+([A-Za-z_][A-Za-z_0-9]*)/g))
   assert(!keywords.has(match[1]), 'Reserved Catspeak local: ' + match[1]);
 const names = ['market_topic','market_title','market_render','market_local_story','market_mail','market_plain',
-  'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','news_calendar','news_month_days','news_cutoff','news_pending','news_now','news_day_expired','news_horse_final_valid',
+  'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','news_calendar','news_month_days','news_cutoff','news_pending','news_grace_seconds','news_now','news_day_expired','news_horse_final_valid',
   'news_insert_history','news_prune_history','news_categories','news_matches_category',
   'mail_scroll_line','mail_draw_scroll','short_title_note','mail_decisions','mail_decision_click','draw_mail_decisions','news_choice_labels',
-  'mail_hover','mail_pick_up','mail_restore_pointer','mail_block_background','mail_open_inbox','mail_scroll','mail_scroll_track','draw_forum','forum_click','player_directory_reset','player_owned_count','filtered_news','mail_select_current','mail_answer','player_medal','draw_medal','forum_history','forum_reset','forum_plot','irc_year_color','acknowledge_news_notice','news_ticker_excerpt','news_plain_text','news_refresh_summary',
+  'mail_hover','mail_pick_up','mail_restore_pointer','mail_block_background','mail_open_inbox','mail_scroll','mail_scroll_track','forum_icons','draw_forum_icon','draw_forum','forum_click','player_directory_reset','player_owned_count','forum_estate','forum_arcade','forum_winnings','filtered_news','mail_focus_arrival','mail_select_current','mail_answer','player_medal','draw_medal','forum_history','forum_reset','forum_plot','irc_year_color','acknowledge_news_notice','news_ticker_excerpt','news_plain_text','news_refresh_summary',
   'news_archive_data','news_restore_archive','news_toolbar_geometry','news_toolbar_hit',
   'vacation_active','pending_vacation_fishing','open_vacation_fishing','news_toolbar_layout','multiplayer_toolbar_data','news_ticker_geometry',
   'incoming_phone_layout','incoming_phone_hit','phone_caption',
@@ -692,14 +692,28 @@ drawList();click(126,48);assert(!mp.decisions_open);
   reply({rows:entries.slice(0,1),total:1});assert.equal(mp.player_start,0);
   mp.board=1;click(282,47);assert(mp.forum_open&&!mp.players_open&&!mp.irc_open);
   Object.assign(context.global,{stonks_mp_guest_world_applied:1,houses:3,cars:4});
-  Object.assign(context,{ds_type_list:2,ds_exists:id=>id===3||id===4,ds_list_size:id=>id===3?7:2});
-  assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya',start:0,board:1,homes:7,cars:2,worth:1234567,worthNeg:1});
+  const houses=['_0_0_1_10_spraparto_6_8_8_4674144_0_1_0_0_0_0.5_56_'];
+  Object.assign(context,{string_trim:s=>s.trim(),real:Number,round:Math.round,
+    ds_type_list:2,ds_exists:id=>id===3||id===4,ds_list_size:id=>id===3?houses.length:2,
+    ds_list_find_value:(_,i)=>houses[i]});
+  Object.assign(context.global,{gacha_shtuki:[[1,0,1],[3,0,0]],stonks_mp_winnings:125000});
+  assert.equal(context.forum_estate(),4674144);
+  houses.push('_0_1_2_18_spraparto__40_15_123456_4000000_0_1_0_0_0_0.5_');
+  assert.equal(context.forum_estate(),4797600);
+  houses.shift();
+  assert.equal(context.forum_estate(),123456);
+  houses.pop();
+  assert.equal(context.forum_estate(),0);
+  houses.push('_0_0_1_10_spraparto_6_8_8_4674144_0_1_0_0_0_0.5_56_');
+  assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya',start:0,board:1,homes:4674144,cars:2,winnings:125000,arcade:3,worth:1234567,worthNeg:1});
   const leaders=[{name:'Maeda',slot:200,count:7}];
   reply({board:1,rankTotal:1,rankOffset:0,leaders});
   assert.equal(mp.leaders[0].count,7);
   click(145,73);assert.equal(mp.board,2);assert.equal(mp.leaders.length,0);
   reply({board:1,rankTotal:1,rankOffset:0,leaders});assert.equal(mp.leaders.length,0);
-  click(450,73);assert.equal(mp.board,5);
+  click(450,73);assert.equal(mp.board,7);
+  click(391,73);assert.equal(mp.board,6);
+  click(320,73);assert.equal(mp.board,5);
   const cashRows=[{slot:13,name:"Aki",count:420000},{slot:200,name:"Mio",count:-12500}];
   const board={board:5,rankTotal:2,rankOffset:0,leaders:cashRows,day:30010,age:0,focus:13,history:[420000,"",399000]};
   reply(board);assert.equal(mp.focus_slot,13);assert.equal(mp.worth_age,96);
@@ -760,6 +774,55 @@ mp.native_session_id='other';context.players_refresh();assert(!mp.irc_rows.lengt
   assert.equal(inbox.events_selected,undefined,'empty folder');
   inbox.events_category='Expired';select();
   assert.equal(inbox.events_selected.id,6,'archive still opens newest first');
+  context.multiplayer=original;
+}
+// All seven boards have three distinct sprites inside the 16 x 18 rank gutter.
+{
+  const icons=context.forum_icons();
+  assert.equal(icons.length,21);
+  assert.equal(new Set(icons.map(icon=>icon.join(''))).size,21);
+  const pixelRows=[];
+  const ui=vm.createContext({...context,multiplayer:initial(),make_color_rgb:()=>1,
+    draw_set_color:color=>assert(Number.isInteger(color)),
+    mail_rectangle:(x,y,right,bottom)=>pixelRows.push([x,y,right,bottom])});
+  vm.runInContext('draw_forum_icon='+context.draw_forum_icon.toString(),ui);
+  icons.forEach((icon,i)=>{
+    assert(icon.every(line=>/^[.#wyrbgs]{16}$/.test(line)));
+    pixelRows.length=0;
+    ui.draw_forum_icon(0,0,1+Math.floor(i/3),1+i%3);
+    assert(pixelRows.length>0&&pixelRows.every(([x,y,r,b])=>x>=0&&r<16&&r>=x&&y>=0&&b<18));
+    assert.equal(pixelRows.reduce((sum,[x,,r])=>sum+r-x+1,0),icon.join('').replaceAll('.','').length);
+  });
+}
+// A live arrival may fill an idle reading pane, never take focus away.
+{
+  const original=context.multiplayer;
+  const inbox=context.multiplayer=initial();
+  Object.assign(inbox,{events_open:true,events_category:'Phone Calls',event_history:[]});
+  context.mail_select_current([]);
+  const first=item(1,1991,5,1,'pending');
+  const second=item(2,1991,5,2,'pending');
+  for (const flag of ['players_open','irc_open','forum_open','decisions_open','events_open']) {
+    inbox[flag]=flag!=='events_open';
+    context.mail_focus_arrival(first);
+    assert.equal(inbox.events_selected,undefined,flag);
+    inbox[flag]=flag==='events_open';
+  }
+  context.mail_focus_arrival(item(0,1991,4,30));
+  assert.equal(inbox.events_selected,undefined);
+  context.mail_focus_arrival(first);
+  assert.equal(inbox.events_category,'All');
+  assert.equal(inbox.events_selected,first);
+  context.mail_focus_arrival(second);
+  assert.equal(inbox.events_selected,first);
+  inbox.events_selected=undefined;
+  inbox.event_history=[first];
+  inbox.mail_start=0;
+  context.mail_focus_arrival(second);
+  assert.equal(inbox.events_selected,undefined,'folder selection in progress');
+  first.state='acknowledged';
+  context.mail_focus_arrival(second);
+  assert.equal(inbox.events_selected,second);
   context.multiplayer=original;
 }
 // Use the exact native font widths in the draw path, independent of output scaling.

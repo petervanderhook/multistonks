@@ -3409,6 +3409,72 @@ bool DrawExchangeRollover(EngineCodeEvent& event,const std::string& eventName) {
     return DrawExchangeCutoff(event,window);
 }
 
+// Measure receipts only during the local game's payout callbacks. Comparing
+// end-of-day balances here would count unrelated deposits and dividends.
+bool ObserveGameWinnings(EngineCodeEvent& event, const std::string& name) {
+    if (!clockProbeActive || event.CalledOriginal()) return false;
+    const bool blackjack = name == "gml_Object_o_blackjack_Step_0"
+        || name.starts_with("gml_Object_o_blackjack_Alarm_")
+        || name.starts_with("gml_Object_o_controlblackjack_Alarm_");
+    if (!blackjack && name != "gml_Object_obj_poker_control_Draw_0"
+        && name != "gml_Object_obj_poker_control_Step_0"
+        && !name.starts_with("gml_Object_obj_poker_control_Alarm_")
+        && name != "gml_Object_o_horse_Collision_o_finish"
+        && name != "gml_Object_o_skachki_Step_0" && name != "gml_Object_o_skachki_Draw_0"
+        && name != "gml_Object_o_pachihall_Draw_0" && name != "gml_Object_o_pachihall_Step_0"
+        && name != "gml_Object_o_pachinko_Step_0" && name != "gml_Object_o_pachislot_Draw_0")
+        return false;
+    CInstance* global = nullptr;
+    if (!AurieSuccess(engine->GetGlobalInstance(&global)) || !global
+        || !NumberRef(global,"stonks_mp_winnings")) return false;
+    auto* cash = NumberRef(global,"money");
+    if (!cash) return false;
+    const double before = cash->ToDouble();
+    // Blackjack settles into the table balance before leaving the room.
+    // Exclude pre-deal refunds and avoid counting the same award twice.
+    auto* playing = blackjack ? NumberRef(global,"game_started") : nullptr;
+    auto* stack = playing && playing->ToDouble() ? NumberRef(global,"blackjack_money") : nullptr;
+    const double chips = stack ? stack->ToDouble() : 0;
+    const bool dealt = stack != nullptr;
+    event.Call();
+    auto* total = NumberRef(global,"stonks_mp_winnings");
+    cash = NumberRef(global,"money");
+    if (!total || !cash) return true;
+    double earned = cash->ToDouble() - before;
+    if (dealt && earned == 0) {
+        if (auto* balance = NumberRef(global,"blackjack_money")) earned = balance->ToDouble() - chips;
+    }
+    if (std::isfinite(earned) && earned > 0 && earned <= 1e15)
+        *total = RValue((std::min)(1e15, total->ToDouble() + std::round(earned)));
+    return true;
+}
+
+// City buildings paint their labels separately in Draw End. Translate only
+// that pass on the bottom row so sprites and native hit tests stay put.
+bool DrawCityLabel(EngineCodeEvent& event, const std::string& eventName) {
+    if (!clockProbeActive || eventName != "gml_Object_o_city_main_Draw_73"
+        || event.CalledOriginal()) return false;
+    auto* place = std::get<0>(event.Arguments());
+    RValue y;
+    if (!place || !AurieSuccess(engine->GetBuiltin("y", place, NULL_INDEX, y))
+        || !y.IsNumberConvertible() || y.ToDouble() < 205.0) return false;
+
+    const RValue world(2.0); // GameMaker matrix_world
+    const auto saved = engine->CallBuiltin("matrix_get", {world});
+    const RValue zero(0.0), one(1.0);
+    const auto lift = engine->CallBuiltin("matrix_build",
+        {zero, RValue(-19.0), zero, zero, zero, zero, one, one, one});
+    const auto translated = engine->CallBuiltin("matrix_multiply", {lift, saved});
+    engine->CallBuiltin("matrix_set", {world, translated});
+    struct RestoreMatrix {
+        const RValue& world;
+        const RValue& saved;
+        ~RestoreMatrix() { engine->CallBuiltin("matrix_set", {world, saved}); }
+    } restore{world, saved};
+    event.Call();
+    return true;
+}
+
 bool DrawWithoutKnownNewsDim(EngineCodeEvent& event,const std::string& eventName) {
     if (!clockProbeActive || eventName!="gml_Object_o_control_Draw_0"
         || !nativeDimPolicy || !nativeDimPolicy->Installed()) return false;
@@ -4688,6 +4754,8 @@ void OnCodeDispatch(EngineCodeEvent& event) {
     }
     if (CaptureNewsBeforeDraw(event, eventName)) return;
     if (DrawExchangeRollover(event,eventName)) return;
+    if (ObserveGameWinnings(event,eventName)) return;
+    if (DrawCityLabel(event,eventName)) return;
     if (DrawWithoutKnownNewsDim(event,eventName)) return;
     if (RunBarVisit(event, eventName)) return;
     if(nativeGameplay&&eventName=="gml_Object_o_control_Step_1")

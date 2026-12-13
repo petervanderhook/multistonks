@@ -28,7 +28,7 @@ int wmain(int argc,wchar_t** argv){
         R"({"kind":"friends","op":"list","name":"Mio","start":200})",
         R"({"kind":"friends","op":"list","name":"Mio","start":0,"page":0})",
         R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":0})",
-        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":6})",
+        R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":8})",
         R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":3,"focus":1})",
         R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":5,"focus":201})",
         R"({"kind":"friends","op":"list","name":"Mio","start":0,"board":5,"age":365})",
@@ -118,9 +118,12 @@ int wmain(int argc,wchar_t** argv){
         assert(has(command(0,{"dial",2,5},137),"wait"));
         refresh(8000);
         assert(has(command(0,{"dial",2,5},11000),"dialing"));
-        for(auto t:{16000,23000,31000,39000})refresh(t);
-        assert(has(command(1,*zero,40999),"ringing"));
-        calls.SetGameSeconds(1345599);
+        calls.SetGameSeconds(1345599); // accelerated host, 48 game hours already elapsed
+        for(auto t:{16000,23000})refresh(t);
+        assert(has(command(1,*zero,25999),R"("answerMs":1)"));
+        assert(has(command(1,{"answer",1,6},26000),"stale"));
+        for(auto t:{31000,39000})refresh(t);
+        assert(!has(command(1,*zero,40999),"ringing"));
         assert(has(command(1,{"answer",1,6},41000),"stale"));
         assert(has(command(0,{"dial",2,7},41010),"dialing"));
         assert(has(command(1,{"hangup",1,8},41011),"ended"));
@@ -291,7 +294,7 @@ int wmain(int argc,wchar_t** argv){
             const auto day=[&](int d){r.SetGameSeconds((d+1)*86400+10,d);};
             day(100);
             auto watch=Parse(R"({"kind":"friends","op":"list","name":"Viewer","start":199,"board":5,"focus":200,"age":0})");
-            auto richest=Parse(R"({"kind":"friends","op":"list","name":"Aya","start":0,"board":5,"focus":200,"age":0,"homes":1,"cars":2,"art":3,"cash":7,"cashNeg":1,"worth":42,"worthNeg":0,"amount":777777,"negative":0})");
+            auto richest=Parse(R"({"kind":"friends","op":"list","name":"Aya","start":0,"board":5,"homes":4674144,"cars":2,"art":3,"winnings":5500000000,"arcade":21,"cash":7,"cashNeg":1,"worth":42,"worthNeg":0,"amount":777777,"negative":0})");
             auto poor=Parse(R"({"kind":"friends","op":"list","name":"Ben","start":0,"art":5,"cash":0,"cashNeg":0,"worth":99,"worthNeg":1})");
             assert(watch&&richest&&poor);
             call(200,*report);
@@ -308,12 +311,17 @@ int wmain(int argc,wchar_t** argv){
             assert(has(survey,R"("focus":200,"day":102,"age":0,"history":[0,"",43])"));
             assert(!has(survey,"777777")&&!has(survey,"1234567"));
             assert(has(survey,R"("slot":4,"name":"Ben","count":-99)"));
+            for (const auto [board,amount] : {std::pair{1,4674144LL}, {6,5500000000LL}, {7,21LL}}) {
+                auto view=*watch;
+                view.view={};view.view.start=0;view.view.board=board;
+                assert(has(call(3,view),(std::string("\"name\":\"Aya\",\"count\":")+std::to_string(amount)).c_str()));
+            }
             auto art=*watch;
             art.view={};art.view.start=0;art.view.board=3;
             assert(has(call(3,art),R"("leaders":[{"slot":4,"name":"Ben","count":5},{"slot":200,"name":"Aya","count":3}])"));
             art.view.board=4;
             assert(has(call(3,art),R"("leaders":[{"slot":4,"name":"Ben","count":0},{"slot":200,"name":"Aya","count":-7}])"));
-            assert(has(call(3,*chat),R"("medals":[200,0,0,200,0,0,4,200,0,4,200,0,200,4,0])"));
+            assert(has(call(3,*chat),R"("medals":[200,0,0,200,0,0,4,200,0,4,200,0,200,4,0,200,0,0,200,0,0])"));
             watch->view.age=1;
             assert(has(call(3,*watch),R"("age":1,"history":["",43])"));
             // Same character reconnects before the next daily observation.

@@ -18,12 +18,12 @@ using Tick=std::uint64_t;
 constexpr unsigned Limit=stonks::PlayerCapacity;
 constexpr std::size_t RequestBytes=512;
 constexpr Tick ProfileLifetime=10000;
-constexpr unsigned BoardCount=5,Places=3,HistoryDays=365,HistoryChunk=96;
+constexpr unsigned BoardCount=7,Places=3,HistoryDays=365,HistoryChunk=96;
 struct Profile {
     std::string name;
     std::optional<std::int64_t> assets;
     Tick received=0;
-    // Explicit reports for homes, cars, art, cash, and net worth. Never
+    // Explicit reports for real estate, cars, art, cash, worth, winnings and arcade. Never
     // populate Forum values from a friend's private Fortune field.
     std::array<std::optional<std::int64_t>,BoardCount> scores{};
 };
@@ -123,12 +123,13 @@ inline std::optional<Request> Parse(std::string_view text) {
                     }
                 }
             }
-            constexpr const char* collections[]={"homes","cars","art"};
-            for(unsigned i=0;i<3;++i){
-                auto key=collections[i];
+            constexpr const char* boards[]={"homes","cars","art",nullptr,nullptr,"winnings","arcade"};
+            for(unsigned i=0;i<BoardCount;++i){
+                auto key=boards[i];
+                if(!key)continue;
                 if(!obj->contains(key))continue;
                 auto count=json::Integer(*obj,key);
-                if(!count||*count>10000)return {};
+                if(!count||*count>((i==0||i==5)?1000000000000000ULL:10000ULL))return {};
                 result.profile.scores[i]=static_cast<std::int64_t>(*count);
                 obj->erase(key);
             }
@@ -163,17 +164,17 @@ inline std::optional<Request> Parse(std::string_view text) {
 
 // Calls live only in this host session. The authenticated sender is resolved
 // by Roster::Reply. A peer cannot select the caller or supply a deadline.
+constexpr Tick MinimumResponseMs=15000;
 class Switchboard {
-    // Host calendar seconds for answering. Real milliseconds only throttle
-    // repeated dialing. Connected calls last for the connection or until hangup.
+    // Both deadlines must pass. Connected calls have no deadline.
     static constexpr Tick RingSeconds=48*60*60;
     Tick gameSeconds=0;
     enum class Phase { Idle, Dialing, Ringing, Connected };
     struct Line {
         Phase phase=Phase::Idle;
         unsigned peer=Limit;
-        Tick until=0,nextDial=0,call=0;
-        void Clear(){phase=Phase::Idle;peer=Limit;until=0;call=0;}
+        Tick until=0,minimumUntil=0,nextDial=0,call=0;
+        void Clear(){phase=Phase::Idle;peer=Limit;until=0;minimumUntil=0;call=0;}
     };
     Tick serial=0;
     std::array<Line,Limit> lines{};
@@ -189,11 +190,11 @@ public:
     void SetGameSeconds(Tick now){gameSeconds=(std::max)(gameSeconds,now);}
     unsigned PeerSlot(unsigned i)const{return lines[i].peer;}
     bool InCall(unsigned i)const{return lines[i].phase!=Phase::Idle;}
-    void Sync(unsigned i,bool changed,bool available){
+    void Sync(unsigned i,bool changed,bool available,Tick now){
         if(changed){
             for(unsigned j=0;j<Limit;++j)if(j!=i)++Ticket(i,j);
         }
-        if(changed||!available||(lines[i].until&&gameSeconds>=lines[i].until))End(i);
+        if(changed||!available||(lines[i].until&&gameSeconds>=lines[i].until&&now>=lines[i].minimumUntil))End(i);
     }
     std::string_view Change(unsigned me,unsigned other,const Request& request,Tick now){
         auto& ticket=Ticket(me,other);
@@ -207,6 +208,7 @@ public:
             mine.peer=other;theirs.peer=me;
             mine.phase=Phase::Dialing;theirs.phase=Phase::Ringing;
             mine.until=theirs.until=gameSeconds+RingSeconds;
+            mine.minimumUntil=theirs.minimumUntil=now+MinimumResponseMs;
             ++ticket;return "dialing";
         }
         if(mine.peer!=other||theirs.peer!=me)return "stale";
@@ -227,7 +229,7 @@ public:
         }
         return routes;
     }
-    std::string View(unsigned me,unsigned other){
+    std::string View(unsigned me,unsigned other,Tick now){
         const auto& line=lines[me];
         if(line.peer!=Limit&&line.peer!=other)return {};
         const auto state=line.phase==Phase::Idle?"ready":line.phase==Phase::Dialing?"dialing":
@@ -236,7 +238,8 @@ public:
             // Split for GameMaker's signed 32-bit JSON integer path.
             +",\"answerDay\":"+std::to_string(line.until/86400)
             +",\"answerSecond\":"+std::to_string(line.until%86400)
-            +",\"callId\":"+std::to_string(line.call);
+            +",\"callId\":"+std::to_string(line.call)
+            +(line.until&&now<line.minimumUntil?",\"answerMs\":"+std::to_string(line.minimumUntil-now):"");
     }
 };
 
@@ -246,7 +249,7 @@ class Roster {
     struct Pair {
         bool linked=false;
         unsigned from=0; // one-based sender, zero when idle
-        Tick until=0,token=1,allowAsk=0,linkedAt=0;
+        Tick until=0,minimumUntil=0,token=1,allowAsk=0,linkedAt=0;
         void ClearRequest(){from=0;until=0;++token;}
     };
     std::vector<std::array<Pair,Limit>> pairs{Limit};
@@ -327,10 +330,10 @@ class Roster {
         }
         for(unsigned i=0;i<players.size();++i)for(unsigned j=0;j<i;++j){
             auto& p=At(i,j);
-            if(online[i]!=live[i]||online[j]!=live[j]||(p.from&&gameSeconds>=p.until))p.ClearRequest();
+            if(online[i]!=live[i]||online[j]!=live[j]||(p.from&&gameSeconds>=p.until&&now>=p.minimumUntil))p.ClearRequest();
         }
         for(unsigned i=0;i<players.size();++i)
-            phone.Sync(i,online[i]!=live[i],live[i]&&!profiles[i].name.empty());
+            phone.Sync(i,online[i]!=live[i],live[i]&&!profiles[i].name.empty(),now);
         online=live;
     }
     std::string_view Change(ledger::ReceiptStore& store,unsigned me,const Request& request,Tick now){
@@ -351,7 +354,7 @@ class Roster {
         if(!online[other]||p.linked)return "stale";
         if(request.op=="ask"&&!p.from){
             if(now<p.allowAsk)return "wait";
-            p.from=me+1;p.until=gameSeconds+7*86400;p.allowAsk=now+10000;++p.token;
+            p.from=me+1;p.until=gameSeconds+7*86400;p.minimumUntil=now+MinimumResponseMs;p.allowAsk=now+10000;++p.token;
             return "sent";
         }
         if(request.op=="cancel"&&p.from==me+1){p.ClearRequest();return "cancelled";}
@@ -361,15 +364,15 @@ class Roster {
         store.SetFriends(session,players[me],players[other],true);
         p.linked=true;p.linkedAt=now;p.ClearRequest();return "accepted";
     }
-    void AppendRow(std::string& json,unsigned me,unsigned i){
+    void AppendRow(std::string& json,unsigned me,unsigned i,Tick now){
         const auto& p=At(me,i);
         const char* state=i==me?"you":p.linked?(online[i]?"friend":"away"):!online[i]?"offline":
             !p.from?"online":p.from==me+1?"sent":"incoming";
         json+="{\"state\":\""+std::string(state)+"\",\"token\":"+std::to_string(p.token)
-            +",\"seconds\":"+std::to_string(p.from?p.until-gameSeconds:0);
+            +",\"seconds\":"+std::to_string(p.from&&p.until>gameSeconds?p.until-gameSeconds:0);
         if(views[me].start)json+=",\"slot\":"+std::to_string(i+1);
         const auto& profile=profiles[i];
-        if(i!=me&&online[i]&&!profile.name.empty()&&!profiles[me].name.empty())json+=phone.View(me,i);
+        if(i!=me&&online[i]&&!profile.name.empty()&&!profiles[me].name.empty())json+=phone.View(me,i,now);
         if(online[i]&&!profile.name.empty())json+=",\"name\":"+QuotedName(profile.name);
         if(i!=me&&online[i]&&p.linked&&profile.assets&&profile.received>p.linkedAt)
             json+=",\"assets\":"+std::to_string(*profile.assets);
@@ -386,7 +389,7 @@ class Roster {
         Podium slots{};
         for(unsigned i=0;i<players.size();++i){
             const auto score=profiles[i].scores[index];
-            if(!online[i]||profiles[i].name.empty()||!score||(index<3&&*score==0))continue;
+            if(!online[i]||profiles[i].name.empty()||!score||((index<3||index>=5)&&*score==0))continue;
             for(unsigned place=0;place<Places;++place){
                 if(slots[place]&&score<=profiles[slots[place]-1].scores[index])continue;
                 for(unsigned shift=Places-1;shift>place;--shift)slots[shift]=slots[shift-1];
@@ -489,7 +492,7 @@ public:
             profiles[me]=request.profile;
             profiles[me].received=now;
             Observe(store,me);
-            if(profiles[me].name.empty())phone.Sync(me,false,false);
+            if(profiles[me].name.empty())phone.Sync(me,false,false,now);
         }
         for(unsigned i=0;i<players.size();++i)if(profiles[i].assets){
             bool visible=false;
@@ -524,7 +527,7 @@ public:
         // within the transport envelope. Ranking polls replace contact rows.
         if(!view.board)for(unsigned row=first;row<(std::min)(total,first+RosterPageSize);++row){
             if(row!=first)json+=",";
-            AppendRow(json,me,slots[row]);
+            AppendRow(json,me,slots[row],now);
         }
         json+="]";
         if(view.start||request.op=="list")json+=",\"directory\":1";
@@ -536,7 +539,7 @@ public:
             json+=",\"compact\":true";
             if(phone.InCall(me)){
                 json+=",\"call\":";
-                AppendRow(json,me,phone.PeerSlot(me));
+                AppendRow(json,me,phone.PeerSlot(me),now);
             }
             if(view.board)AppendBoard(json,view);
             else AppendMedals(json);
