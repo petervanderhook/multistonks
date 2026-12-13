@@ -23,6 +23,7 @@ struct Profile {
     std::string name;
     std::optional<std::int64_t> assets;
     Tick received=0;
+    bool out=false;
     // Explicit reports for real estate, cars, art, cash, worth, winnings and arcade. Never
     // populate Forum values from a friend's private Fortune field.
     std::array<std::optional<std::int64_t>,BoardCount> scores{};
@@ -123,6 +124,12 @@ inline std::optional<Request> Parse(std::string_view text) {
                     }
                 }
             }
+            if(obj->contains("out")){
+                auto out=json::Integer(*obj,"out");
+                if(!out||*out>1)return {};
+                result.profile.out=*out!=0;
+                obj->erase("out");
+            }
             constexpr const char* boards[]={"homes","cars","art",nullptr,nullptr,"winnings","arcade"};
             for(unsigned i=0;i<BoardCount;++i){
                 auto key=boards[i];
@@ -164,7 +171,7 @@ inline std::optional<Request> Parse(std::string_view text) {
 
 // Calls live only in this host session. The authenticated sender is resolved
 // by Roster::Reply. A peer cannot select the caller or supply a deadline.
-constexpr Tick MinimumResponseMs=15000;
+constexpr Tick MinimumResponseMs=30000;
 class Switchboard {
     // Both deadlines must pass. Connected calls have no deadline.
     static constexpr Tick RingSeconds=48*60*60;
@@ -190,6 +197,9 @@ public:
     void SetGameSeconds(Tick now){gameSeconds=(std::max)(gameSeconds,now);}
     unsigned PeerSlot(unsigned i)const{return lines[i].peer;}
     bool InCall(unsigned i)const{return lines[i].phase!=Phase::Idle;}
+    void EnterActivity(unsigned i){
+        if(lines[i].phase==Phase::Dialing||lines[i].phase==Phase::Ringing)End(i);
+    }
     void Sync(unsigned i,bool changed,bool available,Tick now){
         if(changed){
             for(unsigned j=0;j<Limit;++j)if(j!=i)++Ticket(i,j);
@@ -341,6 +351,7 @@ class Roster {
         if(request.op=="chat")return Say(me,request,now);
         if(!request.slot||request.slot>players.size()||request.slot==me+1)return "invalid";
         const auto other=request.slot-1;
+        if((request.op=="dial"||request.op=="ask")&&(profiles[me].out||profiles[other].out))return "busy";
         if(IsPhone(request.op)){
             if(!online[other]||profiles[me].name.empty()||profiles[other].name.empty())return "stale";
             return phone.Change(me,other,request,now);
@@ -372,7 +383,9 @@ class Roster {
             +",\"seconds\":"+std::to_string(p.from&&p.until>gameSeconds?p.until-gameSeconds:0);
         if(views[me].start)json+=",\"slot\":"+std::to_string(i+1);
         const auto& profile=profiles[i];
-        if(i!=me&&online[i]&&!profile.name.empty()&&!profiles[me].name.empty())json+=phone.View(me,i,now);
+        if(profile.out)json+=",\"out\":1";
+        if(i!=me&&online[i]&&!profile.name.empty()&&!profiles[me].name.empty()
+            &&((!profile.out&&!profiles[me].out)||phone.PeerSlot(me)==i))json+=phone.View(me,i,now);
         if(online[i]&&!profile.name.empty())json+=",\"name\":"+QuotedName(profile.name);
         if(i!=me&&online[i]&&p.linked&&profile.assets&&profile.received>p.linkedAt)
             json+=",\"assets\":"+std::to_string(*profile.assets);
@@ -491,6 +504,7 @@ public:
             views[me]=request.view;
             profiles[me]=request.profile;
             profiles[me].received=now;
+            if(profiles[me].out)phone.EnterActivity(me);
             Observe(store,me);
             if(profiles[me].name.empty())phone.Sync(me,false,false,now);
         }
@@ -536,7 +550,7 @@ public:
                 +",\"incoming\":"+std::to_string(incoming)+",\"share\":"+(share?"true":"false");
         }
         if(view.start){
-            json+=",\"compact\":true";
+            json+=",\"compact\":true,\"outStatus\":1";
             if(phone.InCall(me)){
                 json+=",\"call\":";
                 AppendRow(json,me,phone.PeerSlot(me),now);

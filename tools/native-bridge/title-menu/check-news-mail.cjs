@@ -43,15 +43,15 @@ assert.doesNotMatch(tokens(source),/\btry\s*\{/, 'Catspeak requires do before a 
 for (const match of tokens(source).matchAll(/\blet\s+([A-Za-z_][A-Za-z_0-9]*)/g))
   assert(!keywords.has(match[1]), 'Reserved Catspeak local: ' + match[1]);
 const names = ['market_topic','market_title','market_render','market_local_story','market_mail','market_plain',
-  'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','news_calendar','news_month_days','news_cutoff','news_pending','news_grace_seconds','news_now','news_day_expired','news_horse_final_valid',
+  'market_replaced_popup','market_news_reset','market_news_sync','news_timestamp','native_local_host_owner','news_calendar','news_month_days','news_cutoff','news_pending','news_grace_seconds','news_hours_left','news_sample_rate','news_now','news_day_expired','news_horse_final_valid',
   'news_insert_history','news_prune_history','news_categories','news_matches_category',
   'mail_scroll_line','mail_draw_scroll','short_title_note','mail_decisions','mail_decision_click','draw_mail_decisions','news_choice_labels',
-  'mail_hover','mail_pick_up','mail_restore_pointer','mail_block_background','mail_open_inbox','mail_scroll','mail_scroll_track','forum_icons','draw_forum_icon','draw_forum','forum_click','player_directory_reset','player_owned_count','forum_estate','forum_arcade','forum_winnings','filtered_news','mail_focus_arrival','mail_select_current','mail_answer','player_medal','draw_medal','forum_history','forum_reset','forum_plot','irc_year_color','acknowledge_news_notice','news_ticker_excerpt','news_plain_text','news_refresh_summary',
+  'mail_hover','mail_pick_up','mail_restore_pointer','mail_block_background','mail_open_inbox','mail_scroll','mail_scroll_track','draw_exchange_weekend','forum_icons','draw_forum_icon','draw_forum','forum_click','player_directory_reset','player_owned_count','forum_estate','forum_points','forum_art','forum_arcade','forum_winnings','filtered_news','mail_focus_arrival','mail_select_current','mail_answer','player_medal','draw_medal','forum_history','forum_reset','forum_plot','irc_year_color','acknowledge_news_notice','news_ticker_excerpt','news_plain_text','news_refresh_summary',
   'news_archive_data','news_restore_archive','news_toolbar_geometry','news_toolbar_hit',
   'vacation_active','pending_vacation_fishing','open_vacation_fishing','news_toolbar_layout','multiplayer_toolbar_data','news_ticker_geometry',
   'incoming_phone_layout','incoming_phone_hit','phone_caption',
   'irc_wrap','irc_transcript','mail_fit','mail_text_y','irc_color','draw_irc','irc_reset','irc_receive','irc_send','irc_click','irc_keyboard','mp_setup_index_valid','player_slot','players_refresh','player_phone_action','player_phone_notice','update_player_audio','player_controls','input_players','player_report','player_yen','journey_number','draw_players',
-  'news_ticker_reset','news_ticker_enqueue','news_ticker_step','draw_news_ticker','mail_x','mail_y','mail_text','mail_line','mail_rectangle','mail_view','draw_host_notice','reload_notice','draw_reload_notice',
+  'news_ticker_reset','news_ticker_enqueue','news_ticker_step','activity_camera_update','activity_busy','world_palette_step','draw_activity_status','draw_news_ticker','mail_x','mail_y','mail_text','mail_line','mail_rectangle','mail_view','draw_host_notice','reload_notice','draw_reload_notice',
   'native_question_owns_input','multiplayer_toolbar_visible','input_host_events','capture_host_speed_inputs'];
 let date = {year:1991,month:5,day:31,hour:0}, now = 100, gameNow=2500000000;
 let currentFont=9, cameraWidth=480, cameraHeight=300, nativeText={31:'Facilities',3362:'Fishing'};
@@ -317,6 +317,43 @@ assert(!draws.some(d=>d[0]==='glyph'),'Empty queue draws no message');
 draws.length=0;context.global.stonks_mp_native_topbar_ready=0;
 context.draw_news_ticker();
 assert.equal(draws.length,0,'Hidden native topbar draws neither paper nor glyphs');
+{
+  const original=context.global;
+  const oldDate=date;
+  context.global={...original,money:1234567,dohod:2000,pachi_money:42};
+  Object.assign(context,{abs:Math.abs,round:Math.round,c_black:0,string_format:(amount,w,places)=>amount.toFixed(places)});
+  for(const width of [480,512,640]){
+    cameraWidth=width;
+    date={year:1980,month:1,day:width===480?9:10,hour:0};
+    draws.length=0;
+    context.draw_news_ticker(true);
+    const labels=draws.filter(d=>d[0]==='glyph');
+    assert.deepEqual(labels.map(d=>d[3]),['¥1,234,567','Income ¥2,000',width===480?'1980/01/09':'1980/01/10']);
+    for(let i=0;i<2;i++)assert(labels[i][1]+context.string_width(labels[i][3])*labels[i][4]<labels[i+1][1]);
+  }
+  let y=0,h=270;
+  const oldY=context.camera_get_view_y,oldH=context.camera_get_view_height;
+  Object.assign(context,{camera_get_view_y:()=>y,camera_get_view_height:()=>h,
+      camera_set_view_pos:(_,x,top)=>{y=top;},camera_set_view_size:(_,w,height)=>{h=height;}});
+  context.activity_camera_update(true);
+  context.activity_camera_update(true);
+  assert.deepEqual([y,h,y+h],[-13,283,270]);
+  context.activity_camera_update(false);
+  assert.deepEqual([y,h],[0,270]);
+  context.activity_camera_update(true);
+  y=0;context.activity_camera_update(true);
+  assert.deepEqual([y,h],[-13,283]);
+  context.activity_camera_update(false);
+  Object.assign(context,{camera_get_view_y:oldY,camera_get_view_height:oldH});
+  Object.assign(context.global,{my_pal_sprite:77,theme:3,themechoose:1,palnumber:4});
+  context.world_palette_step(false);context.world_palette_step(true);context.global.theme=0;
+  context.world_palette_step(false);assert.equal(context.global.theme,3);
+  context.world_palette_step(true);context.global.themechoose=2;context.global.theme=5;
+  context.world_palette_step(false);assert.equal(context.global.theme,5);
+  context.world_palette_step(true);date.month++;context.global.theme=1;
+  context.world_palette_step(false);assert.equal(context.global.theme,1);
+  draws.length=0;context.global=original;date=oldDate;cameraWidth=480;
+}
 context.global.stonks_mp_native_topbar_ready=1;
 context.news_ticker_enqueue(item(1,1991,5,31,'pending'));
 context.draw_news_ticker();now+=4500000;draws.length=0;context.draw_news_ticker();
@@ -425,6 +462,16 @@ assert.equal(context.multiplayer_toolbar_visible(),true,'Normal custom toolbar r
 const phone=context.incoming_phone_layout, phoneHit=context.incoming_phone_hit;
 context.global.stonks_mp_native_room_name='RoomMain';
 const countInstances=context.instance_number;
+assert.equal(context.activity_busy(),false);
+for(const name of ['r_pachinko','rm_poker_game','r_golf','r_arcade','r_blackjack','rm_karaoke']){
+  context.global.stonks_mp_native_room_name=name;
+  assert.equal(context.activity_busy(),true);
+}
+context.global.stonks_mp_native_room_name='RoomMain';
+for(const name of ['o_bar','o_horse','o_blackjack']){
+  context.instance_number=asset=>asset===name?1:0;
+  assert.equal(context.activity_busy(),true);
+}
 context.instance_number=asset=>asset==='o_blackjack'?1:countInstances(asset);
 assert.equal(context.multiplayer_toolbar_visible(),false,'Bar Blackjack owns its controls even in RoomMain');
 for(const speaking of [false,true]){
@@ -510,6 +557,19 @@ for(const player_call of ['dialing','ringing','connected']){
   const caption=context.phone_caption({player_call,title,expires:gameNow+172800});
   assert((caption.endsWith(' 48h')===(player_call!=='connected'))&&context.string_width(caption)<=118);
   assert(context.string_width(context.phone_caption({title,expires:gameNow+172800}))<=105);
+}
+{
+  context.multiplayer.mail_sample_at=0;
+  context.news_sample_rate(1000,1000000);
+  context.news_sample_rate(73000,6000000);
+  const call={title:'Aki',expires:gameNow+172800,minimum_until:now+30000000,response_rate:context.multiplayer.mail_rate};
+  assert(context.phone_caption(call).endsWith(' 120h'));
+  context.news_sample_rate(181000,11000000);
+  assert.equal(context.news_hours_left(call),120);
+  const later={...call,minimum_until:now+15000000,expires:gameNow-1};
+  assert.equal(context.phone_caption(later),'Call: Aki 60h');
+  assert.equal(context.news_hours_left({...call,response_rate:0.5}),48);
+  assert.equal(context.news_hours_left({...call,expires:gameNow+604800}),168);
 }
 const peer={slot:2,callId:0,state:'friend',token:22,name:'Kai',phone:'ready',ticket:88,answerBy:0};
 context.multiplayer.player_rows=[{state:'you'},peer];
@@ -632,7 +692,7 @@ Object.assign(context,{mail_panel:()=>{},draw_set_color:()=>{},draw_line:()=>{},
   mail_button:()=>{},mail_fit:s=>s,make_color_rgb:()=>0,merge_color:()=>0,
   resolve_news_choice:(n,a)=>{answers.push([n.id,a]);n.state=a?'accepted':'declined';}});
 const drawList=()=>context.draw_mail_decisions(0,0,0,0,context.mail_decisions(),1,0);
-mp.decision_page=0;
+mp.decision_start=0;
 const textFrames=[];
 context.draw_text=(x,y,s)=>{if(y===93&&x>=65){assert(x+context.string_width(s)<=288);textFrames.push(s);}};
 const hoverList=()=>{textFrames.length=0;context.draw_mail_decisions(0,0,390,90,context.mail_decisions(),1,0);return textFrames.join('');};
@@ -650,8 +710,11 @@ context.draw_text=()=>{};
 click(390,48);assert(mp.decisions_open&&!mp.players_open&&!mp.irc_open);
 assert.equal(context.incoming_phone_hit(context.incoming_phone_layout(0,true),390,48),0);
 drawList();assert.deepEqual(Array.from(mp.decision_rows,n=>n.id),[0,1,2,3,4]);
-click(478,232);drawList();assert.equal(mp.decision_rows[0],offers[5]);
-click(120,90);assert(!mp.decisions_open&&mp.events_selected===offers[5]);
+click(478,232);drawList();assert.equal(mp.decision_rows[0],offers[0]);
+context.mail_scroll(240,120,1);assert.equal(mp.decision_rows.length,0);
+drawList();assert.equal(mp.decision_rows[0],offers[1]);assert.equal(mp.decision_rows[4],offers[5]);
+context.mail_scroll(240,120,1);drawList();assert.equal(mp.decision_rows[0],offers[1]);
+click(120,202);assert(!mp.decisions_open&&mp.events_selected===offers[5]);
 click(390,48);drawList();offers[0].expires=now;
 click(390,90);assert.equal(answers.length,0,'Expired since draw must not answer the next row');
 click(390,118);drawList();click(464,118);assert.deepEqual(answers,[[1,true]],'Double click did not act on a different offer');
@@ -694,9 +757,26 @@ drawList();click(126,48);assert(!mp.decisions_open);
   Object.assign(context.global,{stonks_mp_guest_world_applied:1,houses:3,cars:4});
   const houses=['_0_0_1_10_spraparto_6_8_8_4674144_0_1_0_0_0_0.5_56_'];
   Object.assign(context,{string_trim:s=>s.trim(),real:Number,round:Math.round,
-    ds_type_list:2,ds_exists:id=>id===3||id===4,ds_list_size:id=>id===3?houses.length:2,
-    ds_list_find_value:(_,i)=>houses[i]});
-  Object.assign(context.global,{gacha_shtuki:[[1,0,1],[3,0,0]],stonks_mp_winnings:125000});
+    ds_type_list:2});
+  const art=[0,1,2,3].map(t=>JSON.stringify([t,'spr_art_'+t,42,1445000,1445000,0,1445000]));
+  const findInstance=context.instance_find;
+  const control={...findInstance('o_control',0),toys_list:[[0,3,1],[2,3]].map(series=>series.map(t=>[2994,'s_rs',t]))};
+  Object.assign(context,{ds_exists:id=>[3,4,5].includes(id),ds_list_size:id=>id===5?art.length:id===3?houses.length:2,
+    ds_list_find_value:(id,i)=>id===5?art[i]:houses[i],instance_find:(asset,i)=>asset==='o_control'?control:findInstance(asset,i),
+    instance_exists:v=>!!v});
+  Object.assign(context.global,{art_collection:5,gacha_shtuki:[[1,0,1],[3,1,1]],stonks_mp_winnings:125000});
+  assert.deepEqual([0,1,2,3,4,-1,0.5,'3'].map(context.forum_points),[1,3,5,9,0,0,0,0]);
+  assert.equal(context.forum_arcade(),18);
+  mp.out_supported=mp.activity_out=true;
+  assert.equal(context.player_report().out,1);
+  mp.player_call={phone:'ringing',answerBy:gameNow+86400};
+  assert.equal(context.player_phone_notice(),undefined);
+  mp.player_call.phone='connected';assert.equal(context.player_phone_notice().player_call,'connected');
+  mp.player_call=undefined;mp.activity_out=false;
+  assert.equal(context.forum_art(),18);
+  art.pop();
+  art.push('broken','[]','[99,"invalid",0]');
+  assert.equal(context.forum_art(),9);
   assert.equal(context.forum_estate(),4674144);
   houses.push('_0_1_2_18_spraparto__40_15_123456_4000000_0_1_0_0_0_0.5_');
   assert.equal(context.forum_estate(),4797600);
@@ -705,10 +785,13 @@ drawList();click(126,48);assert(!mp.decisions_open);
   houses.pop();
   assert.equal(context.forum_estate(),0);
   houses.push('_0_0_1_10_spraparto_6_8_8_4674144_0_1_0_0_0_0.5_56_');
-  assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya',start:0,board:1,homes:4674144,cars:2,winnings:125000,arcade:3,worth:1234567,worthNeg:1});
+  assert.deepEqual({...context.player_report()},{kind:'friends',op:'list',name:'Matsumoto Takuya',start:0,board:1,homes:4674144,cars:2,winnings:125000,art:9,arcade:18,worth:1234567,worthNeg:1});
+  context.instance_find=findInstance;
   const leaders=[{name:'Maeda',slot:200,count:7}];
   reply({board:1,rankTotal:1,rankOffset:0,leaders});
   assert.equal(mp.leaders[0].count,7);
+  click(130,128);assert.equal(mp.focus_slot,0);
+  click(130,110);assert.equal(mp.focus_slot,200);
   click(145,73);assert.equal(mp.board,2);assert.equal(mp.leaders.length,0);
   reply({board:1,rankTotal:1,rankOffset:0,leaders});assert.equal(mp.leaders.length,0);
   click(450,73);assert.equal(mp.board,7);
@@ -775,6 +858,26 @@ mp.native_session_id='other';context.players_refresh();assert(!mp.irc_rows.lengt
   inbox.events_category='Expired';select();
   assert.equal(inbox.events_selected.id,6,'archive still opens newest first');
   context.multiplayer=original;
+}
+// The weekend caption belongs only to the closed Exchange trade columns.
+{
+  const exchange={x:240,y:19,width_draw:225,vkladka:0,holyday:1};
+  const labels=[];
+  const ui=vm.createContext({...context,multiplayer:initial(),global:{mydata:29000},
+    variable_global_exists:()=>true,date_get_weekday:()=>ui.day,asset_get_index:()=>1,
+    instance_find:()=>exchange,instance_exists:()=>true,variable_instance_exists:(v,k)=>Object.hasOwn(v,k),
+    draw_set_color:()=>{},round:Math.round,draw_text:(x,y,s)=>labels.push([x,y,s]),string_width:s=>6*s.length});
+  vm.runInContext('draw_exchange_weekend='+context.draw_exchange_weekend.toString(),ui);
+  for (const day of [0,1,2,3,4,5,6]) {
+    ui.day=day; labels.length=0; ui.draw_exchange_weekend(0);
+    assert.equal(labels.map(l=>l[2]).join(' '),day===0||day===6?'Closed on Weekends':'');
+    assert(labels.every(([x,y,s])=>x>=355&&x+6*s.length<=449&&y>48&&y<204));
+  }
+  labels.length=0;
+  exchange.vkladka=2;ui.draw_exchange_weekend(0);
+  exchange.vkladka=0;exchange.holyday=0;ui.draw_exchange_weekend(0);
+  exchange.holyday=1;ui.multiplayer.events_open=true;ui.draw_exchange_weekend(0);
+  assert.equal(labels.length,0);
 }
 // All seven boards have three distinct sprites inside the 16 x 18 rank gutter.
 {

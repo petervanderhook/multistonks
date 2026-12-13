@@ -107,6 +107,9 @@ int wmain(int argc,wchar_t** argv){
         assert(!calls.VoiceRoutes()[0].call);
         calls.SetGameSeconds(1172799); // a second before the two-day deadline
         assert(has(command(1,{"answer",1,4},122),"connected"));
+        auto away=Parse(R"({"kind":"friends","op":"list","start":0,"name":"Mio","out":1})");
+        assert(away&&away->profile.out&&!Parse(R"({"kind":"friends","op":"list","start":0,"name":"Mio","out":2})"));
+        assert(has(command(1,*away,122),"connected")); // ongoing conversations stay up
         auto route=calls.VoiceRoutes()[0];
         assert(route.call&&route.first==live[0].connectionGeneration&&route.second==live[1].connectionGeneration);
         assert(!calls.VoiceRoutes()[1].call);
@@ -115,15 +118,17 @@ int wmain(int argc,wchar_t** argv){
         assert(has(command(0,{"hangup",2,4},135),"ended"));
         assert(!calls.VoiceRoutes()[0].call);
         assert(has(command(1,{"hangup",1,4},136),"stale"));
+        assert(has(command(0,{"dial",2,5},137),"busy"));
+        assert(has(command(0,*report,137),R"("out":1)"));
+        command(1,*zero,137);
         assert(has(command(0,{"dial",2,5},137),"wait"));
         refresh(8000);
         assert(has(command(0,{"dial",2,5},11000),"dialing"));
         calls.SetGameSeconds(1345599); // accelerated host, 48 game hours already elapsed
         for(auto t:{16000,23000})refresh(t);
-        assert(has(command(1,*zero,25999),R"("answerMs":1)"));
-        assert(has(command(1,{"answer",1,6},26000),"stale"));
+        assert(has(command(1,*zero,26000),R"("answerMs":15000)"));
         for(auto t:{31000,39000})refresh(t);
-        assert(!has(command(1,*zero,40999),"ringing"));
+        assert(has(command(1,*zero,40999),R"("answerMs":1)"));
         assert(has(command(1,{"answer",1,6},41000),"stale"));
         assert(has(command(0,{"dial",2,7},41010),"dialing"));
         assert(has(command(1,{"hangup",1,8},41011),"ended"));
@@ -135,6 +140,8 @@ int wmain(int argc,wchar_t** argv){
         assert(has(command(1,*zero,71013),"connected"));
         assert(has(command(1,{"hangup",1,10},71013),"ended"));
         assert(has(command(0,{"dial",2,11},71014),"dialing"));
+        assert(!has(command(1,*away,71014),"ringing"));
+        assert(!has(command(0,*report,71014),"dialing"));
         ++live[1].connectionGeneration;
         assert(!has(command(1,*zero,71015),"ringing"));
         assert(has(command(1,{"answer",1,12},71016),"stale"));

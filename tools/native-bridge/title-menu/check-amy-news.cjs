@@ -28,7 +28,7 @@ for(const name of ['market_news_update','market_replaced_popup','news_noop_decli
  const start=source.indexOf(name+' = fun (');assert(start>=0);const end=/\r?\n}\r?\n/g;end.lastIndex=start;const match=end.exec(source);assert(match);vm.runInContext(translate(source.slice(start,match.index+match[0].length)),context);}
 const fixture=()=>({alive:true,title:'localized-218',text:'localized-1926',deistvie:'s_ezda',typenow:1,vidmova:'Pusto',answer_bind:undefined,
  array_arguments_for_deistvie:[],deistvie3:0,buttons:0,scripts_array:0,array_buttons:0,mp_news_ready:true});
-function reachBothDeadlines(notice){gameNow=notice.expires;now+=15000000;}
+function reachBothDeadlines(notice){gameNow=notice.expires;now+=30000000;}
 function reset(){calls=[];destroyed=[];popups=[fixture()];gameNow=2500000000;now=100;calendarDay=1;calendarYear=1991;allowHorseBind=false;bindingCalls=[];context.global={};expectedDestroyType=1;context.multiplayer={development_clock_ui:true,news_sequence:0,event_history:[],notices:[],events_open:false};}
 function check(value){++checks;assert(value,'check '+checks);}
 reset();let candidate=context.classify_host_notice(popups[0]);check(candidate.choice&&!candidate.phone&&!candidate.outing&&candidate.arguments.length===0);
@@ -46,8 +46,8 @@ for(const answer of [true,false]){reset();context.replace_host_information_notic
  check(calls.length===1&&calls[0].action===(answer?'s_ezda':'Pusto')&&calls[0].args.length===0);context.resolve_news_choice(n,!answer);context.expire_news_notice(n);check(calls.length===1);}
 reset();context.replace_host_information_notices();const n=context.multiplayer.notices[0];
 gameNow=n.expires;
-check(context.news_pending(n)&&context.news_grace_seconds(n)===15);
-now+=14999999;
+check(context.news_pending(n)&&context.news_grace_seconds(n)===30);
+now+=29999999;
 check(context.news_pending(n)&&context.news_grace_seconds(n)===1);
 now+=1;
 check(!context.news_pending(n));

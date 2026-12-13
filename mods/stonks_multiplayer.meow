@@ -36,6 +36,36 @@ write_probe = fun (message) {
   }
 }
 
+-- Options uses its own palette while the simulation continues. On return
+-- keep the previous world theme only if neither month nor settings changed.
+world_palette_step = fun (options) {
+  if (options) {
+    multiplayer.options_visible = true
+    return
+  }
+  let returning = multiplayer.options_visible
+  multiplayer.options_visible = false
+  if (!variable_global_exists("theme") or !variable_global_exists("my_pal_sprite")
+      or !variable_global_exists("themechoose") or !variable_global_exists("palnumber")
+      or !host_world_active()) {
+    multiplayer.world_palette = undefined
+    return
+  }
+  let date = mods_get_date()
+  if (is_undefined(date)) { return }
+  let old = multiplayer.world_palette
+  if (returning and !is_undefined(old) and old.month == date.month
+      and old.choice == global.themechoose and old.number == global.palnumber
+      and old.sprite == global.my_pal_sprite and old.theme != global.theme) {
+    global.theme = old.theme
+  }
+  if (is_undefined(old) or old.month != date.month or old.choice != global.themechoose
+      or old.number != global.palnumber or old.sprite != global.my_pal_sprite or old.theme != global.theme) {
+    multiplayer.world_palette = { month: date.month, choice: global.themechoose,
+        number: global.palnumber, sprite: global.my_pal_sprite, theme: global.theme }
+  }
+}
+
 native_options_screen_active = fun () {
   -- Instance queries include descendants. Only the actual Options screen
   -- owns settings input; title/replacement descendants must keep their UI.
@@ -3107,7 +3137,7 @@ replace_host_information_notices = fun () {
         decline: decline,
         answer_bind: answer_bind,
         state: "pending",
-        game_timed: timed, expires: starts + duration, minimum_until: get_timer() + 15000000
+        game_timed: timed, expires: starts + duration, minimum_until: get_timer() + 30000000, response_rate: multiplayer.mail_rate
       }
       if (variable_struct_exists(candidate, "house_terms") and !is_undefined(candidate.house_terms)) {
         notice.house_terms = candidate.house_terms
@@ -3144,7 +3174,7 @@ replace_host_information_notices = fun () {
         array_push(multiplayer.notices, notice)
       }
       multiplayer.news_sequence = notice.id
-      mail_focus_arrival(notice)
+      if (!phone_offer or !multiplayer.activity_out) { mail_focus_arrival(notice) }
       news_insert_history(notice)
       multiplayer.news_dirty = true
       -- Follow the phone handler's actual new question, even when it is
@@ -3177,6 +3207,7 @@ replace_host_information_notices = fun () {
         variable_instance_set(popup, "deistvie", asset_get_index("Pusto"))
       }
       instance_destroy(popup)
+      if (phone_offer and multiplayer.activity_out) { expire_news_notice(notice) }
       }
     }
     index -= 1
@@ -3426,11 +3457,37 @@ news_game_seconds = fun () {
 }
 
 -- A fast calendar cannot run out a live decision before the reader has
--- 15 real seconds. Native eligibility checks still run at answer time.
+-- 30 real seconds. Native eligibility checks still run at answer time.
 news_grace_seconds = fun (notice) {
   if (!variable_struct_exists(notice, "minimum_until") or is_undefined(notice.minimum_until)
       or news_game_seconds() < notice.expires) { return 0 }
   return max(0, ceil((notice.minimum_until - get_timer()) / 1000000))
+}
+
+-- Measure simulated hours per second across several frames and day transitions.
+-- A time jump on join must not become the displayed response window.
+news_sample_rate = fun (seconds, now) {
+  let elapsed = now - multiplayer.mail_sample_at
+  if (multiplayer.mail_sample_at > 0 and elapsed < 5000000) { return }
+  let advanced = seconds - multiplayer.mail_sample_game
+  if (multiplayer.mail_sample_at > 0 and elapsed <= 10000000 and advanced > 0) {
+    let rate = advanced / 3600 * 1000000 / elapsed
+    if (rate <= 30) { multiplayer.mail_rate = rate }
+  }
+  multiplayer.mail_sample_game = seconds
+  multiplayer.mail_sample_at = now
+}
+
+-- Freeze the conversion for a given offer so its countdown never jumps up
+-- when the clock is sampled again. Eligibility still uses both real deadlines.
+news_hours_left = fun (notice) {
+  let hours = max(0, (notice.expires - news_game_seconds()) / 3600)
+  if (variable_struct_exists(notice, "minimum_until") and is_real(notice.minimum_until)) {
+    let rate = multiplayer.mail_rate
+    if (variable_struct_exists(notice, "response_rate") and is_real(notice.response_rate)) { rate = notice.response_rate }
+    if (is_real(rate)) { hours = max(hours, (notice.minimum_until - get_timer()) / 1000000 * rate) }
+  }
+  return ceil(hours)
 }
 
 news_now = fun (notice) {
@@ -3950,9 +4007,62 @@ draw_reload_notice = fun (status) {
   draw_set_valign(vertical)
 }
 
-draw_news_ticker = fun () {
-  if (!host_world_active() or !variable_global_exists("stonks_mp_native_topbar_ready")
-      or variable_global_get("stonks_mp_native_topbar_ready") != 1) {
+-- Give both boards a strip above the entire playfield. Keeping the old
+-- bottom edge fixed also moves native hit tests with the visible controls.
+activity_camera_update = fun (active) {
+  let saved = multiplayer.activity_camera
+  if (!active and is_undefined(saved)) { return }
+  let camera = view_get_camera(0)
+  if (camera < 0) { return }
+  let y = camera_get_view_y(camera)
+  let height = camera_get_view_height(camera)
+  if (!is_undefined(saved)) {
+    if (camera == saved.id) {
+      if (active and height == saved.height + 13 and y == saved.y - 13) { return }
+      if (height == saved.height + 13) {
+        height = saved.height
+        camera_set_view_size(camera, camera_get_view_width(camera), height)
+      }
+      if (y == saved.y - 13) {
+        y = saved.y
+        camera_set_view_pos(camera, camera_get_view_x(camera), y)
+      }
+    }
+    multiplayer.activity_camera = undefined
+  }
+  if (active and height > 0) {
+    multiplayer.activity_camera = { id: camera, y: y, height: height }
+    camera_set_view_size(camera, camera_get_view_width(camera), height + 13)
+    camera_set_view_pos(camera, camera_get_view_x(camera), y - 13)
+  }
+}
+
+draw_activity_status = fun (x, y, width, layout) {
+  let date = mods_get_date()
+  if (is_undefined(date) or !variable_global_exists("money")) { return }
+  let month = "0" + string(date.month)
+  let day = "0" + string(date.day)
+  let calendar = string(date.year) + "/" + string_copy(month, string_length(month) - 1, 2)
+      + "/" + string_copy(day, string_length(day) - 1, 2)
+  let cash = player_yen(round(global.money))
+  let income = ""
+  if (variable_global_exists("dohod") and is_real(global.dohod)) { income = "Income " + player_yen(round(global.dohod)) }
+  let right = width - 13
+  let start = layout.right + 6
+  let space = (right - start - string_width(calendar) - 8) / 2
+  draw_set_color(news_color("color4", make_color_rgb(255, 119, 119)))
+  draw_rectangle(x, y, x + width, y + layout.bottom, false)
+  draw_set_color(news_color("color1", c_white))
+  let row = y + layout.text_y
+  draw_text_transformed(x + start, row, cash, min(1, (space - 3) / max(1, string_width(cash))), layout.text_scale_y, 0)
+  draw_text_transformed(x + start + space, row, income, min(1, space / max(1, string_width(income))), layout.text_scale_y, 0)
+  draw_text_transformed(x + right - string_width(calendar), row, calendar, 1, layout.text_scale_y, 0)
+
+}
+
+draw_news_ticker = fun (activity) {
+  if (!host_world_active() or (!activity and (!variable_global_exists("stonks_mp_native_topbar_ready")
+      or variable_global_get("stonks_mp_native_topbar_ready") != 1))) {
     return
   }
   news_refresh_summary()
@@ -3976,6 +4086,7 @@ draw_news_ticker = fun () {
   draw_set_valign(fa_top)
   draw_set_alpha(1)
   let layout = news_ticker_geometry(camera_get_view_width(camera), string_height("Ag"))
+  if (activity) { draw_activity_status(origin_x, origin_y, camera_get_view_width(camera), layout) }
   -- The paper belongs to the visible top bar, including an empty queue.
   draw_set_color(c_white)
   draw_rectangle(origin_x + layout.left, origin_y + layout.top,
@@ -4949,8 +5060,8 @@ mail_scroll = fun (x, y, delta) {
   if (y < 63 or y > 245 or x < 15 or x > 497) { return }
   if (!multiplayer.players_open and !multiplayer.irc_open and !multiplayer.forum_open) {
     if (multiplayer.decisions_open) {
-      let last = max(0, ceil(array_length(mail_decisions()) / 5) - 1)
-      multiplayer.decision_page = clamp(multiplayer.decision_page + delta, 0, last)
+      let last = max(0, array_length(mail_decisions()) - 5)
+      multiplayer.decision_start = clamp(multiplayer.decision_start + delta, 0, last)
       multiplayer.decision_rows = []
     } else if (x <= 160 and y <= 137) {
       multiplayer.folder_start = clamp(multiplayer.folder_start + delta, 0, array_length(news_categories()) - 5)
@@ -5094,13 +5205,20 @@ forum_click = fun (x, y) {
     if (multiplayer.board == board) { return }
     multiplayer.board = board
     forum_reset()
-  } else if (multiplayer.board == 5 and y >= 83 and y < 143) {
-    let index = floor((y - 83) / 20)
+  } else {
+    let top = 101
+    let stride = 39
+    if (multiplayer.board == 5) {
+      top = 83
+      stride = 20
+    }
+    if (x > 492 or y < top or (y - top) % stride > 17) { return }
+    let index = floor((y - top) / stride)
     if (index >= array_length(multiplayer.leaders)) { return }
     multiplayer.focus_slot = multiplayer.leaders[index].slot
     multiplayer.worth_age = 0
     multiplayer.worth_series = undefined
-  } else { return }
+  }
   if (!multiplayer.player_busy) { multiplayer.player_next = 0 }
 }
 
@@ -5206,15 +5324,15 @@ draw_forum = fun (ox, oy, blue, ink) {
     i += 1
   }
   let worth = multiplayer.board == 5
-  let units = ["", " cars", " artworks", "", "", "", " collectibles"]
+  let units = ["", " cars", " pts", "", "", "", " pts"]
   i = 0
   while (i < array_length(multiplayer.leaders)) {
     let leader = multiplayer.leaders[i]
     let top = oy + 83 + i * 20
     if (!worth) { top = oy + 101 + i * 39 }
-    let selected = worth and leader.slot == multiplayer.focus_slot
+    let selected = leader.slot == multiplayer.focus_slot
     draw_set_color(make_color_rgb(233, 233, 239))
-    if (worth and mail_hover(ox + 19, top, ox + 492, top + 17)) { draw_set_color(make_color_rgb(207, 224, 255)) }
+    if (mail_hover(ox + 19, top, ox + 492, top + 17)) { draw_set_color(make_color_rgb(207, 224, 255)) }
     if (selected) { draw_set_color(blue) }
     mail_rectangle(ox + 19, top, ox + 492, top + 17, false)
     let y = mail_text_y(top, top + 17)
@@ -5227,16 +5345,29 @@ draw_forum = fun (ox, oy, blue, ink) {
     let amount_x = mail_x(ox + 484) - string_width(label)
     draw_text(mail_x(ox + 61), y, mail_fit(leader.name, amount_x - mail_x(ox + 68)))
     draw_text(amount_x, y, label)
+    if (selected and !worth) {
+      -- Only public podium results are visible here. Keep Fortune private.
+      draw_set_color(ink)
+      mail_text(ox + 24, oy + 213, mail_fit(leader.name, 204))
+      let detail = titles[multiplayer.board - 1] + " #" + string(i + 1)
+      if (array_length(multiplayer.leaders) > 1) {
+        let gap = multiplayer.leaders[0].count - leader.count
+        let comparison = " behind #1"
+        if (i == 0) {
+          gap = leader.count - multiplayer.leaders[1].count
+          comparison = " ahead of #2"
+        }
+        let difference = player_yen(gap)
+        if (units[multiplayer.board - 1] != "") { difference = string(gap) + units[multiplayer.board - 1] }
+        detail += "    " + difference + comparison
+      }
+      mail_text(ox + 24, oy + 227, mail_fit(detail, 460))
+    }
     i += 1
   }
   if (worth) { forum_plot(ox, oy, blue, ink) }
   draw_set_color(ink)
-  let note = "Top 3 online / Includes starter items"
-  if (multiplayer.board == 1) { note = "Top 3 online / Property value including your starting home" }
-  if (multiplayer.board == 6) { note = "Top 3 online / Total winnings this character" }
-  if (multiplayer.board == 7) { note = "Top 3 online / Unique arcade collectibles" }
-  if (multiplayer.board == 4) { note = "Top 3 online / Cash on hand" }
-  if (worth) { note = "Select a player to view their net worth history." }
+  let note = "Select a player to view their details."
   if (i == 0) { note = "No rankings yet." }
   if (!multiplayer.directory) { note = "Update the host to enable rankings." }
   mail_text(ox + 20, oy + 249, note)
@@ -5326,16 +5457,6 @@ mail_decisions = fun () {
 }
 
 mail_decision_click = fun (x, y) {
-  if (y >= 225 and y <= 242) {
-    let page = multiplayer.decision_page
-    if (x >= 386 and x <= 407) { page = max(0, page - 1) }
-    if (x >= 468 and x <= 489) { page += 1 }
-    if (page != multiplayer.decision_page) {
-      multiplayer.decision_page = page
-      multiplayer.decision_rows = []
-    }
-    return
-  }
   if (x < 18 or x > 493 or y < 80 or y >= 220) { return }
   let row = floor((y - 80) / 28)
   if (row >= array_length(multiplayer.decision_rows)) { return }
@@ -5402,9 +5523,8 @@ mail_draw_scroll = fun (x, y, width, line) {
 
 draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
   let count = array_length(rows)
-  let pages = max(1, ceil(count / 5))
-  let page = min(multiplayer.decision_page, pages - 1)
-  multiplayer.decision_page = page
+  let start = clamp(multiplayer.decision_start, 0, max(0, count - 5))
+  multiplayer.decision_start = start
   multiplayer.decision_rows = []
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 222, 15)
   draw_set_color(ink)
@@ -5415,8 +5535,8 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
   if (count == 0) { mail_text(ox + 25, oy + 91, "No decisions pending.") }
   let hovered = undefined
   let row = 0
-  while (row < 5 and page * 5 + row < count) {
-    let notice = rows[page * 5 + row]
+  while (row < 5 and start + row < count) {
+    let notice = rows[start + row]
     array_push(multiplayer.decision_rows, notice)
     let top = 80 + row * 28
     let hover = my >= top and my < top + 28 and mx >= 18 and mx <= 493
@@ -5446,10 +5566,9 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
     }
     let time = "Open"
     if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
-      let hours = ceil((notice.expires - news_now(notice)) / 3600)
+      let hours = news_hours_left(notice)
       time = string(hours) + "h"
-      if (news_grace_seconds(notice) > 0) { time = string(news_grace_seconds(notice)) + "s" }
-      if (hours > 48) { time = string(ceil(hours / 24)) + "d" }
+      if (!notice.phone and hours > 48) { time = string(ceil(hours / 24)) + "d" }
       if (variable_struct_exists(notice, "same_day") and notice.same_day) { time = "Today" }
       if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { time = "On trip" }
     }
@@ -5461,11 +5580,8 @@ draw_mail_decisions = fun (ox, oy, mx, my, rows, blue, ink) {
     row += 1
   }
   multiplayer.decision_hover = hovered
-  mail_button(ox + 386, oy + 225, ox + 407, oy + 242, "<", false, blue, ink)
-  mail_button(ox + 468, oy + 225, ox + 489, oy + 242, ">", false, blue, ink)
+  mail_scroll_track(ox + 493, oy + 80, oy + 220, start, count, blue, 5)
   draw_set_color(ink)
-  mail_text(ox + 419, oy + 228, string(page + 1) + " / " + string(pages))
-  mail_text(ox + 20, oy + 228, "Click a subject to read the full message.")
   mail_text(ox + 20, oy + 249, mail_fit(multiplayer.decision_result, 466))
 }
 
@@ -5583,7 +5699,6 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   mail_text(ox + 20, oy + 249, string(total) + " messages")
   if (is_undefined(multiplayer.events_selected)) {
     mail_text(ox + 174, oy + 77, "No messages in this folder.")
-    mail_text(ox + 174, oy + 113, "Expired keeps the last 3 months.")
   }
   if (multiplayer.news_capacity_warning) { mail_text(ox + 134, oy + 249, "Archive limit reached") }
 }
@@ -5627,9 +5742,8 @@ draw_host_notice = fun (origin_x, origin_y) {
   if (news_pending(notice)) {
     status = "Unread"
     if (variable_struct_exists(notice, "game_timed") and notice.game_timed) {
-      let hours = ceil((notice.expires - news_now(notice)) / 3600)
+      let hours = news_hours_left(notice)
       status = string(hours) + "h left"
-      if (news_grace_seconds(notice) > 0) { status = string(news_grace_seconds(notice)) + "s left" }
       if (!notice.phone and hours > 24) { status = string(ceil(hours / 24)) + " days left" }
       if (variable_struct_exists(notice, "same_day") and notice.same_day) { status = "Today only" }
       if (variable_struct_exists(notice, "vacation_fishing") and notice.vacation_fishing) { status = "During vacation" }
@@ -5688,6 +5802,8 @@ player_directory_reset = fun () {
   multiplayer.player_share = false
   multiplayer.player_incoming = 0
   multiplayer.directory = false
+  multiplayer.out_supported = false
+  multiplayer.reported_out = false
   multiplayer.medals = []
   forum_reset()
 }
@@ -5724,21 +5840,54 @@ forum_estate = fun () {
   return undefined
 }
 
+forum_points = fun (rarity) {
+  if (!mp_setup_index_valid(rarity, 3)) { return 0 }
+  let points = [1, 3, 5, 9]
+  return points[rarity]
+}
+
+-- An owned artwork is a JSON row [rarity, sprite, frame, prices...].
+forum_art = fun () {
+  let count = player_owned_count("art_collection")
+  if (is_undefined(count)) { return undefined }
+  let score = 0
+  let i = 0
+  while (i < count) {
+    let encoded = ds_list_find_value(global.art_collection, i)
+    if (is_string(encoded)) {
+      let row = undefined
+      do { row = json_parse(encoded, undefined, true) } catch error { row = undefined }
+      if (is_array(row) and array_length(row) >= 3) { score += forum_points(row[0]) }
+    }
+    i += 1
+  }
+  return score
+}
+
+-- The collection stores unlocks. Its matching catalog entry carries rarity.
 forum_arcade = fun () {
   if (!variable_global_exists("gacha_shtuki") or !is_array(global.gacha_shtuki)) { return undefined }
-  let owned = 0
+  let ctrl = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(ctrl) or !variable_instance_exists(ctrl, "toys_list")) { return undefined }
+  let catalog = variable_instance_get(ctrl, "toys_list")
+  if (!is_array(catalog)) { return undefined }
+  let score = 0
   let i = 0
-  while (i < array_length(global.gacha_shtuki)) {
+  while (i < array_length(global.gacha_shtuki) and i < array_length(catalog)) {
     let series = global.gacha_shtuki[i]
-    if (!is_array(series)) { return undefined }
+    let toys = catalog[i]
+    if (!is_array(series) or !is_array(toys)) { return undefined }
     let j = 0
-    while (j < array_length(series)) {
-      if (series[j] > 0) { owned += 1 }
+    while (j < array_length(series) and j < array_length(toys)) {
+      let toy = toys[j]
+      if (is_real(series[j]) and series[j] > 0 and is_array(toy) and array_length(toy) >= 3) {
+        score += forum_points(toy[2])
+      }
       j += 1
     }
     i += 1
   }
-  return owned
+  return score
 }
 
 forum_winnings = fun () {
@@ -5746,6 +5895,16 @@ forum_winnings = fun () {
   let amount = variable_global_get("stonks_mp_winnings")
   if (!journey_number(amount) or amount < 0) { return 0 }
   return round(amount)
+}
+
+-- The city map is still available for calls. Activity rooms and the
+-- games that run inside the home room use the same busy state.
+activity_busy = fun () {
+  if (!variable_global_exists("stonks_mp_native_room_name")) { return false }
+  let room = variable_global_get("stonks_mp_native_room_name")
+  if (room != "RoomMain" and room != "r_city") { return room != "" and room != "r_init" }
+  return instance_number(asset_get_index("o_bar")) > 0 or instance_number(asset_get_index("o_blackjack")) > 0
+      or instance_number(asset_get_index("o_horse")) > 0 or instance_number(asset_get_index("o_meeting")) > 0
 }
 
 player_report = fun () {
@@ -5759,6 +5918,7 @@ player_report = fun () {
   report.name = string_copy(global.myname, 1, 24)
   if (multiplayer.directory) {
     report.start = multiplayer.player_start
+    if (multiplayer.out_supported and multiplayer.activity_out) { report.out = 1 }
     if (multiplayer.forum_open) {
       report.board = multiplayer.board
       report.start = 0
@@ -5768,7 +5928,7 @@ player_report = fun () {
         if (report.age >= 365) { report.age = 0 }
       }
     }
-    let art = player_owned_count("art_collection")
+    let art = forum_art()
     if (!is_undefined(art)) { report.art = art }
     if (variable_global_exists("money") and journey_number(global.money)) {
       report.cash = abs(round(global.money))
@@ -5808,13 +5968,15 @@ player_phone_action = fun (slot, ticket, op) {
 
 player_phone_notice = fun () {
   let item = multiplayer.player_call
-  if (is_undefined(item)) { return undefined }
+  if (is_undefined(item) or (multiplayer.activity_out and item.phone != "connected")) { return undefined }
   let minimum = undefined
+  let rate = multiplayer.mail_rate
+  if (variable_struct_exists(item, "response_rate")) { rate = item.response_rate }
   if (variable_struct_exists(item, "minimum_until")) { minimum = item.minimum_until }
   if (item.phone != "connected" and news_game_seconds() >= item.answerBy
       and (is_undefined(minimum) or get_timer() >= minimum)) { return undefined }
   return { player_call: item.phone, slot: item.slot, ticket: item.ticket,
-      title: item.name, call_id: item.callId, game_timed: true, expires: item.answerBy, duration: 172800, minimum_until: minimum }
+      title: item.name, call_id: item.callId, game_timed: true, expires: item.answerBy, duration: 172800, minimum_until: minimum, response_rate: rate }
 }
 
 players_refresh = fun () {
@@ -5852,6 +6014,7 @@ players_refresh = fun () {
           let incoming = 0
           let on_phone = false
           let compact = variable_struct_exists(reply, "compact") and reply.compact == true
+          multiplayer.out_supported = compact and variable_struct_exists(reply, "outStatus") and reply.outStatus == 1
           let ranking = compact and variable_struct_exists(reply, "board")
           let count = array_length(reply.rows)
           let first = 0
@@ -5893,8 +6056,15 @@ players_refresh = fun () {
                   or item.answerSecond < 0 or item.answerSecond >= 86400 or item.answerSecond != floor(item.answerSecond)
                   or item.state == "you") { return }
               if (variable_struct_exists(item, "answerMs")) {
-                if (!is_real(item.answerMs) or item.answerMs < 0 or item.answerMs > 15000) { return }
+                if (!is_real(item.answerMs) or item.answerMs < 0 or item.answerMs > 30000) { return }
                 item.minimum_until = get_timer() + item.answerMs * 1000
+                item.response_rate = multiplayer.mail_rate
+                let prior = multiplayer.player_call
+                if (!is_undefined(prior) and prior.ticket == item.ticket and prior.slot == item.slot
+                    and variable_struct_exists(prior, "minimum_until") and variable_struct_exists(prior, "response_rate")) {
+                  item.response_rate = prior.response_rate
+                  item.minimum_until = min(prior.minimum_until, item.minimum_until)
+                }
               }
               item.answerBy = item.answerDay * 86400.0 + item.answerSecond
               if ((item.phone == "dialing" or item.phone == "ringing") != (item.answerBy > 0)) { return }
@@ -5990,7 +6160,11 @@ players_refresh = fun () {
       }
     }
   }
+  if (multiplayer.reported_out != multiplayer.activity_out and !multiplayer.player_busy) {
+    multiplayer.player_next = 0
+  }
   if (now >= multiplayer.player_next) {
+    multiplayer.reported_out = multiplayer.activity_out
     if (multiplayer.player_busy) {
       multiplayer.player_busy = false
       multiplayer.irc_sending = false
@@ -6094,11 +6268,15 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
       }
       mail_text(ox + 194, oy + top + 3, label)
     }
-    if (controls[2] != "") {
+    let busy = variable_struct_exists(item, "out") and item.out == 1
+    if (controls[2] != "" and (!busy or controls[2] != "ask")) {
       draw_player_button(ox + 286, oy + top, ox + 410, controls[1], accent, ink, focus and mx >= 286 and mx <= 410)
     }
     if (item.state == "incoming") {
       draw_player_button(ox + 416, oy + top, ox + 490, "Decline", accent, ink, focus and mx >= 416 and mx <= 490)
+    } else if (busy) {
+      draw_set_color(ink)
+      mail_text(ox + 434, oy + top + 3, "Busy")
     } else if (variable_struct_exists(item, "phone") and item.phone == "ready") {
       draw_player_button(ox + 416, oy + top, ox + 490, "Call", accent, ink, focus and mx >= 416 and mx <= 490)
     }
@@ -6108,7 +6286,6 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
   let note = multiplayer.player_note
   if (note == "" and i == 0) { note = "No characters online." }
   if (note == "") { note = detail }
-  if (note == "") { note = "H = Host    Friends' assets refresh every few seconds." }
   if (multiplayer.player_busy) { note = "Sending..." }
   mail_text(ox + 20, oy + 249, mail_fit(note, 470))
 }
@@ -6120,10 +6297,12 @@ input_players = fun (x, y) {
   let controls = player_controls(row.state)
   let op = ""
   if (x >= 286 and x <= 410) { op = controls[2] }
+  let busy = multiplayer.activity_out or (variable_struct_exists(row, "out") and row.out == 1)
+  if (busy and op == "ask") { return }
   if (x >= 416 and x <= 490) {
     if (row.state == "incoming") {
       op = "decline"
-    } else if (variable_struct_exists(row, "phone") and row.phone == "ready") {
+    } else if (!busy and variable_struct_exists(row, "phone") and row.phone == "ready") {
       player_phone_action(player_slot(i), row.ticket, "dial")
       return
     }
@@ -6137,6 +6316,7 @@ input_players = fun (x, y) {
 pending_phone_notice = fun () {
   let call = player_phone_notice()
   if (!is_undefined(call)) { return call }
+  if (multiplayer.activity_out) { return undefined }
   let index = array_length(multiplayer.event_history) - 1
   while (index >= 0) {
     let notice = multiplayer.event_history[index]
@@ -6195,8 +6375,7 @@ phone_caption = fun (notice) {
     width = 118
   }
   if (!variable_struct_exists(notice, "player_call") or notice.player_call != "connected") {
-    suffix = " " + string(max(0, ceil((notice.expires - news_game_seconds()) / 3600))) + "h"
-    if (news_grace_seconds(notice) > 0) { suffix = " " + string(news_grace_seconds(notice)) + "s" }
+    suffix = " " + string(news_hours_left(notice)) + "h"
   }
   let name = string_copy(notice.title, 1, 24)
   while (string_length(name) > 0 and string_width(prefix + name + suffix) > width) {
@@ -6269,6 +6448,23 @@ draw_incoming_phone = fun () {
   draw_set_valign(vertical)
 }
 
+-- The native exchange leaves the trade columns blank when closed. Use
+-- its table position in room coordinates so the caption tracks the window.
+draw_exchange_weekend = fun (ink) {
+  if (multiplayer.events_open or !variable_global_exists("mydata")) { return }
+  let exchange = instance_find(asset_get_index("o_birza"), 0)
+  if (!instance_exists(exchange) or !variable_instance_exists(exchange, "vkladka")
+      or variable_instance_get(exchange, "vkladka") != 0
+      or !variable_instance_exists(exchange, "holyday") or variable_instance_get(exchange, "holyday") != 1) { return }
+  let weekday = date_get_weekday(global.mydata)
+  if (weekday != 0 and weekday != 6) { return }
+  let x = variable_instance_get(exchange, "x") + variable_instance_get(exchange, "width_draw") - 63
+  let y = variable_instance_get(exchange, "y") + 99
+  draw_set_color(ink)
+  draw_text(round(x - string_width("Closed on") / 2), y, "Closed on")
+  draw_text(round(x - string_width("Weekends") / 2), y + 13, "Weekends")
+}
+
 draw_host_events = fun () {
   -- A native question may own input briefly while its initialized content is
   -- moved to News. Hide during that interval without discarding the selected
@@ -6303,6 +6499,7 @@ draw_host_events = fun () {
   let ink = news_color("color2", make_color_rgb(0, 48, 59))
   let accent = news_color("color4", make_color_rgb(255, 119, 119))
   let control = instance_find(asset_get_index("o_control"), 0)
+  draw_exchange_weekend(ink)
   let toolbar = news_toolbar_layout(control)
   let bottom = toolbar.bottom
   let labels = toolbar.labels
@@ -6505,7 +6702,7 @@ input_host_events = fun () {
         multiplayer.decisions_open = true
         multiplayer.decision_rows = []
         multiplayer.decision_result = ""
-        multiplayer.decision_page = 0
+        multiplayer.decision_start = 0
       } else if (x >= 108 and x <= 178) {
         mail_open_inbox()
       } else if (multiplayer.native_mode and multiplayer.session_ready and multiplayer.session_role == "guest"
@@ -8154,7 +8351,7 @@ multiplayer = {
   irc_limit: 0,
   irc_after: 0,
   irc_scroll: 0,
-  mail_seconds: 0,
+  mail_seconds: 0, mail_rate: 4.8, mail_sample_at: 0, mail_sample_game: 0,
   player_rows: [],
   player_offset: 0,
   player_start: 0,
@@ -8173,7 +8370,8 @@ multiplayer = {
   player_share: false,
   player_received: 0,
   player_next: 0,
-  player_busy: false,
+  activity_camera: undefined, world_palette: undefined, options_visible: false,
+  player_busy: false, out_supported: false, reported_out: false, activity_out: false,
   listening_id: 0,
   talking_id: 0,
   hung_up_id: 0,
@@ -8201,7 +8399,7 @@ multiplayer = {
   decisions_open: false,
   decision_rows: [],
   decision_result: "",
-  decision_page: 0,
+  decision_start: 0,
   decision_next: 0,
   decision_hover: undefined,
   decision_title: undefined,
@@ -8220,7 +8418,9 @@ multiplayer = {
     if (journey_input()) { return }
     -- The ready multiplayer controller keeps simulating under native Options.
     -- Its hidden HUD must not consume the menu's mouse or keyboard input.
-    if (native_options_screen_active()) { return }
+    let options = native_options_screen_active()
+    world_palette_step(options)
+    if (options) { return }
     journey_sample()
     restore_host_world_tab()
     refresh_bank_landing()
@@ -8240,7 +8440,15 @@ multiplayer = {
       multiplayer.events_selected = undefined
     }
     capture_host_speed_inputs()
-    if (at_title) { multiplayer.mail_seconds = 0 }
+    multiplayer.activity_out = !at_title and host_world_active() and activity_busy()
+    let sport = multiplayer.activity_out and (instance_number(asset_get_index("o_pachinko")) > 0
+        or instance_number(asset_get_index("o_player_golf")) > 0)
+    activity_camera_update(sport)
+    if (at_title) {
+      multiplayer.mail_seconds = 0
+      multiplayer.mail_sample_at = 0
+      multiplayer.mail_rate = 4.8
+    }
     if (host_world_active()) {
       let clock = instance_find(asset_get_index("o_control"), 0)
       if (instance_exists(clock) and variable_instance_exists(clock, "mydatetime")) {
@@ -8250,6 +8458,7 @@ multiplayer = {
         let progress = variable_instance_get(clock, "timer")
         if (is_real(serial) and serial > 0 and is_real(progress)) {
           multiplayer.mail_seconds = floor(serial * 86400.0 + clamp(progress, 0, 100) * 864 + 0.5)
+          news_sample_rate(multiplayer.mail_seconds, get_timer())
         }
       }
     }
@@ -8261,7 +8470,7 @@ multiplayer = {
         item.result_note = "This property or its terms have changed."
         multiplayer.news_dirty = true
       }
-      if (news_now(item) >= item.expires or news_day_expired(multiplayer.notices[notice_index])) {
+      if ((multiplayer.activity_out and item.phone) or news_now(item) >= item.expires or news_day_expired(multiplayer.notices[notice_index])) {
         if (multiplayer.notices[notice_index].state == "pending") {
           expire_news_notice(multiplayer.notices[notice_index])
         }
@@ -8618,7 +8827,7 @@ multiplayer = {
     update_legacy_news_dim_policy()
   },
   mp_topbar_draw: fun () {
-    draw_news_ticker()
+    if (is_undefined(multiplayer.activity_camera)) { draw_news_ticker(false) }
   },
   mp_title_draw: fun () {
     if (journey_pending()) { return }
@@ -8665,6 +8874,7 @@ multiplayer = {
       let palette = is_callable(pal_swap_set) and is_callable(pal_swap_reset)
           and variable_global_exists("my_pal_sprite") and variable_global_exists("theme")
       do {
+        if (!is_undefined(multiplayer.activity_camera)) { draw_news_ticker(true) }
         if (palette) {
           pal_swap_set(global.my_pal_sprite, global.theme, false)
         }
