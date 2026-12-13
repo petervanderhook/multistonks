@@ -41,7 +41,7 @@ struct NativeClientProperties::Impl {
  std::string facilitiesFailure;
  std::string hostSales;
  std::uint64_t refreshShop=0;
- struct Quote {custody::PropertyOffer offer;std::uint64_t generation;double price;};
+ struct Quote {custody::PropertyOffer offer;std::uint64_t generation;double price,index;std::string title;};
  std::int64_t buyDialog=-1;
  std::optional<Quote> quote;
  std::array<ULONGLONG,custody::MaxPropertyOffers> flashes{};
@@ -123,7 +123,7 @@ struct NativeClientProperties::Impl {
   facilitiesDay=-1;retryFacilities=0;requestingFacilities=false;facilitiesFailure.clear();
   hostSales.clear();refreshShop=0;shopDialog=-1;dialogTerms.reset();shop.reset();
   buyDialog=-1;quote.reset();flashes={};
-  Need(!purchase&&releases.empty()&&recoveries.empty());character=c;prefix="NPM1:"+pc::KeyHex(c.affinity.remoteWorld)+":"+pc::KeyHex(c.affinity.player)+":"+std::to_string(c.affinity.incarnation)+":";ownership.clear();market.reset();assembly.reset();catalogRequest=0;nextCatalog=0;nextPage=0;mirrored=false;
+  Need(!purchase&&releases.empty()&&recoveries.empty());character=c;prefix="NPM1:"+pc::KeyHex(c.affinity.remoteWorld)+":"+pc::KeyHex(c.affinity.player)+":"+std::to_string(c.affinity.incarnation)+":";ownership.clear();market.reset();assembly.reset();catalogRequest=0;nextCatalog=0;nextPage=0;mirrored=false;buyDialog=-1;quote.reset();
   RestoreShop(c);
   const auto count=Houses();std::string saved;if(Exists("stonks_mp_property_ownership")){const auto value=Get("stonks_mp_property_ownership");Need(value.m_Kind==VALUE_STRING);saved=value.ToString();}
   Log("restore_probe saved_bytes="+std::to_string(saved.size())+" rows="+std::to_string(count)
@@ -279,7 +279,13 @@ struct NativeClientProperties::Impl {
    if(id)catalogRequest=*id;
   }
  }
- double Price(CInstance* self,CInstance* other,unsigned slot){RValue out;Need(AurieSuccess(engine->CallGameScriptEx(out,"gml_Script_get_estate_price",self,other,{RValue(slot),RValue(0.0)})));const auto n=Number(out);Need(n>0);return n;}
+ double Price(CInstance* self,CInstance* other,unsigned slot){
+  // The second argument includes the listing's active sale multiplier.
+  // Passing false quotes the crossed-out price and rejects affordable deals.
+  RValue out;
+  Need(AurieSuccess(engine->CallGameScriptEx(out,"gml_Script_get_estate_price",self,other,{RValue(slot),RValue(1.0)})));
+  const auto n=Number(out);Need(n>0);return n;
+ }
  // The native question keeps just a slot index. That slot can refer to a
  // different house after a monthly refresh while the question stays open.
  std::int64_t BuyDialog(const char* script="buyhouse"){
@@ -293,11 +299,11 @@ struct NativeClientProperties::Impl {
   Need(id>=100000&&id<=INT32_MAX);return id;
  }
  void ObserveQuote(){
-  // Record the exact offer and displayed price once, before PollCatalog
-  // can replace the arrays. The daily price index may still be in flight.
-  // Begin requires the synchronized index, same offer and same price.
+  // Pin the lot before PollCatalog can replace the arrays. A daily index
+  // update can reprice that lot, but never switch a dialog to a new one.
   try{
-   const auto id=BuyDialog();if(id==buyDialog)return;
+   const auto id=BuyDialog();
+   if(id==buyDialog)return;
    buyDialog=id;quote.reset();if(id<0)return;
    Need(market&&mirrored&&!purchase);
    const auto slot=Integer(Get("buyedhouse"));
@@ -305,9 +311,37 @@ struct NativeClientProperties::Impl {
    Need(found!=market->offers.end());
    const auto local=pc::Capture(*engine,thread);
    Need(local&&local->fingerprint==market->catalog.fingerprint);
-   auto* controller=Instance(character->controller);Need(controller);
-   quote=Quote{*found,market->generation,Price(controller,controller,found->slot)};
+   const auto title=engine->CallBuiltin("variable_instance_get",{RValue(static_cast<double>(id)),RValue("title")});
+   Need(title.m_Kind==VALUE_STRING);
+   quote=Quote{*found,market->generation,0,0,title.ToString()};
   }catch(...){quote.reset();}
+ }
+ void RefreshQuote(){
+  if(!quote||!market||purchase||quote->generation!=market->generation
+     ||quote->index==market->catalog.priceBuilding)return;
+  try{
+   auto& q=*quote;
+   Need(std::find(market->offers.begin(),market->offers.end(),q.offer)!=market->offers.end());
+   const auto local=pc::Capture(*engine,thread);
+   if(!local||local->fingerprint!=market->catalog.fingerprint||local->priceBuilding!=market->catalog.priceBuilding)return;
+   auto* controller=Instance(character->controller);Need(controller);
+   const double price=Price(controller,controller,q.offer.slot);
+   auto amount=std::to_string(static_cast<std::uint64_t>(std::ceil(price)));
+   for(auto i=amount.size();i>3;i-=3)amount.insert(i-3,",");
+   const auto title=q.title+" - "+amount+" yen";
+   engine->CallBuiltin("variable_instance_set",{RValue(static_cast<double>(buyDialog)),RValue("title"),RValue(title.c_str())});
+   q.price=price;q.index=local->priceBuilding;
+  }catch(...){quote.reset();}
+ }
+ const char* PurchaseFailure()const{
+  const std::string_view reason=purchaseStage;
+  if(reason=="funds")return "Not enough cash for this property.";
+  if(reason=="availability")return "That property is no longer available.";
+  if(reason=="selection"||reason=="quoted_offer")return "Listings changed. Select a current property.";
+  if(reason=="quoted_price"||reason=="catalog_price")return "Price changed. Check the new price and try again.";
+  if(reason=="ready"&&(purchase||shop||!releases.empty()))return "Another transaction is still processing.";
+  if(reason=="owned_rows"||reason=="journal")return "Could not save the purchase. No charge.";
+  return "Property offers are refreshing. Select the property again.";
  }
  // The native confirmation dialog is destroyed after its callback. The audited buyhouse body uses globals and explicit with scopes; deferred execution uses the live local character controller, never a retained dialog pointer.
  void Begin(CInstance* self,CInstance* other,int count){purchaseStage="ready";Need(enabled&&!fault&&count==0&&Quiet()&&!shop&&!purchase&&releases.empty()&&market);purchaseStage="selection";const auto slot=Integer(Get("buyedhouse"));const auto found=std::find_if(market->offers.begin(),market->offers.end(),[&](const auto& o){return o.slot==slot;});Need(found!=market->offers.end());purchaseStage="native_catalog";const char* captureStage="initial";const auto local=pc::Capture(*engine,thread,&captureStage);if(!local){purchaseStage=captureStage;Need(false);}purchaseStage="catalog_fingerprint";Need(local->fingerprint==market->catalog.fingerprint);purchaseStage="catalog_price";Need(local->priceBuilding==market->catalog.priceBuilding);purchaseStage="availability";Need(std::find(market->availability.unavailableOffers.begin(),market->availability.unavailableOffers.end(),found->id)==market->availability.unavailableOffers.end());
@@ -438,7 +472,7 @@ struct NativeClientProperties::Impl {
   if(!character||current->affinity.remoteWorld!=character->affinity.remoteWorld||current->affinity.player!=character->affinity.player||current->affinity.incarnation!=character->affinity.incarnation||current->controller!=character->controller||current->localCreation.worldId!=character->localCreation.worldId)Bind(*current);else character=current;
   if(!Current())return;
   boundThisTick=true;
-  if(!recoveries.empty()){stage="preapply_recovery";PollRecovery();return;}const auto count=Houses();Need(count>=ownership.size());if(count>ownership.size()){ownership.resize(count);SaveOwnership();}stage="catalog";ObserveQuote();ObserveShopDialog();if(catalogRequest)PollCatalog();if(shop){stage="shop";if(!catalogRequest)PollShop();return;}stage="purchase";PollPurchase();stage="release";PollRelease();stage="catalog";if(!catalogRequest&&!purchase&&releases.empty())PollCatalog();
+  if(!recoveries.empty()){stage="preapply_recovery";PollRecovery();return;}const auto count=Houses();Need(count>=ownership.size());if(count>ownership.size()){ownership.resize(count);SaveOwnership();}stage="catalog";ObserveQuote();ObserveShopDialog();if(catalogRequest)PollCatalog();RefreshQuote();if(shop){stage="shop";if(!catalogRequest)PollShop();return;}stage="purchase";PollPurchase();stage="release";PollRelease();stage="catalog";if(!catalogRequest&&!purchase&&releases.empty())PollCatalog();
  }
 };
 NativeClientProperties::NativeClientProperties(YYTKInterface* e,AurieModule* m,bool steam,game::NativeSessionBridge& s,Callbacks c):impl_(std::make_unique<Impl>(e,m,steam,s,std::move(c))){}
@@ -508,7 +542,7 @@ bool NativeClientProperties::FacilitiesReady(const custody::Key& world,double da
 }
 bool NativeClientProperties::CheckpointSafe()const noexcept{return !impl_->fault&&(!impl_->shop||impl_->shop->finishing)&&impl_->recoveries.empty()&&(!impl_->purchase||impl_->purchase->phase==Impl::Phase::Checkpoint)&&(impl_->releases.empty()||(!impl_->purchase&&!impl_->releases.front().checkpointed&&!impl_->releases.front().cancel));}
 bool NativeClientProperties::CanShutdown()const noexcept{return !impl_->installed;}
-RValue& NativeClientProperties::Buy(CInstance* self,CInstance* other,RValue& out,int count,RValue** args){auto* s=static_cast<Impl*>(Active.load());if(!s||!s->originals[0])std::terminate();if(!s->enabled||GetCurrentThreadId()!=s->thread||s->session->Hosting()||!s->session->GetJoinBootstrap()||s->NativeOpening())return s->originals[0](self,other,out,count,args);out=RValue();try{s->Begin(self,other,count);}catch(...){s->Log(std::string("purchase_not_prepared stage=")+s->purchaseStage+" native_effect=0");try{s->Status("Wait for current property offers, then select the property again.");}catch(...){}}return out;}
+RValue& NativeClientProperties::Buy(CInstance* self,CInstance* other,RValue& out,int count,RValue** args){auto* s=static_cast<Impl*>(Active.load());if(!s||!s->originals[0])std::terminate();if(!s->enabled||GetCurrentThreadId()!=s->thread||s->session->Hosting()||!s->session->GetJoinBootstrap()||s->NativeOpening())return s->originals[0](self,other,out,count,args);out=RValue();try{s->Begin(self,other,count);}catch(...){s->Log(std::string("purchase_not_prepared stage=")+s->purchaseStage+" native_effect=0");try{s->Status(s->PurchaseFailure());}catch(...){}}return out;}
 RValue& NativeClientProperties::Delete(CInstance* self,CInstance* other,RValue& out,int count,RValue** args){auto* s=static_cast<Impl*>(Active.load());if(!s||!s->originals[1])std::terminate();if(!s->enabled||GetCurrentThreadId()!=s->thread||s->session->Hosting()||!s->session->GetJoinBootstrap()||s->NativeOpening())return s->originals[1](self,other,out,count,args);
  bool observe=false;std::size_t index=0;Key id{};Impl::Release release;try{Need(!s->fault&&s->Current()&&!s->purchase&&s->recoveries.empty()&&count==1&&Memory(args,sizeof(*args))&&Memory(args[0],sizeof(RValue)));index=static_cast<std::size_t>(Integer(*args[0]));Need(index<s->ownership.size()&&s->Houses()==s->ownership.size());id=s->ownership[index];if(Nonzero(id)){release.id=id;release.request=Random();s->ReleaseJournal(release,"intent");}observe=true;}catch(...){s->fault=true;s->Log("delete_provenance_unavailable native_original_preserved=1");}
  auto& returned=s->originals[1](self,other,out,count,args);if(observe)try{Need(s->Houses()+1==s->ownership.size());s->ownership.erase(s->ownership.begin()+index);s->SaveOwnership();if(Nonzero(id)){Need(s->releases.size()<10000);s->releases.push_back(release);s->MarkMutation();s->PublishHouseReady(false);}s->Log(Nonzero(id)?"market_delete_observed return_pending=1":"grant_delete_observed shared_supply_change=0");}catch(...){s->fault=true;s->Log("delete_readback_failed replay_forbidden=1");}return returned;
