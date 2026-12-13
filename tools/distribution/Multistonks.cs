@@ -297,8 +297,48 @@ public static class App {
    if(args!=null&&args.ContainsKey("--result")) { try { Result(args,new {ok=false,error=error.Message}); } catch {} } else MessageBox.Show(error.Message,"Multistonks",MessageBoxButtons.OK,MessageBoxIcon.Error); return 1;
   }
  }
+ // Only interactive setup touches the desktop. Never replace another shortcut.
+ static void DesktopLink(string root,bool remove) {
+  var desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+  Need(!String.IsNullOrEmpty(desktop)&&Directory.Exists(desktop),"Desktop folder unavailable.");
+  var file=Path.Combine(desktop,"MultiStonks.lnk");
+  var target=Path.Combine(root,"Multistonks.exe");
+  if(remove&&!File.Exists(file))return;
+  var shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+  object shortcut=null;
+  try {
+   shortcut=shell.GetType().InvokeMember("CreateShortcut",System.Reflection.BindingFlags.InvokeMethod,null,shell,new object[]{file});
+   var type=shortcut.GetType();
+   if(File.Exists(file)){
+    Need((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Existing desktop link left unchanged.");
+    Func<string,string> get=k=>(string)type.InvokeMember(k,System.Reflection.BindingFlags.GetProperty,null,shortcut,null);
+    Need(String.Equals(get("TargetPath"),target,StringComparison.OrdinalIgnoreCase)&&String.IsNullOrEmpty(get("Arguments")),"Existing desktop shortcut points elsewhere and was left unchanged.");
+    if(remove)File.Delete(file);
+    return;
+   }
+   if(remove)return;
+   Action<string,string> set=(k,v)=>type.InvokeMember(k,System.Reflection.BindingFlags.SetProperty,null,shortcut,new object[]{v});
+   set("TargetPath",target);set("WorkingDirectory",root);set("Description","MultiStonks multiplayer launcher");
+   type.InvokeMember("Save",System.Reflection.BindingFlags.InvokeMethod,null,shortcut,null);
+  } finally {if(shortcut!=null)Marshal.FinalReleaseComObject(shortcut);Marshal.FinalReleaseComObject(shell);}
+ }
  public sealed class Launcher : Form {
-  readonly string root; readonly ListBox worlds=new ListBox(); readonly TextBox source=new TextBox(); readonly ComboBox edition=new ComboBox(); readonly Label status=new Label();
+  void FinishSetup(string title) {
+   UseWaitCursor=false;
+   using(var prompt=new Form {Text=title,ClientSize=new System.Drawing.Size(510,192),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
+    var link=new CheckBox {Text="Create desktop shortcut",Left=20,Top=67,Width=440};
+    var play=new CheckBox {Text="Launch MultiStonks",Left=20,Top=97,Width=440};
+    var finish=new Button {Text="Finish",Left=369,Top=143,Width=120,Height=30,DialogResult=DialogResult.OK};
+    prompt.Controls.Add(new Label {Text=title+"\n"+root,Left=20,Top=12,Width=470,Height=50});
+    prompt.Controls.Add(link);prompt.Controls.Add(play);prompt.Controls.Add(finish);prompt.AcceptButton=finish;
+    if(prompt.ShowDialog(this)==DialogResult.OK){
+     if(link.Checked)try{DesktopLink(root,false);}catch(Exception e){MessageBox.Show(this,e.Message,"Shortcut unavailable");}
+     if(play.Checked)try{Process.Start(new ProcessStartInfo(Path.Combine(root,"Multistonks.exe")){WorkingDirectory=root,UseShellExecute=true});}catch(Exception e){MessageBox.Show(this,e.Message,"Launch failed");}
+    }
+   }
+   Close();
+  }
+  readonly string root; readonly ComboBox worlds=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList }; readonly TextBox source=new TextBox(); readonly ComboBox edition=new ComboBox(); readonly Label status=new Label();
   Button ButtonAt(string text,int x,int y,int width,Action action) { var button=new Button {Text=text,Left=x,Top=y,Width=width,Height=32}; button.Click+=(s,e)=>{try {action();}catch(Exception error){MessageBox.Show(this,error.Message,"Multistonks",MessageBoxButtons.OK,MessageBoxIcon.Error);}}; Controls.Add(button); return button; }
   public Launcher(string root) {
    this.root=root; Text="Multistonks — friend-test build"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
@@ -308,22 +348,24 @@ public static class App {
     source.SetBounds(18,153,475,28); source.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"); Controls.Add(source);
     ButtonAt("Browse…",500,150,90,()=>{using(var picker=new FolderBrowserDialog()) if(picker.ShowDialog(this)==DialogResult.OK) source.Text=picker.SelectedPath;});
     Controls.Add(new Label {Text="Steam 0.11.0.5 / GOG 0.11.0.5\nYour original installation and singleplayer saves stay untouched.",Left=18,Top=200,Width=570,Height=55});
-    ButtonAt("Install multiplayer",18,270,180,()=>{UseWaitCursor=true;try {Install(source.Text,root,(string)edition.SelectedItem);MessageBox.Show(this,"Installed. Open Multistonks.exe in:\n"+root,"Multistonks");Close();}finally{UseWaitCursor=false;}});
+    ButtonAt("Install multiplayer",18,270,180,()=>{UseWaitCursor=true;try {Install(source.Text,root,(string)edition.SelectedItem);FinishSetup("MultiStonks installed");}finally{UseWaitCursor=false;}});
    } else if(!String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) {
     var version=Payload(PackageRoot).version;
     Controls.Add(new Label {Text="Update your existing multiplayer installation to "+version+"?\n\n"+root+"\n\nClose all game windows and the installed launcher first. Your multiplayer profiles, save files and game settings will stay in place.",Left=18,Top=66,Width=570,Height=165});
-    ButtonAt("Update multiplayer",18,255,180,()=>{UseWaitCursor=true;try {App.Update(root);MessageBox.Show(this,"Update complete. Open Multistonks.exe in:\n"+root,"Multistonks");Close();}finally{UseWaitCursor=false;}});
+    ButtonAt("Update multiplayer",18,255,180,()=>{UseWaitCursor=true;try {App.Update(root);FinishSetup("MultiStonks updated");}finally{UseWaitCursor=false;}});
    } else {
     RequireComplete(root);
-    Controls.Add(new Label {Text="Choose a multiplayer world, then use Host, Join or Load Game inside STONKS.",Left=18,Top=62,Width=570,Height=35}); worlds.SetBounds(18,106,572,135); Controls.Add(worlds); RefreshWorlds();
-    ButtonAt("New world…",18,255,130,()=>{using(var prompt=new Form {Text="New multiplayer world",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();worlds.SelectedIndex=worlds.Items.Count-1;}}});
-    ButtonAt("Play",158,255,110,()=>{Need(worlds.SelectedIndex>=0,"Choose a multiplayer world first.");var selected=State(root).worlds[worlds.SelectedIndex];Hide();Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}finally{BeginInvoke((Action)(()=>Show()));}});});
-    ButtonAt("Singleplayer",278,255,130,()=>{var s=State(root);Process.Start(new ProcessStartInfo(Path.Combine(s.originalDirectory,"STONKS-9800.exe")) {UseShellExecute=true,WorkingDirectory=s.originalDirectory});});
-    ButtonAt("Remove mod",418,255,172,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);Close();}});
+    Controls.Add(new Label {Text="Press Play, then choose Multiplayer in STONKS. Singleplayer saves stay separate.",Left=18,Top=62,Width=570,Height=35}); worlds.SetBounds(18,146,407,28); Controls.Add(worlds); RefreshWorlds();
+    Controls.Add(new Label {Text="Multiplayer saves",Left=18,Top=119,Width=475,Height=23});
+    Controls.Add(new Label {Text="Use New profile only for a different server or a separate game.",Left=18,Top=184,Width=575,Height=32});
+    ButtonAt("New profile…",438,142,150,()=>{using(var prompt=new Form {Text="New multiplayer save profile",ClientSize=new System.Drawing.Size(370,110),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}) {var label=new TextBox {Left=12,Top=16,Width=342};var ok=new Button {Text="Create",Left=250,Top=60,Width=104,DialogResult=DialogResult.OK};prompt.Controls.Add(label);prompt.Controls.Add(ok);prompt.AcceptButton=ok;if(prompt.ShowDialog(this)==DialogResult.OK){NewWorld(root,label.Text);RefreshWorlds();worlds.SelectedIndex=worlds.Items.Count-1;}}});
+    AcceptButton=ButtonAt("Play",18,255,180,()=>{var state=State(root);var selected=state.worlds.Count==0?NewWorld(root,"Multiplayer"):state.worlds[Math.Max(0,worlds.SelectedIndex)];if(state.worlds.Count==0)RefreshWorlds();Hide();Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}finally{BeginInvoke((Action)(()=>Show()));}});});
+    ButtonAt("Singleplayer",211,255,160,()=>{var s=State(root);Process.Start(new ProcessStartInfo(Path.Combine(s.originalDirectory,"STONKS-9800.exe")) {UseShellExecute=true,WorkingDirectory=s.originalDirectory});});
+    ButtonAt("Remove mod",418,255,172,()=>{if(MessageBox.Show(this,"Remove the multiplayer game copy? Saves and private connection data will be kept.","Multistonks",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes){Uninstall(root);try{DesktopLink(root,true);}catch(Exception){/* Keep unrecognized or inaccessible shortcuts. */}Close();}});
    }
    status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
   }
-  void RefreshWorlds() { worlds.Items.Clear(); foreach(var world in State(root).worlds) worlds.Items.Add(world.name); if(worlds.Items.Count>0)worlds.SelectedIndex=0; }
+  void RefreshWorlds() { worlds.Items.Clear(); foreach(var world in State(root).worlds) worlds.Items.Add(world.name); if(worlds.Items.Count==0)worlds.Items.Add("Default (automatic)");worlds.SelectedIndex=0; }
  }
 }
 }
