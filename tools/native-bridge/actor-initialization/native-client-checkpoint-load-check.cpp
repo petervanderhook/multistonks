@@ -15,7 +15,7 @@ stonks::clientcharacter::JoinWorld Join(const cc::Observation& o){stonks::client
 std::string Base(const cc::Observation& o){return o.pendingRow.relativeMainPath.substr(0,o.pendingRow.relativeMainPath.size()-5);}
 struct Fixture {
  cc::Observation observation;stonks::clientcharacter::JoinWorld join;load::detail::Sequence sequence;std::string base;
- explicit Fixture(stonks::hostopening::Edition edition=stonks::hostopening::Edition::Gog,unsigned count=1):observation(stonks::checkpointfixture::MakeObservation(count,edition)),join(Join(observation)),sequence(edition),base(Base(observation)){}
+ explicit Fixture(stonks::hostopening::Edition edition=stonks::hostopening::Edition::Gog,unsigned count=1,unsigned limit=4):observation(stonks::checkpointfixture::MakeObservation(count,edition,limit)),join(Join(observation)),sequence(edition),base(Base(observation)){}
  load::Code Arm(){return sequence.Arm(observation,observation.frontier.character.localCreation,4,17,base,join);}
  load::Code Enter(std::int64_t current=456){return sequence.ObserveNativeLoad(17,load::detail::LoadEntry(observation.context.edition),base,current,observation.context.slot,join);}
  load::Result Read(const cc::PrivateReadback& p,std::int64_t current=456){return sequence.AfterOriginalCallbacksReturned(17,current,observation.context.slot,join,p);}
@@ -39,7 +39,7 @@ void OwnerNativeChecks(){
   const auto immediate=f.Read(actual);Check(immediate.code==load::Code::OwnerNativeRestored&&immediate.comparisonMode==load::ComparisonMode::OwnerSelectedNative
    &&immediate.financialReadbackObserved&&!immediate.financialReadbackMatched&&immediate.observed==actual,"new owner finances are observed without claiming to match the older resource ancestor");NoAuthority(immediate);
   if(mode==4){f.sequence.Fail();Check(!f.sequence.CanObservePostWarmup()&&!f.sequence.CanObserveWalletHandoff(),"aborted owner load cannot reach warmup or handoff");continue;}
-  const auto entry=edition==stonks::hostopening::Edition::Gog?0x1be97a0u:0x1c1c940u;
+  const auto entry=edition==stonks::hostopening::Edition::Gog?0x1c8d590u:0x1c8d210u;
   Check(f.sequence.BeforeWarmupAlarm1(17,entry,456,f.observation.context.slot,f.join,actual)==load::Code::PostAlarm1Bound
    &&f.sequence.AfterWarmupAlarm1(17,entry,456,f.observation.context.slot,f.join)==load::Code::PostAlarm1Observed,"owner warmup retains exact paired original Alarm1 boundary");
   for(unsigned i=0;i<30;++i)if(std::bit_cast<double>(actual.fields[8].values[i].bits)==0){actual.fields[10].values[i]={0,0};actual.fields[11].values[i]={0,0};}
@@ -56,7 +56,7 @@ void RestoredChecks(){namespace r=stonks::clientcheckpointrestored;namespace c=s
  const auto number=[](double n,std::uint64_t kind=0){return cc::Number{kind,std::bit_cast<std::uint64_t>(n)};};
  const auto setup=[&](Fixture& f){for(auto index:{9u,10u,11u})for(auto& n:f.observation.privateReadback.fields[index].values)n=number(0);f.observation.privateReadback.fields[10].values[0]=number(2);f.observation.privateReadback.fields[11].values[0]=number(50492);Rehash(f.observation.privateReadback);};
  r::detail::Math math;math.nativeZero=[](const cc::Number& n)->std::optional<bool>{return std::bit_cast<double>(n.bits)==0;};math.nativeRealDivide=[&](const cc::Number& a,const cc::Number& b)->std::optional<cc::Number>{const double v=std::bit_cast<double>(a.bits)/std::bit_cast<double>(b.bits);return number(std::isfinite(v)?v:0.0);};
- for(auto edition:{stonks::hostopening::Edition::Gog,stonks::hostopening::Edition::Steam}){Fixture f(edition);setup(f);const auto canonical=Expected(f);const auto projected=r::detail::Project(canonical,math);
+ for(auto edition:{stonks::hostopening::Edition::Gog,stonks::hostopening::Edition::Steam})for(auto capacity:{4u,9u,200u}){Fixture f(edition,1,capacity);setup(f);const auto canonical=Expected(f);const auto projected=r::detail::Project(canonical,math);
   Check(projected.code==r::Code::PreparedRestoredSubset&&projected.comparedSlots==30&&projected.healedSlots==30&&projected.changedSlots==1,"zero average heals from cumulative expenses and bought count even when holding is zero");
   Check(projected.restoredExpected[9].values[0]==number(25246)&&projected.serializedSource.serializedExpected==canonical.serializedExpected&&projected.serializedSource.serializedFingerprint==canonical.serializedFingerprint,"restored projection preserves exact serialization result and derives separate expected average");
   Check(r::detail::Matches(f.observation,projected),"restored projection binds actual historical source and deterministic native REAL recipe");
@@ -87,7 +87,7 @@ void AlarmChecks(){namespace r=stonks::clientcheckpointrestored;
   if(mode>=12&&mode<=15)f.observation.privateReadback.fields[8].values[0]=number(mode==12?-1:mode==13?0.5:mode==14?0.000001:0,mode==15?7:0);
   Rehash(f.observation.privateReadback);const auto canonical=Expected(f);r::detail::Math math;math.nativeZero=[](const cc::Number& n){return std::optional<bool>{std::bit_cast<double>(n.bits)==0};};math.nativeRealDivide=[](const cc::Number&,const cc::Number&){return std::optional<cc::Number>{{0,0}};};const auto projected=r::detail::Project(canonical,math);
   Check(f.sequence.ArmRestored(f.observation,projected,f.observation.frontier.character.localCreation,4,17,f.base,f.join)==load::Code::Armed&&f.Enter()==load::Code::LoadBound,"Alarm fixture binds genuine restored mode");auto actual=CanonicalActual(f,canonical);Check(f.Read(actual).code==load::Code::RestoredFinancialMatched,"Alarm requires immediate exact restoration first");
-  const auto entry=edition==stonks::hostopening::Edition::Steam?0x1c1c940u:0x1be97a0u;auto before=actual;auto join=f.join;std::uint64_t lease=17;std::int64_t controller=456;std::string slot=f.observation.context.slot;std::uint64_t pin=entry;
+  const auto entry=edition==stonks::hostopening::Edition::Steam?0x1c8d210u:0x1c8d590u;auto before=actual;auto join=f.join;std::uint64_t lease=17;std::int64_t controller=456;std::string slot=f.observation.context.slot;std::uint64_t pin=entry;
   if(mode==4)++lease;if(mode==5)++controller;if(mode==6)slot="saveslot_3";if(mode==7)++pin;if(mode==8)++join.authority.connectionGeneration;if(mode==9){before.fields[0].values[0].bits^=1;Rehash(before);}
   const auto bound=f.sequence.BeforeWarmupAlarm1(lease,pin,controller,slot,join,before);
   if((mode>=4&&mode<=9)||(mode>=12&&mode<=14)){Check(bound!=load::Code::PostAlarm1Bound&&!f.sequence.CanObservePostWarmup(),"foreign lease code owner shape or changed pre-Alarm financial DATA cannot adopt clears");continue;}

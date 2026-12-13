@@ -1,3 +1,4 @@
+#include "../session-limits.hpp"
 #include "native-client-checkpoint-load.hpp"
 #include "client-checkpoint-store.hpp"
 #include "native-client-checkpoint-canonical.hpp"
@@ -18,7 +19,7 @@ bool Rules(const clientcharacter::JoinWorld& a,const clientcharacter::JoinWorld&
  return x.difficulty==y.difficulty&&x.cashPreset==y.cashPreset&&x.companyCount==y.companyCount&&x.dividendsOption==y.dividendsOption&&x.luckOption==y.luckOption&&x.playerLimit==y.playerLimit&&x.clockRate==0.6&&y.clockRate==0.6&&!x.explicitSeed&&!y.explicitSeed;}
 bool Affinity(const cc::Context& c,const creation::Record& ticket,unsigned slot,const clientcharacter::JoinWorld& join){const auto& a=join.authority;const auto& r=join.nativeRules;const auto& t=ticket.context;
  return slot<16&&c.slot=="saveslot_"+std::to_string(slot)&&t.slotKey==c.slot&&a.remoteWorld==c.world&&a.session==c.session&&a.player==c.player&&a.remoteHost==c.host
-  &&a.incarnation==c.incarnation&&a.configurationRevision==c.configurationRevision&&a.creationEpoch==c.creationEpoch&&Id(a.connectionGeneration)&&a.playerLimit>=2&&a.playerLimit<=8
+  &&a.incarnation==c.incarnation&&a.configurationRevision==c.configurationRevision&&a.creationEpoch==c.creationEpoch&&Id(a.connectionGeneration)&&a.playerLimit>=2&&a.playerLimit<=stonks::PlayerCapacity
   &&ticket.worldId==c.localCreation&&t.session==c.localSession&&t.host==c.localCreator&&t.host==a.player&&t.requestId==c.localRequest&&ticket.nativeAssigned&&ticket.phase==creation::Phase::CharacterSelecting&&t.mappingRevision==2
   &&t.requestedDifficulty==r.difficulty&&t.cashPreset==r.cashPreset&&t.companyCount==r.companyCount&&t.dividendsOption==r.dividendsOption&&t.luckOption==r.luckOption&&t.playerLimit==r.playerLimit&&a.playerLimit==r.playerLimit&&t.clockRate==0.6&&r.clockRate==0.6&&!r.explicitSeed;
 }

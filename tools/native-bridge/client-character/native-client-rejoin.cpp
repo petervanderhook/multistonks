@@ -309,7 +309,11 @@ struct NativeClientRejoin::Impl {
   do{Need(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(&loadLease),sizeof(loadLease),BCRYPT_USE_SYSTEM_PREFERRED_RNG)>=0);loadLease&=hostopening::MaxExactId;}while(!loadLease);
   clientcheckpointload::Callbacks c;c.joinedWorld=callbacks.joinedWorld;
   loaded=std::make_unique<clientcheckpointload::NativeClientCheckpointLoad>(engine,steam,std::move(c));Need(loaded->BindEngineThread(thread));
-  Need(loaded->ArmRestored(checkpoint->observation,nativeRestored,*local,slot,loadLease,path)==clientcheckpointload::Code::Armed);
+  At("checkpoint_arm_restored");
+  const auto armed=loaded->ArmRestored(checkpoint->observation,nativeRestored,*local,slot,loadLease,path);
+  if(armed!=clientcheckpointload::Code::Armed&&callbacks.log)
+   callbacks.log(std::string("native_client_rejoin arm_failed code=")+clientcheckpointload::Name(armed));
+  Need(armed==clientcheckpointload::Code::Armed);
  }
  void LaunchLoad(){At("load_start_affinity");Need(Affinity());At("load_start_local_ticket");Need(local.has_value());At("load_start_control_absent");Need(!Control());At("load_start_startgame_absent");Need(Count("o_startgame")==0);At("load_start_menu_unique");Need(Count("o_pc_menu")==1);At("load_start_no_trade_journals");if(!traded)Need(detail::NoTradeJournals(JournalRoot()));else{Need(loaded&&GenerationMatches()&&InventoryMatches());}
   At("load_start_title_identity");const auto titleType=engine->CallBuiltin("asset_get_index",{RValue("o_pc_menu")});const auto title=engine->CallBuiltin("instance_find",{titleType,RValue(0)});const auto titleObject=Member(title,"object_index"),titleIdentity=Member(title,"id");Need((titleObject.m_Kind==VALUE_REF||Numeric(titleObject))&&titleObject.ToInt64()==titleType.ToInt64()&&(titleIdentity.m_Kind==VALUE_REF||Numeric(titleIdentity))&&titleIdentity.ToInt64()>=0&&titleIdentity.ToInt64()<=INT32_MAX);titleId=titleIdentity.ToInt64();
