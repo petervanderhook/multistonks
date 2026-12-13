@@ -278,6 +278,7 @@ mp_native_load_join_step = fun () {
   multiplayer.native_load_join_seen = request
   mp_title_open("join")
   multiplayer.guest_native_requested = false
+  multiplayer.retire_confirm = false
   multiplayer.session_note = "This Internet save requires its original host and your original multiplayer profile."
   if (variable_global_exists("stonks_mp_native_load_join_status")) {
     let note = variable_global_get("stonks_mp_native_load_join_status")
@@ -524,6 +525,7 @@ mp_guest_reset = fun () {
   multiplayer.guest_trade_quantity = "1"
   multiplayer.guest_character_name = ""
   multiplayer.guest_native_requested = false
+  multiplayer.retire_confirm = false
   variable_global_set("stonks_mp_client_character_request", 0)
   mp_guest_catalog_reset()
 }
@@ -1082,11 +1084,21 @@ mp_guest_native_rejoin_selected = fun () {
   return is_real(selected) and selected == 1
 }
 
+mp_guest_can_retire = fun () {
+  return mp_guest_native_local() and mp_guest_native_rejoin_selected()
+      and !multiplayer.guest_native_requested and variable_global_exists("stonks_mp_client_character_phase")
+      and variable_global_get("stonks_mp_client_character_phase") == "failed"
+}
+
 mp_guest_native_character_copy = fun () {
+  if (mp_guest_can_retire() and multiplayer.retire_confirm) {
+    return { title: "Retire this character?", button: "Confirm retirement",
+        note: "Retirement is permanent. You lose this character and their assets."
+            + "\n\nPick new perks and start fresh in this game." }
+  }
   if (mp_guest_native_rejoin_selected()) {
     return { title: "Your saved multiplayer character", button: "Restore character",
-        note: "Restore your saved character in this existing multiplayer world."
-            + "\n\nYour progress is kept. This does not create another character or starting grant." }
+        note: "Restore your character to keep your progress. Starting over permanently retires this character." }
   }
   return { title: "Your multiplayer character", button: "Create character",
       note: "Choose your name, birthday and perks in the game's character screens."
@@ -1097,6 +1109,7 @@ mp_guest_native_begin = fun () {
   if (!mp_guest_native_local() or multiplayer.guest_native_requested) {
     return false
   }
+  multiplayer.retire_confirm = false
   multiplayer.guest_native_requested = true
   variable_global_set("stonks_mp_client_character_request", 1)
   multiplayer.session_note = "Opening native character creation..."
@@ -1122,6 +1135,7 @@ mp_guest_native_step = fun () {
   if (variable_global_exists("stonks_mp_client_character_phase")) {
     phase = variable_global_get("stonks_mp_client_character_phase")
   }
+  if (phase != "failed") { multiplayer.retire_confirm = false }
   if (variable_global_exists("stonks_mp_client_character_status")) {
     let note = variable_global_get("stonks_mp_client_character_status")
     if (is_string(note) and string_byte_length(note) <= 512) {
@@ -1217,7 +1231,12 @@ mp_guest_draw = fun (page) {
       mp_title_panel(27, 77, 451, 196)
       mp_title_label(39, 88, copy.title)
       mp_title_note(39, 110, 398, 72, copy.note)
-      mp_title_button(27, 224, 190, copy.button, mp_guest_native_local() and !multiplayer.guest_native_requested, false)
+      mp_title_button(27, 224, 190, copy.button, mp_guest_native_local() and !multiplayer.guest_native_requested and !busy, false)
+      if (mp_guest_can_retire()) {
+        let action = "Start over"
+        if (multiplayer.retire_confirm) { action = "Cancel" }
+        mp_title_button(222, 224, 150, action, !busy, false)
+      }
     } else if (mp_guest_financial()) {
       let account = variable_struct_get(state, "private")
       mp_title_panel(27, 77, 451, 190)
@@ -1302,8 +1321,18 @@ mp_guest_input = fun (page, x, y) {
   }
   if (page == "character") {
     if (variable_global_exists("stonks_mp_client_character_available") and mp_guest_native_owned()) {
-      if (x >= 27 and x <= 217 and y >= 224 and y <= 241) {
-        mp_guest_native_begin()
+      if (y < 224 or y > 241) { return }
+      if (x >= 222 and x <= 372 and mp_guest_can_retire()) {
+        multiplayer.retire_confirm = !multiplayer.retire_confirm
+      } else if (x >= 27 and x <= 217) {
+        if (multiplayer.retire_confirm) {
+          if (!mp_guest_can_retire()) { return }
+          multiplayer.retire_confirm = false
+          multiplayer.guest_native_requested = true
+          variable_global_set("stonks_mp_client_character_request", 2)
+        } else {
+          mp_guest_native_begin()
+        }
       }
     } else if (mp_guest_financial()) {
       if (x >= 27 and x <= 170 and y >= 224 and y <= 241) {
@@ -8306,6 +8335,7 @@ multiplayer = {
   guest_quote: undefined,
   guest_character_name: "",
   guest_native_requested: false,
+  retire_confirm: false,
   guest_company: 0,
   guest_company_page: 0,
   guest_trade_side: "buy",

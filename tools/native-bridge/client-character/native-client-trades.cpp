@@ -922,7 +922,9 @@ bool NativeClientTrades::PersonalDayReserved()const noexcept{const auto& s=*impl
         ||(s.allocation&&s.allocation->record.has_value());
 }
 bool NativeClientTrades::QuiescentForRetirement()const noexcept{const auto& s=*impl_;
-    return s.thread&&GetCurrentThreadId()==s.thread&&s.phase==Phase::Idle&&!s.order&&!s.quote&&!s.receipt&&!s.pendingRequest
+    // A failed title restore never binds a wallet or enters Idle.
+    const bool inactive=s.phase==Phase::Idle||(s.phase==Phase::WaitingCharacter&&!s.character);
+    return s.thread&&GetCurrentThreadId()==s.thread&&inactive&&!s.order&&!s.quote&&!s.receipt&&!s.pendingRequest
         &&!s.wallet->BlocksNativeTrading()&&s.wallet->CanShutdown()&&!s.ClosureBusy()&&!s.AllocationBusy();
 }
 bool NativeClientTrades::ResetAfterRetirement()noexcept{try{

@@ -177,7 +177,9 @@ struct NativeClientCharacter::Impl {
  void Tick(DWORD t){At("bind");if(!Bind(t)||!OnThread())return;
   At("local_request");
   auto requested=Global("stonks_mp_client_character_request");if(Numeric(requested)&&std::isfinite(requested.ToDouble())&&requested.ToDouble()>0&&requested.ToDouble()<=9007199254740000.0&&std::floor(requested.ToDouble())==requested.ToDouble()){
-   Set("stonks_mp_client_character_request",RValue(0.0));Begin(t);
+   Set("stonks_mp_client_character_request",RValue(0.0));
+   // Only a normal creation request can open a new character here.
+   if(requested.ToDouble()==1)Begin(t);
   }
   At("joined_authority");if(active&&!Authority()){invalidated=true;character.reset();State(Phase::Failed,"The multiplayer connection changed. Rejoin this world to continue.");}
   if(active&&!invalidated&&phase==Phase::WaitingGrant)ContinueBegin(t);

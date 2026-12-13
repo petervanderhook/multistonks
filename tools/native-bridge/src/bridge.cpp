@@ -207,6 +207,8 @@ struct NativeGuestRetirementReport {
     std::optional<stonks::clientcharacter::LocalCharacter> source;
     std::uint64_t request=0,nextAttempt=0;
     bool acknowledged=false,handoffStarted=false,titleCreated=false,creationStarted=false;
+    bool voluntary=false,titleRejected=false;
+    std::uint64_t deadline=0;
 } nativeGuestRetirementReport;
 bool nativeRetiredWorldClockProbeEntered=false,nativeRetiredWorldClockProbeFinished=false;
 double nativeRetiredWorldClockProbeFirstDate=0;
@@ -1699,6 +1701,14 @@ void TickNativeGuestRetirement() noexcept {try{
                 CInstance* global=nullptr;if(!AurieSuccess(engine->GetGlobalInstance(&global))||!global)throw 1;
                 RValue ignored;engine->CallGameScriptEx(ignored,"gml_Script_mods_call_event",global,global,{RValue("mp_character_replacement_begin"),RValue(global)});
                 engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_world_ready"),RValue(0.0)});
+                if(report.voluntary){
+                    // A failed title restore never created a controller. The
+                    // next tick can open the ordinary replacement form here.
+                    engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_rejoin_selected"),RValue(0.0)});
+                    report.handoffStarted=true;
+                    Log("native_guest_replacement retired_at_title=1 host_session_preserved=1");
+                    return;
+                }
                 // o_control persists across room restarts. Retire only this
                 // acknowledged local guest controller, running its ordinary
                 // Destroy/Cleanup events before the new title is constructed.
@@ -1778,9 +1788,9 @@ void TickNativeGuestRetirement() noexcept {try{
     }
     if(!report.source&&!local)return;
     CInstance* global=nullptr;if(!AurieSuccess(engine->GetGlobalInstance(&global))||!global)return;
-    if(!engine->CallBuiltin("variable_global_exists",{RValue("totalbankrupt")}).ToBoolean())return;
-    const auto loss=engine->CallBuiltin("variable_global_get",{RValue("totalbankrupt")});
     if(!report.source){
+        if(!engine->CallBuiltin("variable_global_exists",{RValue("totalbankrupt")}).ToBoolean())return;
+        const auto loss=engine->CallBuiltin("variable_global_get",{RValue("totalbankrupt")});
         if(!local||!nativeClientTrades->QuiescentForRetirement())return;
         // Fixed isolated reproduction only: cash alone is changed AFTER one
         // completed native trade. Original personal days must cause the loss.
@@ -1813,13 +1823,15 @@ void TickNativeGuestRetirement() noexcept {try{
                 report.acknowledged=true;
                 engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_replacement_required"),RValue(1.0)});
                 engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_actor_refresh"),RValue(1.0)});
-                RValue ignored;engine->CallGameScriptEx(ignored,"gml_Script_mods_call_event",global,global,{RValue("mp_character_retired"),RValue(global)});
+                if(!report.voluntary){
+                    RValue ignored;engine->CallGameScriptEx(ignored,"gml_Script_mods_call_event",global,global,{RValue("mp_character_retired"),RValue(global)});
+                }
                 Log("native_guest_retirement host_acknowledged=1 shared_stock_released=1 grant_retired=1 next_incarnation="+std::to_string(a.incarnation+1)+" native_replacement_created=0");
                 return;
             }
         }
     }
-    if(report.request||GetTickCount64()<report.nextAttempt)return;
+    if(report.request||GetTickCount64()<report.nextAttempt||(report.voluntary&&GetTickCount64()>=report.deadline))return;
     const auto joined=nativeSession->GetJoinBootstrap();
     if(!joined||joined->session!=a.session||joined->player!=a.player||joined->permit.world!=a.remoteWorld
         ||joined->permit.incarnation!=a.incarnation||joined->connectionGeneration!=a.connectionGeneration)return;
@@ -4969,6 +4981,35 @@ std::optional<stonks::clientcharacter::JoinWorld> JoinedNativeWorld(){
     return result;
 }
 namespace {
+// A title-screen request carries no player, slot, balance or grant. Resolve
+// the failed restore again from the authenticated join and local journal.
+bool BeginTitleRetirement(const stonks::clientcharacter::JoinWorld& joined){
+    const auto& a=joined.authority;
+    if(!nativeRejoinAttempt||*nativeRejoinAttempt!=a||nativeGuestRetirementReport.source
+        ||CurrentLocalCharacter()||!nativeClientCharacter||nativeClientCharacter->OwnsLocalCreation()
+        ||!nativeClientTrades||!nativeClientTrades->QuiescentForRetirement()
+        ||(nativeClientProperties&&!nativeClientProperties->Quiescent())
+        ||nativeClientDay.active||(saveEvidence&&saveEvidence->ClientCheckpointBusy()))return false;
+    const auto count=[](const char* name){return engine->CallBuiltin("instance_number",{engine->CallBuiltin("asset_get_index",{RValue(name)})}).ToDouble();};
+    if(count("o_pc_menu")!=1||count("o_control")!=0||count("o_startgame")!=0||count("o_slot_picker")!=0)return false;
+    const auto slots=multiplayerProfile->MatchingSlots({a.remoteWorld,a.player},a.incarnation);
+    stonks::creation::CreationStore journal(multiplayerProfile->NativeGameRoot().parent_path().parent_path()/"character-state");
+    std::optional<stonks::clientcharacter::LocalCharacter> retiring;
+    for(unsigned slot=0;slot<16;++slot)if(slots&(1u<<slot)){
+        const auto saved=journal.LookupSlot("saveslot_"+std::to_string(slot));
+        if(saved.code==stonks::creation::Code::Missing)continue;
+        if(retiring||saved.code!=stonks::creation::Code::Committed||!saved.record
+            ||(nativeTitleLoadSelection&&nativeTitleLoadSelection->slot!=slot)
+            ||!multiplayerProfile->AllowsNativeLoad({a.remoteWorld,a.player},slot,a.incarnation)
+            ||!stonks::clientrejoin::detail::EligibleTicket(*saved.record,slot,joined))return false;
+        retiring.emplace();retiring->affinity=a;retiring->localCreation=*saved.record;
+    }
+    if(!retiring)return false;
+    auto& report=nativeGuestRetirementReport;
+    report.source=std::move(retiring);report.voluntary=true;report.deadline=GetTickCount64()+20000;
+    Log("native_guest_retirement confirmed_at_title=1 awaiting_host=1");
+    return true;
+}
 bool TickNativeRejoin(const char* activeNativeEvent,CInstance* actualSelf){
     if(!nativeClientRejoin||!multiplayerProfile||!nativeSession||nativeSession->Hosting())return false;
     // These runners cannot resolve CInstance* through the SDK room lookup.
@@ -4984,14 +5025,40 @@ bool TickNativeRejoin(const char* activeNativeEvent,CInstance* actualSelf){
             if(nativeRejoinAttempt)nativeClientRejoin->Invalidate();
             latestAuthenticatedGuestWorld.reset();latestAuthenticatedGuestWorldSource.reset();return nativeRejoinAttempt.has_value();
         }
+        auto& report=nativeGuestRetirementReport;
+        if(report.voluntary&&report.source){
+            const auto& old=report.source->affinity;
+            const auto& now=joined->authority;
+            if(now.session!=old.session||now.connectionGeneration!=old.connectionGeneration||
+                now.player!=old.player||now.remoteWorld!=old.remoteWorld||now.remoteHost!=old.remoteHost){
+                report={};
+            }else if(report.handoffStarted)return false;
+            else{
+                // Do not start a second restore or creation while the host
+                // advances the incarnation and the local journal catches up.
+                if(GetTickCount64()>=report.deadline)
+                    engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_client_character_status"),RValue("Retirement delayed. Leave and rejoin to check your character.")});
+                return true;
+            }
+        }
         if(nativeRejoinAttempt&&nativeClientRejoin->CurrentPhase()==stonks::clientrejoin::Phase::Failed){
             const auto retry=engine->CallBuiltin("variable_global_get",{RValue("stonks_mp_client_character_request")});
-            if((retry.m_Kind==VALUE_REAL||retry.m_Kind==VALUE_INT32||retry.m_Kind==VALUE_INT64)&&retry.ToDouble()==1)
-                nativeRejoinAttempt.reset();
+            if(retry.m_Kind==VALUE_REAL||retry.m_Kind==VALUE_INT32||retry.m_Kind==VALUE_INT64){
+                if(retry.ToDouble()==1)nativeRejoinAttempt.reset();
+                else if(retry.ToDouble()==2){
+                    engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_client_character_request"),RValue(0.0)});
+                    const bool started=BeginTitleRetirement(*joined);
+                    report.titleRejected=!started;
+                    engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_client_character_phase"),RValue(started?"retiring":"waiting_profile")});
+                    engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_client_character_status"),RValue(started?"Waiting for the host to retire your character...":"Cannot verify this character. Leave and rejoin before retiring.")});
+                    return true;
+                }
+            }
         }
         if(nativeRejoinAttempt&&*nativeRejoinAttempt!=joined->authority){nativeClientRejoin->Invalidate();nativeRejoinAttempt.reset();}
         if(!nativeRejoinAttempt){
             if((nativeClientCharacter&&nativeClientCharacter->OwnsLocalCreation())||CurrentLocalCharacter())return false;
+            report.titleRejected=false;
             const auto& a=joined->authority;auto slots=multiplayerProfile->MatchingSlots({a.remoteWorld,a.player},a.incarnation);
             if(slots){
                 stonks::creation::CreationStore journal(multiplayerProfile->NativeGameRoot().parent_path().parent_path()/"character-state");
@@ -5048,7 +5115,7 @@ bool TickNativeRejoin(const char* activeNativeEvent,CInstance* actualSelf){
         const char* uiPhase=ready?"local_character":phase==stonks::clientrejoin::Phase::Loading?"opening_native":
             phase==stonks::clientrejoin::Phase::Failed?"failed":"waiting_grant";
         const bool superseded=phase==stonks::clientrejoin::Phase::Failed&&std::strcmp(nativeClientRejoin->Stage(),"checkpoint_superseded_native_save")==0;
-        const char* note=superseded?"A newer multiplayer save exists. Choose the latest save in Load Game.":ready?"Your existing multiplayer character is ready.":phase==stonks::clientrejoin::Phase::Loading?"Restoring your existing multiplayer character...":
+        const char* note=report.titleRejected?"Cannot verify this character. Leave and rejoin before retiring.":superseded?"A newer multiplayer save exists. Choose the latest save in Load Game.":ready?"Your existing multiplayer character is ready.":phase==stonks::clientrejoin::Phase::Loading?"Restoring your existing multiplayer character...":
             phase==stonks::clientrejoin::Phase::Failed?"This character could not be restored. Its save has been preserved.":"Checking your existing multiplayer character...";
         for(const auto& field:std::array<std::pair<const char*,RValue>,4>{{
             {"stonks_mp_client_character_available",RValue(1.0)},
