@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "../storage/sqlite.hpp"
 #include <bcrypt.h>
 #include "native-generation-store.hpp"
 #include <algorithm>
@@ -98,44 +99,17 @@ Manifest Decode(std::string_view bytes){
     for(auto* f:{&w.main,&w.settings,&w.index}){f->byteCount=a.Number();f->expectedSha256=a.Fixed<32>();}Require(a.Number(1)==3&&a.pos==bytes.size());w.nativeRowWitnessBound=true;w.fileSetGenerationsMatched=true;
     Validate(m);Require(Encode(m)==bytes);return m;
 }
-struct sqlite3;struct sqlite3_stmt;struct DbError {int code;};
-Code Failure(int c){return (c&255)==5||(c&255)==6?Code::Busy:Code::StorageFailure;}
-struct Api {
-    HMODULE module=nullptr;
-    int (*open)(const char*,sqlite3**,int,const char*)=nullptr;int (*close)(sqlite3*)=nullptr;
-    int (*exec)(sqlite3*,const char*,int (*)(void*,int,char**,char**),void*,char**)=nullptr;
-    int (*prepare)(sqlite3*,const char*,int,sqlite3_stmt**,const char**)=nullptr;int (*step)(sqlite3_stmt*)=nullptr;int (*finalize)(sqlite3_stmt*)=nullptr;
-    int (*bindBlob)(sqlite3_stmt*,int,const void*,int,void (*)(void*))=nullptr;int (*bindInt)(sqlite3_stmt*,int,std::int64_t)=nullptr;
-    const void* (*columnBlob)(sqlite3_stmt*,int)=nullptr;int (*columnBytes)(sqlite3_stmt*,int)=nullptr;int (*columnType)(sqlite3_stmt*,int)=nullptr;
-    std::int64_t (*columnInt)(sqlite3_stmt*,int)=nullptr;int (*busyTimeout)(sqlite3*,int)=nullptr;int (*limit)(sqlite3*,int,int)=nullptr;
-    template<class T>void Load(T& p,const char* n){p=reinterpret_cast<T>(GetProcAddress(module,n));if(!p)throw std::runtime_error("System SQLite API unavailable");}
-    Api(){module=LoadLibraryExW(L"winsqlite3.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!module)throw std::runtime_error("System SQLite unavailable");
-        try{Load(open,"sqlite3_open_v2");Load(close,"sqlite3_close_v2");Load(exec,"sqlite3_exec");Load(prepare,"sqlite3_prepare_v2");Load(step,"sqlite3_step");Load(finalize,"sqlite3_finalize");
-            Load(bindBlob,"sqlite3_bind_blob");Load(bindInt,"sqlite3_bind_int64");Load(columnBlob,"sqlite3_column_blob");Load(columnBytes,"sqlite3_column_bytes");Load(columnType,"sqlite3_column_type");
-            Load(columnInt,"sqlite3_column_int64");Load(busyTimeout,"sqlite3_busy_timeout");Load(limit,"sqlite3_limit");}catch(...){FreeLibrary(module);module=nullptr;throw;}}
-    ~Api(){if(module)FreeLibrary(module);}
-};
-struct Statement {
-    Api& api;sqlite3_stmt* value=nullptr;
-    Statement(Api& a,sqlite3* d,const char* sql):api(a){int r=api.prepare(d,sql,-1,&value,nullptr);if(r){if(value)api.finalize(value);throw DbError{r};}}
-    ~Statement(){if(value)api.finalize(value);}
-    void Blob(int n,std::string_view b){int r=api.bindBlob(value,n,b.data(),static_cast<int>(b.size()),reinterpret_cast<void (*)(void*)>(static_cast<std::intptr_t>(-1)));if(r)throw DbError{r};}
-    template<class T>void Fixed(int n,const T& a){Blob(n,{reinterpret_cast<const char*>(a.data()),a.size()});}
-    void Integer(int n,std::uint64_t v){Require(v<=MaxId);int r=api.bindInt(value,n,static_cast<std::int64_t>(v));if(r)throw DbError{r};}
-    bool Next(){int r=api.step(value);if(r==100)return true;if(r!=101)throw DbError{r};return false;}
-    void Run(){if(Next())throw DbError{20};}
-    std::uint64_t Number(int n){auto v=api.columnInt(value,n);Require(api.columnType(value,n)==1&&v>=0&&static_cast<std::uint64_t>(v)<=MaxId);return static_cast<std::uint64_t>(v);}
-    std::string Bytes(int n,std::size_t max){int len=api.columnBytes(value,n);auto p=static_cast<const char*>(api.columnBlob(value,n));Require(api.columnType(value,n)==4&&len>0&&static_cast<std::size_t>(len)<=max&&p);return {p,static_cast<std::size_t>(len)};}
-    template<std::size_t N>std::array<unsigned char,N> Id(int n){auto s=Bytes(n,N);Require(s.size()==N);std::array<unsigned char,N> a{};std::memcpy(a.data(),s.data(),N);return a;}
-};
-void Exec(Api& api,sqlite3* db,const char* sql){int r=api.exec(db,sql,nullptr,nullptr,nullptr);if(r)throw DbError{r};}
-std::uint64_t Scalar(Api& api,sqlite3* db,const char* sql){Statement q(api,db,sql);Require(q.Next());return q.Number(0);}
-struct Transaction {
-    Api& api;sqlite3* db;bool committed=false;
-    Transaction(Api& a,sqlite3* d):api(a),db(d){Exec(api,db,"BEGIN IMMEDIATE");}
-    ~Transaction(){if(!committed)try{Exec(api,db,"ROLLBACK");}catch(...){}}
-    void Commit(){Exec(api,db,"COMMIT");committed=true;}
-};
+using sqlite::Api;
+using sqlite::DbError;
+using sqlite::Exec;
+using sqlite::sqlite3;
+using sqlite::Transaction;
+using Statement = sqlite::Statement<MaxId, Require>;
+
+Code Failure(int result) {
+    return sqlite::Busy(result) ? Code::Busy : Code::StorageFailure;
+}
+
 bool Under(const std::filesystem::path& a,const std::filesystem::path& b){auto x=a.begin(),y=b.begin();for(;y!=b.end();++x,++y){if(x==a.end())return false;
     auto xs=x->wstring(),ys=y->wstring();if(CompareStringOrdinal(xs.data(),static_cast<int>(xs.size()),ys.data(),static_cast<int>(ys.size()),TRUE)!=CSTR_EQUAL)return false;}return true;}
 void NoReparse(const std::filesystem::path& p){std::filesystem::path walked;for(const auto& part:p){walked/=part;auto a=GetFileAttributesW(walked.c_str());
@@ -153,8 +127,8 @@ struct Store::Impl {
         std::filesystem::create_directories(resolved);NoReparse(resolved);const auto file=resolved/L"native-generation.sqlite3";NoReparse(file);const auto path=file.u8string();
         if(api.open(reinterpret_cast<const char*>(path.c_str()),&db,0x2|0x4|0x10000,nullptr)!=0){if(db)api.close(db);db=nullptr;throw std::runtime_error("Cannot open generation store");}
         try{api.busyTimeout(db,100);api.limit(db,0,131072);Exec(api,db,"PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;");Transaction schema(api,db);
-            auto app=Scalar(api,db,"PRAGMA application_id"),version=Scalar(api,db,"PRAGMA user_version");
-            if(!app){Require(!version&&Scalar(api,db,"SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")==0);
+            auto app=Statement::Scalar(api,db,"PRAGMA application_id"),version=Statement::Scalar(api,db,"PRAGMA user_version");
+            if(!app){Require(!version&&Statement::Scalar(api,db,"SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")==0);
                 Exec(api,db,"CREATE TABLE generations(receipt BLOB PRIMARY KEY NOT NULL CHECK(length(receipt)=16),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 8192),opening_receipt BLOB NOT NULL CHECK(length(opening_receipt)=16),world BLOB NOT NULL CHECK(length(world)=16),sequence INTEGER NOT NULL CHECK(sequence BETWEEN 0 AND 9007199254740991),UNIQUE(opening_receipt,sequence)) WITHOUT ROWID;"
                     "CREATE TABLE origins(world BLOB PRIMARY KEY NOT NULL CHECK(length(world)=16),opening_receipt BLOB UNIQUE NOT NULL CHECK(length(opening_receipt)=16),opening_fingerprint BLOB NOT NULL CHECK(length(opening_fingerprint)=32),provenance BLOB NOT NULL CHECK(length(provenance) BETWEEN 1 AND 1024),slot BLOB NOT NULL CHECK(length(slot) BETWEEN 10 AND 12)) WITHOUT ROWID;"
                     "CREATE TRIGGER generation_no_update BEFORE UPDATE ON generations BEGIN SELECT RAISE(ABORT,'Immutable generation evidence'); END;"
@@ -163,7 +137,7 @@ struct Store::Impl {
                     "CREATE TRIGGER origin_no_delete BEFORE DELETE ON origins BEGIN SELECT RAISE(ABORT,'Immutable generation origin'); END;"
                     "PRAGMA application_id=0x4e464731; PRAGMA user_version=1;");
             }else Require(app==0x4e464731&&version==1);
-            schema.Commit();Exec(api,db,"PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64;");Require(Scalar(api,db,"PRAGMA synchronous")==2);
+            schema.Commit();Exec(api,db,"PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64;");Require(Statement::Scalar(api,db,"PRAGMA synchronous")==2);
         }catch(...){api.close(db);db=nullptr;throw;}
     }
     ~Impl(){if(db)api.close(db);}
@@ -171,7 +145,7 @@ struct Store::Impl {
         &&q.Id<32>(2)==m.openingFingerprint&&q.Bytes(3,1024)==ProvenanceBytes(m.submission.openingProvenance)&&q.Bytes(4,12)==m.submission.context.slot;}
     Record Read(Statement& q){Record r;r.receiptId=q.Id<16>(0);r.fingerprint=q.Id<32>(1);auto bytes=q.Bytes(2,MaxPayload);Require(Nonzero(r.receiptId)&&Hash(bytes)==r.fingerprint);
         r.manifest=Decode(bytes);Require(q.Id<16>(3)==r.manifest.openingReceipt&&q.Id<16>(4)==r.manifest.submission.context.world&&q.Number(5)==r.manifest.submission.pendingRow.sequence);
-        Statement origin(api,db,"SELECT world,opening_receipt,opening_fingerprint,provenance,slot FROM origins WHERE world=?1");origin.Fixed(1,r.manifest.submission.context.world);
+        Statement origin(api,db,"SELECT world,opening_receipt,opening_fingerprint,provenance,slot FROM origins WHERE world=?1");origin.Blob(1,r.manifest.submission.context.world);
         Require(origin.Next()&&OriginMatches(origin,r.manifest)&&!origin.Next());return r;}
 };
 Store::Store(const std::filesystem::path& r,const std::filesystem::path& n):impl_(std::make_unique<Impl>(r,n)){}
@@ -184,26 +158,26 @@ Result Store::Prepare(const hostopening::Record& hop,const worldwitness::Submiss
     }catch(const Invalid&){return {Code::InvalidInput,{}};}catch(...){return {Code::StorageFailure,{}};}
     try{auto& i=*impl_;Transaction tx(i.api,i.db);
         Statement origin(i.api,i.db,"SELECT world,opening_receipt,opening_fingerprint,provenance,slot FROM origins WHERE world=?1 OR opening_receipt=?2");
-        origin.Fixed(1,s.context.world);origin.Fixed(2,m.openingReceipt);bool hasOrigin=origin.Next();
+        origin.Blob(1,s.context.world);origin.Blob(2,m.openingReceipt);bool hasOrigin=origin.Next();
         if(hasOrigin&&(!i.OriginMatches(origin,m)||origin.Next()))return {Code::Conflict,{}};
         auto sql=std::string(Columns)+"WHERE opening_receipt=?1 AND sequence=?2";Statement previous(i.api,i.db,sql.c_str());
-        previous.Fixed(1,m.openingReceipt);previous.Integer(2,s.pendingRow.sequence);
+        previous.Blob(1,m.openingReceipt);previous.Integer(2,s.pendingRow.sequence);
         if(previous.Next()){auto r=i.Read(previous);auto duplicate=Encode(r.manifest)==bytes;return {duplicate?Code::Duplicate:Code::Conflict,std::move(r)};}
-        if(Scalar(i.api,i.db,"SELECT count(*) FROM generations")>=MaxRecords)return {Code::Capacity,{}};
+        if(Statement::Scalar(i.api,i.db,"SELECT count(*) FROM generations")>=MaxRecords)return {Code::Capacity,{}};
         if(!hasOrigin){Statement insert(i.api,i.db,"INSERT INTO origins(world,opening_receipt,opening_fingerprint,provenance,slot) VALUES(?1,?2,?3,?4,?5)");
-            insert.Fixed(1,s.context.world);insert.Fixed(2,m.openingReceipt);insert.Fixed(3,m.openingFingerprint);insert.Blob(4,ProvenanceBytes(s.openingProvenance));insert.Blob(5,s.context.slot);insert.Run();}
+            insert.Blob(1,s.context.world);insert.Blob(2,m.openingReceipt);insert.Blob(3,m.openingFingerprint);insert.Blob(4,ProvenanceBytes(s.openingProvenance));insert.Blob(5,s.context.slot);insert.Run();}
         Record r{Receipt(),Hash(bytes),std::move(m)};Statement write(i.api,i.db,"INSERT INTO generations(receipt,fingerprint,payload,opening_receipt,world,sequence) VALUES(?1,?2,?3,?4,?5,?6)");
-        write.Fixed(1,r.receiptId);write.Fixed(2,r.fingerprint);write.Blob(3,bytes);write.Fixed(4,r.manifest.openingReceipt);write.Fixed(5,s.context.world);write.Integer(6,s.pendingRow.sequence);write.Run();tx.Commit();return {Code::Stored,std::move(r)};
+        write.Blob(1,r.receiptId);write.Blob(2,r.fingerprint);write.Blob(3,bytes);write.Blob(4,r.manifest.openingReceipt);write.Blob(5,s.context.world);write.Integer(6,s.pendingRow.sequence);write.Run();tx.Commit();return {Code::Stored,std::move(r)};
     }catch(const Invalid&){return {Code::Corrupt,{}};}catch(const DbError& e){return {Failure(e.code),{}};}catch(...){return {Code::StorageFailure,{}};}
 }
 Result Store::LookupReceipt(const Key& key){
     if(!Nonzero(key))return {Code::InvalidInput,{}};
-    try{auto& i=*impl_;auto sql=std::string(Columns)+"WHERE receipt=?1";Statement q(i.api,i.db,sql.c_str());q.Fixed(1,key);if(!q.Next())return {Code::Missing,{}};return {Code::Stored,i.Read(q)};
+    try{auto& i=*impl_;auto sql=std::string(Columns)+"WHERE receipt=?1";Statement q(i.api,i.db,sql.c_str());q.Blob(1,key);if(!q.Next())return {Code::Missing,{}};return {Code::Stored,i.Read(q)};
     }catch(const Invalid&){return {Code::Corrupt,{}};}catch(const DbError& e){return {Failure(e.code),{}};}catch(...){return {Code::StorageFailure,{}};}
 }
 Result Store::LookupGeneration(const Key& key,std::uint64_t sequence){
     if(!Nonzero(key)||sequence>MaxId)return {Code::InvalidInput,{}};
-    try{auto& i=*impl_;auto sql=std::string(Columns)+"WHERE opening_receipt=?1 AND sequence=?2";Statement q(i.api,i.db,sql.c_str());q.Fixed(1,key);q.Integer(2,sequence);if(!q.Next())return {Code::Missing,{}};return {Code::Stored,i.Read(q)};
+    try{auto& i=*impl_;auto sql=std::string(Columns)+"WHERE opening_receipt=?1 AND sequence=?2";Statement q(i.api,i.db,sql.c_str());q.Blob(1,key);q.Integer(2,sequence);if(!q.Next())return {Code::Missing,{}};return {Code::Stored,i.Read(q)};
     }catch(const Invalid&){return {Code::Corrupt,{}};}catch(const DbError& e){return {Failure(e.code),{}};}catch(...){return {Code::StorageFailure,{}};}
 }
 const char* Name(Code c)noexcept{switch(c){case Code::Stored:return "Stored";case Code::Duplicate:return "Duplicate";case Code::Missing:return "Missing";case Code::Conflict:return "Conflict";case Code::InvalidInput:return "InvalidInput";case Code::Capacity:return "Capacity";case Code::Busy:return "Busy";case Code::Corrupt:return "Corrupt";default:return "StorageFailure";}}

@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "../storage/sqlite.hpp"
 #include <bcrypt.h>
 #include "host-opening-store.hpp"
 #include <algorithm>
@@ -27,53 +28,17 @@ Digest Hash(std::string_view bytes){
     BCryptDestroyHash(hash);BCryptCloseAlgorithmProvider(alg,0);return result;
 }
 Key ReceiptId(){Key k{};if(BCryptGenRandom(nullptr,k.data(),static_cast<ULONG>(k.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||!Nonzero(k))throw std::runtime_error("Opening receipt identity unavailable");return k;}
-struct sqlite3;struct sqlite3_stmt;struct DbError {int code;};
-StoreCode Failure(int c){return (c&255)==5||(c&255)==6?StoreCode::Busy:StoreCode::StorageFailure;}
-struct Api {
-    HMODULE module=nullptr;
-    int (*open)(const char*,sqlite3**,int,const char*)=nullptr;int (*close)(sqlite3*)=nullptr;
-    int (*exec)(sqlite3*,const char*,int (*)(void*,int,char**,char**),void*,char**)=nullptr;
-    int (*prepare)(sqlite3*,const char*,int,sqlite3_stmt**,const char**)=nullptr;
-    int (*step)(sqlite3_stmt*)=nullptr;int (*finalize)(sqlite3_stmt*)=nullptr;
-    int (*bindBlob)(sqlite3_stmt*,int,const void*,int,void (*)(void*))=nullptr;
-    int (*bindInt)(sqlite3_stmt*,int,std::int64_t)=nullptr;
-    const void* (*columnBlob)(sqlite3_stmt*,int)=nullptr;
-    int (*columnBytes)(sqlite3_stmt*,int)=nullptr;int (*columnType)(sqlite3_stmt*,int)=nullptr;
-    std::int64_t (*columnInt)(sqlite3_stmt*,int)=nullptr;
-    int (*busyTimeout)(sqlite3*,int)=nullptr;int (*limit)(sqlite3*,int,int)=nullptr;
-    template<class T>void Load(T& out,const char* name){out=reinterpret_cast<T>(GetProcAddress(module,name));if(!out)throw std::runtime_error("System SQLite API unavailable");}
-    Api(){
-        module=LoadLibraryExW(L"winsqlite3.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!module)throw std::runtime_error("System SQLite unavailable");
-        try{
-            Load(open,"sqlite3_open_v2");Load(close,"sqlite3_close_v2");Load(exec,"sqlite3_exec");Load(prepare,"sqlite3_prepare_v2");
-            Load(step,"sqlite3_step");Load(finalize,"sqlite3_finalize");Load(bindBlob,"sqlite3_bind_blob");Load(bindInt,"sqlite3_bind_int64");
-            Load(columnBlob,"sqlite3_column_blob");Load(columnBytes,"sqlite3_column_bytes");Load(columnType,"sqlite3_column_type");
-            Load(columnInt,"sqlite3_column_int64");Load(busyTimeout,"sqlite3_busy_timeout");Load(limit,"sqlite3_limit");
-        }catch(...){FreeLibrary(module);module=nullptr;throw;}
-    }
-    ~Api(){if(module)FreeLibrary(module);}
-};
-struct Statement {
-    Api& api;sqlite3_stmt* value=nullptr;
-    Statement(Api& a,sqlite3* db,const char* sql):api(a){int r=api.prepare(db,sql,-1,&value,nullptr);if(r!=0){if(value)api.finalize(value);throw DbError{r};}}
-    ~Statement(){if(value)api.finalize(value);}
-    void Blob(int i,std::string_view s){auto transient=reinterpret_cast<void (*)(void*)>(static_cast<std::intptr_t>(-1));int r=api.bindBlob(value,i,s.data(),static_cast<int>(s.size()),transient);if(r!=0)throw DbError{r};}
-    template<std::size_t N>void Blob(int i,const std::array<unsigned char,N>& a){Blob(i,{reinterpret_cast<const char*>(a.data()),a.size()});}
-    void Integer(int i,std::uint64_t n){if(n>MaxExactId)throw DbError{20};int r=api.bindInt(value,i,static_cast<std::int64_t>(n));if(r!=0)throw DbError{r};}
-    bool Next(){int r=api.step(value);if(r==100)return true;if(r!=101)throw DbError{r};return false;}
-    void Run(){if(Next())throw DbError{20};}
-    std::uint64_t Number(int i){auto n=api.columnInt(value,i);if(api.columnType(value,i)!=1||n<0||static_cast<std::uint64_t>(n)>MaxExactId)throw DbError{20};return static_cast<std::uint64_t>(n);}
-    std::string Bytes(int i,std::size_t max){int n=api.columnBytes(value,i);auto p=static_cast<const char*>(api.columnBlob(value,i));if(api.columnType(value,i)!=4||n<=0||static_cast<std::size_t>(n)>max||!p)throw DbError{20};return std::string(p,n);}
-    template<std::size_t N>std::array<unsigned char,N> Id(int i){auto s=Bytes(i,N);if(s.size()!=N)throw DbError{20};std::array<unsigned char,N> id{};std::memcpy(id.data(),s.data(),N);return id;}
-};
-void Exec(Api& api,sqlite3* db,const char* sql){int r=api.exec(db,sql,nullptr,nullptr,nullptr);if(r!=0)throw DbError{r};}
-std::uint64_t Scalar(Api& api,sqlite3* db,const char* sql){Statement q(api,db,sql);if(!q.Next())throw DbError{20};return q.Number(0);}
-struct Transaction {
-    Api& api;sqlite3* db;bool committed=false;
-    Transaction(Api& a,sqlite3* d):api(a),db(d){Exec(api,db,"BEGIN IMMEDIATE");}
-    ~Transaction(){if(!committed)try{Exec(api,db,"ROLLBACK");}catch(...){}}
-    void Commit(){Exec(api,db,"COMMIT");committed=true;}
-};
+using sqlite::Api;
+using sqlite::DbError;
+using sqlite::Exec;
+using sqlite::sqlite3;
+using sqlite::Transaction;
+using Statement = sqlite::Statement<MaxExactId>;
+
+StoreCode Failure(int result) {
+    return sqlite::Busy(result) ? StoreCode::Busy : StoreCode::StorageFailure;
+}
+
 constexpr const char* Columns="SELECT receipt,fingerprint,payload,world,session,host,request_id,epoch FROM openings ";
 }
 struct Store::Impl {
@@ -90,9 +55,9 @@ struct Store::Impl {
         try{
             api.busyTimeout(db,100);api.limit(db,0,131072);
             Exec(api,db,"PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;");
-            Transaction schema(api,db);const auto app=Scalar(api,db,"PRAGMA application_id"),version=Scalar(api,db,"PRAGMA user_version");
+            Transaction schema(api,db);const auto app=Statement::Scalar(api,db,"PRAGMA application_id"),version=Statement::Scalar(api,db,"PRAGMA user_version");
             if(app==0){
-                if(version!=0||Scalar(api,db,"SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")!=0)throw std::runtime_error("Opening store is not empty");
+                if(version!=0||Statement::Scalar(api,db,"SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")!=0)throw std::runtime_error("Opening store is not empty");
                 Exec(api,db,
                     "CREATE TABLE openings(world BLOB PRIMARY KEY NOT NULL CHECK(length(world)=16),receipt BLOB UNIQUE NOT NULL CHECK(length(receipt)=16),session BLOB NOT NULL CHECK(length(session)=16),host BLOB NOT NULL CHECK(length(host)=16),request_id INTEGER NOT NULL CHECK(request_id BETWEEN 1 AND 9007199254740991),epoch INTEGER NOT NULL CHECK(epoch BETWEEN 1 AND 9007199254740991),fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 65516),UNIQUE(session,host,request_id),UNIQUE(session,host,epoch)) WITHOUT ROWID;"
                     "CREATE TRIGGER opening_no_update BEFORE UPDATE ON openings BEGIN SELECT RAISE(ABORT,'Immutable prepared host opening'); END;"
@@ -100,7 +65,7 @@ struct Store::Impl {
                     "PRAGMA application_id=0x484F5031; PRAGMA user_version=1;");
             }else if(app!=0x484F5031||version!=1)throw std::runtime_error("Unsupported host opening store");
             schema.Commit();Exec(api,db,"PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64;");
-            if(Scalar(api,db,"PRAGMA synchronous")!=2)throw std::runtime_error("Opening store durability unavailable");
+            if(Statement::Scalar(api,db,"PRAGMA synchronous")!=2)throw std::runtime_error("Opening store durability unavailable");
         }catch(...){api.close(db);db=nullptr;throw;}
     }
     ~Impl(){if(db)api.close(db);}
@@ -128,7 +93,7 @@ Result Store::Prepare(const Opening& opening){
             if(previous.Next())return {StoreCode::Conflict,{}};
             return {duplicate?StoreCode::Duplicate:StoreCode::Conflict,std::move(record)};
         }
-        if(Scalar(i.api,i.db,"SELECT count(*) FROM openings")>=MaxRecords)return {StoreCode::Capacity,{}};
+        if(Statement::Scalar(i.api,i.db,"SELECT count(*) FROM openings")>=MaxRecords)return {StoreCode::Capacity,{}};
         auto canonical=Decode(encoded.bytes);if(!canonical.opening)return {StoreCode::InvalidInput,{}};
         Record record{ReceiptId(),Hash(encoded.bytes),std::move(*canonical.opening),Phase::PreparedRawCapture};
         Statement write(i.api,i.db,"INSERT INTO openings(world,receipt,session,host,request_id,epoch,fingerprint,payload) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)");
