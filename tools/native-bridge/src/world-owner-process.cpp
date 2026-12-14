@@ -115,7 +115,9 @@ Bytes Encode(const Configuration& c){Need(Valid(c));Bytes b;Number(b.v,c.request
     // world-owner.rules historically includes the worker. Keep that byte compatible.
     for(auto n:{c.difficulty,c.cashPreset,c.companies,c.dividends,c.luck,c.players+1,static_cast<unsigned>(c.allInterfaces)})Number(b.v,n,1);
     for(const auto* s:{&c.playerName,&c.gameName}){Number(b.v,s->size(),1);b.v.insert(b.v.end(),s->begin(),s->end());}
-    if(c.startingCash||c.speedPercent!=60){Number(b.v,c.startingCash,4);Number(b.v,c.speedPercent,1);}
+    // Existing saves omit the mode byte and use King of Tokyo.
+    if(c.startingCash||c.speedPercent!=60||c.openMarket){Number(b.v,c.startingCash,4);Number(b.v,c.speedPercent,1);}
+    if(c.openMarket)Number(b.v,1,1);
     return b;
 }
 Configuration DecodeConfiguration(std::span<const unsigned char> b){Reader r{b};Configuration c;c.request=r.Number(8);c.port=static_cast<std::uint16_t>(r.Number(2));
@@ -126,6 +128,7 @@ Configuration DecodeConfiguration(std::span<const unsigned char> b){Reader r{b};
     if(r.at!=b.size()){
         c.startingCash=static_cast<unsigned>(r.Number(4));
         c.speedPercent=static_cast<unsigned>(r.Number(1));
+        if(r.at!=b.size()){Need(r.Number(1)==1);c.openMarket=true;}
     }
     r.End();Need(Valid(c));return c;
 }

@@ -361,6 +361,7 @@ class Roster {
         std::vector<Daily> days;
     };
     std::array<History,Limit> history{};
+    bool openMarket=false;
     ledger::InfluenceRun title;
     static Tick YearLength(Tick first) {
         using namespace std::chrono;
@@ -371,7 +372,7 @@ class Roster {
         return static_cast<Tick>((sys_days{anniversary}-start).count());
     }
     void UpdateTitle(ledger::ReceiptStore& store,unsigned reporter){
-        if(!civilDay||title.won||civilDay<title.last)return;
+        if(openMarket||!civilDay||title.won||civilDay<title.last)return;
         using namespace std::chrono;
         const year_month_day date{sys_days{1899y/12/30}+days{static_cast<int>(civilDay)}};
         const unsigned today=static_cast<unsigned>(int(date.year()))*10000+
@@ -406,7 +407,9 @@ class Roster {
         title=std::move(next);
     }
     void AppendTitle(std::string& json)const{
+        // Both modes accept compact player reports.
         json+=",\"influence\":1";
+        if(openMarket){json+=",\"openMarket\":1";return;}
         if(!title.first||(!title.won&&civilDay>title.last+1))return;
         json+=",\"champion\":"+QuotedName(title.name)+",\"heldDays\":"+std::to_string(title.last-title.first)
              +",\"yearDays\":"+std::to_string(YearLength(title.first))+",\"won\":"+(title.won?"1":"0");
@@ -571,12 +574,13 @@ public:
         civilDay=hostDay>0?static_cast<Tick>(hostDay):gameSeconds/86400;
     }
     voice::Routes VoiceRoutes()const{return phone.Routes(online);}
-    void Open(ledger::ReceiptStore& store,const Key& world,const std::vector<Key>& roster){
+    void Open(ledger::ReceiptStore& store,const Key& world,const std::vector<Key>& roster,bool freePlay=false){
         Roster fresh;
         if(roster.empty()||roster.size()>Limit||world==Key{}||world!=store.CurrentSession())
             throw std::invalid_argument("Invalid player roster");
         fresh.session=world;fresh.players=roster;
-        fresh.title=store.ReadInfluence(world);
+        fresh.openMarket=freePlay;
+        if(!freePlay)fresh.title=store.ReadInfluence(world);
         if(fresh.title.first&&!Displayable(fresh.title.name))throw std::invalid_argument("Invalid influence leader");
         for(unsigned i=0;i<roster.size();++i){
             if(roster[i]==Key{})throw std::invalid_argument("Invalid player");

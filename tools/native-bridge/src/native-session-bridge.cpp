@@ -213,6 +213,7 @@ struct NativeSessionBridge::Impl {
     unsigned maximumPlayers=8;
     std::function<bool(unsigned)> localOwnerInvitation;
     bool ownedWorldControl=false;
+    bool openMarket=false;
     std::function<std::string(bool)> ownedWorldSave;
     std::optional<AuthenticatedActionContext> lastOwnedSaveRequest;
     std::uint64_t acknowledgedRequest = 0;
@@ -366,7 +367,7 @@ struct NativeSessionBridge::Impl {
                 try{
                     if(!friendRoster){
                         friends::Roster roster;
-                        roster.Open(*receipts,receiptSession,actorRoster->approvedActors);
+                        roster.Open(*receipts,receiptSession,actorRoster->approvedActors,openMarket);
                         friendRoster=std::move(roster);
                     }
                     friendRoster->SetGameSeconds(hostGameSeconds,hostCivilDay);
@@ -994,9 +995,9 @@ void NativeSessionBridge::RequireStockCheckpoint(std::uint64_t change) noexcept{
 void NativeSessionBridge::WorldCheckpointCommitted(std::uint64_t through) noexcept{
     if(impl_->ownedWorldControl)impl_->savedChanges=through;
 }
-bool NativeSessionBridge::EnableOwnedWorldControl(){auto& s=*impl_;
+bool NativeSessionBridge::EnableOwnedWorldControl(bool openMarket){auto& s=*impl_;
     if(s.pumpThread||s.ownedWorldControl)return false;
-    s.ownedWorldControl=true;return true;
+    s.ownedWorldControl=true;s.openMarket=openMarket;return true;
 }
 bool NativeSessionBridge::SnapshotHostIdentity(const std::filesystem::path& root)const{
     auto& s=*impl_;if(!s.pumpThread||GetCurrentThreadId()!=s.pumpThread||!s.ownedWorldControl||!GetHostBootstrap()||!s.hostSession||s.closing)return false;

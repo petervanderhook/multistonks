@@ -72,7 +72,7 @@ public:
     // invite is its creator's player, not the first guest of an ordinary host.
     // Enables narrowly typed owner queries on the existing authenticated TLS
     // channel so reopening a frontend does not lose its local pipe authority.
-    bool EnableOwnedWorldControl();
+    bool EnableOwnedWorldControl(bool openMarket=false);
     // Trusted checkpoint cut only. DPAPI-encrypted identity data is written
     // inside the private bundle; no keys or filenames arrive from a peer.
     bool SnapshotHostIdentity(const std::filesystem::path&)const;

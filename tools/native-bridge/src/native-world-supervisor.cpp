@@ -38,7 +38,12 @@ bool HideOwnedWorkerWindow(DWORD thread){
     return !IsWindowEnabled(match.window)&&!IsWindowVisible(match.window);
 }
 Configuration Parse(std::string_view text){
-    Need(text.size()<=2048);const auto object=j::Parse(text);Need(object&&j::ExactKeys(*object,{"schema","requestId","playerName","gameName","difficulty","cashPreset","companyCount","dividendsOption","luckOption","playerLimit","port","listenScope","startingCash","speedPercent"}));
+    Need(text.size()<=2048);
+    auto object=j::Parse(text);
+    Need(object.has_value());
+    // A pending host request from the previous build has no mode.
+    object->try_emplace("winCondition",std::uint64_t{0});
+    Need(j::ExactKeys(*object,{"schema","requestId","playerName","gameName","difficulty","cashPreset","companyCount","dividendsOption","luckOption","playerLimit","port","listenScope","startingCash","speedPercent","winCondition"}));
     const auto num=[&](const char* name,std::uint64_t max){const auto n=j::Integer(*object,name);Need(n&&*n<=max);return *n;};
     Need(num("schema",2)==2);Configuration c;c.request=num("requestId",9007199254740000ULL);
     const auto player=j::String(*object,"playerName"),game=j::String(*object,"gameName");Need(player&&game);c.playerName=*player;c.gameName=*game;
@@ -46,6 +51,7 @@ Configuration Parse(std::string_view text){
     c.dividends=static_cast<unsigned>(num("dividendsOption",1));c.luck=static_cast<unsigned>(num("luckOption",2));c.players=static_cast<unsigned>(num("playerLimit",stonks::PlayerCapacity));
     c.startingCash=static_cast<unsigned>(num("startingCash",1000000000));Need(c.startingCash>=250000);
     c.speedPercent=static_cast<unsigned>(num("speedPercent",100));
+    c.openMarket=num("winCondition",1)!=0;
     c.port=static_cast<std::uint16_t>(num("port",65535));c.allInterfaces=num("listenScope",1)!=0;Need(Valid(c));return c;
 }
 // One local launcher session, no files or credentials. The old process writes
@@ -377,7 +383,7 @@ struct NativeWorldSupervisor::Impl {
 };
 NativeWorldSupervisor::NativeWorldSupervisor(YYTKInterface* e,game::NativeSessionBridge& s,mpprofile::NativeMultiplayerProfile& p,unsigned edition,bool enabled,std::unique_ptr<Worker> child,ChildInvitation reader,std::function<void(const std::string&)> log,std::function<std::string(bool)> childSave)
     :impl_(std::make_unique<Impl>(e,s,p,edition,enabled,std::move(child),std::move(reader),std::move(log))){
-    if(impl_->child)Need(s.EnableOwnedWorldControl());
+    if(impl_->child)Need(s.EnableOwnedWorldControl(impl_->child->Initial().openMarket));
     if(impl_->child&&childSave)Need(s.SetOwnedWorldSaveHandler(std::move(childSave)));
     if(!impl_->child&&enabled)s.SetLocalOwnerInvitationHandler([this](unsigned i){return impl_->Invite(i);});
 }

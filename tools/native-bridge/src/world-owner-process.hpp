@@ -16,6 +16,7 @@ struct Configuration {
     bool allInterfaces=false;
     // Zero selects the original native cash preset on saves made before custom grants.
     unsigned startingCash=0, speedPercent=60;
+    bool openMarket=false;
 };
 bool Valid(const Configuration&)noexcept;
 struct Invitation {
