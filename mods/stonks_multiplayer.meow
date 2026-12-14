@@ -4222,7 +4222,7 @@ draw_activity_status = fun (x, y, width, layout) {
   let start = layout.right + 6
   let space = (right - start - string_width(calendar) - 8) / 2
   draw_set_color(news_color("color4", make_color_rgb(255, 119, 119)))
-  draw_rectangle(x, y, x + width, y + layout.bottom, false)
+  draw_rectangle(x + layout.left - 6, y, x + width, y + layout.bottom, false)
   draw_set_color(news_color("color1", c_white))
   let row = y + layout.text_y
   draw_text_transformed(x + start, row, cash, min(1, (space - 3) / max(1, string_width(cash))), layout.text_scale_y, 0)
@@ -4257,7 +4257,14 @@ draw_news_ticker = fun (activity) {
   draw_set_valign(fa_top)
   draw_set_alpha(1)
   let layout = news_ticker_geometry(camera_get_view_width(camera), string_height("Ag"))
-  if (activity) { draw_activity_status(origin_x, origin_y, camera_get_view_width(camera), layout) }
+  if (activity) {
+    -- The native ball count is in GUI space and ignores the board camera inset.
+    if (instance_number(asset_get_index("o_pachinko")) > 0) {
+      layout.left = min(102, layout.right - 54)
+      layout.text_left = layout.left + 2
+    }
+    draw_activity_status(origin_x, origin_y, camera_get_view_width(camera), layout)
+  }
   -- The paper belongs to the visible top bar, including an empty queue.
   draw_set_color(c_white)
   draw_rectangle(origin_x + layout.left, origin_y + layout.top,
