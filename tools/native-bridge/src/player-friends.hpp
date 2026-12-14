@@ -31,6 +31,8 @@ struct Profile {
     std::optional<std::int64_t> assets;
     Tick received=0;
     bool out=false;
+    unsigned influenceDate=0;
+    bool tokyoFirst=false;
     // Explicit reports for real estate, cars, art, cash, worth, winnings and arcade. Never
     // populate Forum values from a friend's private Fortune field.
     std::array<std::optional<std::int64_t>,BoardCount> scores{};
@@ -130,6 +132,20 @@ inline std::optional<Request> Parse(std::string_view text) {
                         obj->erase("age");
                     }
                 }
+            }
+            // One calendar stamp plus flags replaces out/amount/negative/worthNeg.
+            // Even a focused Forum history request stays inside the 16-key cap.
+            if(obj->contains("influence")){
+                auto stamp=json::Integer(*obj,"influence");
+                if(!stamp||*stamp<19000101ULL*16||*stamp>99991231ULL*16+15||
+                   obj->contains("out")||obj->contains("worthNeg")||obj->contains("amount")||obj->contains("negative"))return {};
+                result.profile.influenceDate=static_cast<unsigned>(*stamp/16);
+                result.profile.tokyoFirst=(*stamp&1)!=0;
+                result.profile.out=(*stamp&2)!=0;
+                obj->erase("influence");
+                if(obj->contains("worth"))obj->emplace("worthNeg",(*stamp>>3)&1);
+                if(!yen("worth","worthNeg",result.profile.scores[4]))return {};
+                if((*stamp&4)!=0)result.profile.assets=result.profile.scores[4];
             }
             if(obj->contains("out")){
                 auto out=json::Integer(*obj,"out");
@@ -345,6 +361,56 @@ class Roster {
         std::vector<Daily> days;
     };
     std::array<History,Limit> history{};
+    ledger::InfluenceRun title;
+    static Tick YearLength(Tick first) {
+        using namespace std::chrono;
+        auto start=sys_days{1899y/12/30}+days{static_cast<int>(first)};
+        auto anniversary=year_month_day{start}+years{1};
+        // A leap-day reign reaches its anniversary on the next February's last day.
+        if(!anniversary.ok())anniversary=year_month_day{anniversary.year()/February/28};
+        return static_cast<Tick>((sys_days{anniversary}-start).count());
+    }
+    void UpdateTitle(ledger::ReceiptStore& store,unsigned reporter){
+        if(!civilDay||title.won||civilDay<title.last)return;
+        using namespace std::chrono;
+        const year_month_day date{sys_days{1899y/12/30}+days{static_cast<int>(civilDay)}};
+        const unsigned today=static_cast<unsigned>(int(date.year()))*10000+
+            unsigned(date.month())*100+unsigned(date.day());
+        if(profiles[reporter].influenceDate!=today)return;
+        auto prev=year_month_day{sys_days{date}-days{1}};
+        const unsigned yesterday=static_cast<unsigned>(int(prev.year()))*10000+
+            unsigned(prev.month())*100+unsigned(prev.day());
+        unsigned best=Limit;
+        bool tie=false;
+        for(unsigned i=0;i<players.size();++i){
+            const auto& p=profiles[i];
+            if(!online[i]||p.name.empty()||!p.influenceDate)continue;
+            // Allow one rollover for a fresh report. A client replaying older
+            // days must not prevent everyone else from recording progress.
+            if(p.influenceDate==yesterday)return;
+            if(p.influenceDate!=today)continue;
+            if(!p.tokyoFirst||!p.scores[4]||!history[i].incarnation)continue;
+            if(best==Limit||*p.scores[4]>*profiles[best].scores[4]){
+                best=i;tie=false;
+            }else if(*p.scores[4]==*profiles[best].scores[4])tie=true;
+        }
+        ledger::InfluenceRun next;
+        if(best!=Limit&&!tie){
+            const auto incarnation=history[best].incarnation;
+            const bool continues=title.player==players[best]&&title.incarnation==incarnation&&civilDay<=title.last+1;
+            const auto first=continues?title.first:civilDay;
+            next={players[best],incarnation,first,civilDay,profiles[best].name,civilDay-first>=YearLength(first)};
+        }
+        if(next==title)return;
+        store.SaveInfluence(session,next);
+        title=std::move(next);
+    }
+    void AppendTitle(std::string& json)const{
+        json+=",\"influence\":1";
+        if(!title.first||(!title.won&&civilDay>title.last+1))return;
+        json+=",\"champion\":"+QuotedName(title.name)+",\"heldDays\":"+std::to_string(title.last-title.first)
+             +",\"yearDays\":"+std::to_string(YearLength(title.first))+",\"won\":"+(title.won?"1":"0");
+    }
     void Observe(ledger::ReceiptStore& store,unsigned me){
         auto& profile=profiles[me];
         auto& series=history[me];
@@ -510,6 +576,8 @@ public:
         if(roster.empty()||roster.size()>Limit||world==Key{}||world!=store.CurrentSession())
             throw std::invalid_argument("Invalid player roster");
         fresh.session=world;fresh.players=roster;
+        fresh.title=store.ReadInfluence(world);
+        if(fresh.title.first&&!Displayable(fresh.title.name))throw std::invalid_argument("Invalid influence leader");
         for(unsigned i=0;i<roster.size();++i){
             if(roster[i]==Key{})throw std::invalid_argument("Invalid player");
             for(unsigned j=0;j<i;++j)if(roster[i]==roster[j])throw std::invalid_argument("Duplicate player");
@@ -544,6 +612,7 @@ public:
             Observe(store,me);
             if(!profiles[me].name.empty())profiles[me].name=Username(me,profiles[me].name);
             if(profiles[me].name.empty())phone.Sync(me,false,false,now);
+            if(profiles[me].influenceDate)UpdateTitle(store,me);
         }
         for(unsigned i=0;i<players.size();++i)if(profiles[i].assets){
             bool visible=false;
@@ -595,6 +664,7 @@ public:
                 json+=",\"call\":";
                 AppendRow(json,me,phone.PeerSlot(me),now);
             }
+            AppendTitle(json);
             if(view.board)AppendBoard(json,view);
             else AppendMedals(json);
         }

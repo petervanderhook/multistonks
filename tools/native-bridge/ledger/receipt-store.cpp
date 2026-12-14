@@ -311,6 +311,45 @@ struct ReceiptStore::Impl {
 ReceiptStore::ReceiptStore(const std::filesystem::path& path) : impl_(std::make_unique<Impl>(path)) {}
 ReceiptStore::~ReceiptStore() = default;
 Key ReceiptStore::CurrentSession() { return impl_->Meta().first; }
+InfluenceRun ReceiptStore::ReadInfluence(const Key& session) {
+    if(!ValidKey(session)||CurrentSession()!=session)throw DbError{20};
+    auto& s=*impl_;
+    if(!Scalar(s.api,s.db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='influence_run'"))return {};
+    Statement read(s.api,s.db,"SELECT player,incarnation,first_day,last_day,name,won FROM influence_run WHERE session=?");
+    read.Blob(1,session);
+    if(!read.Next())return {};
+    InfluenceRun run;
+    const auto key=read.Bytes(0,16);
+    if(key.size()!=16)throw DbError{20};
+    std::copy(key.begin(),key.end(),run.player.begin());
+    run.incarnation=read.Number(1);run.first=read.Number(2);run.last=read.Number(3);
+    run.name=read.Bytes(4,96);run.won=read.Number(5)==1;
+    if(!ValidKey(run.player)||!run.incarnation||!run.first||run.last<run.first||run.last-run.first>366)throw DbError{20};
+    return run;
+}
+void ReceiptStore::SaveInfluence(const Key& session,const InfluenceRun& run) {
+    auto& s=*impl_;
+    Transaction tx(s.api,s.db);
+    if(!ValidKey(session)||CurrentSession()!=session)throw DbError{20};
+    Exec(s.api,s.db,"CREATE TABLE IF NOT EXISTS influence_run("
+        "session BLOB PRIMARY KEY REFERENCES sessions(id),player BLOB NOT NULL REFERENCES actors(player),"
+        "incarnation INTEGER NOT NULL,first_day INTEGER NOT NULL,last_day INTEGER NOT NULL,"
+        "name BLOB NOT NULL,won INTEGER NOT NULL CHECK(won IN (0,1))) WITHOUT ROWID;");
+    if(run==InfluenceRun{}){
+        Statement clear(s.api,s.db,"DELETE FROM influence_run WHERE session=? AND won=0");
+        clear.Blob(1,session);clear.Run();
+    }else{
+        if(!ValidKey(run.player)||!run.incarnation||!run.first||run.last<run.first||run.last-run.first>366
+            ||run.name.empty()||run.name.size()>96)throw DbError{20};
+        Statement save(s.api,s.db,"INSERT INTO influence_run VALUES(?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET "
+            "player=excluded.player,incarnation=excluded.incarnation,first_day=excluded.first_day,"
+            "last_day=excluded.last_day,name=excluded.name,won=excluded.won WHERE influence_run.won=0");
+        save.Blob(1,session);save.Blob(2,run.player);save.Integer(3,run.incarnation);
+        save.Integer(4,run.first);save.Integer(5,run.last);save.Blob(6,run.name);save.Integer(7,run.won);
+        save.Run();
+    }
+    tx.Commit();
+}
 std::vector<std::pair<Key,Key>> ReceiptStore::FriendPairs(const Key& session) {
     if(!ValidKey(session)||CurrentSession()!=session)throw DbError{20};
     auto& s=*impl_;std::vector<std::pair<Key,Key>> rows;

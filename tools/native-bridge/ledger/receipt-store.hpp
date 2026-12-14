@@ -25,6 +25,14 @@ struct Request {
     Digest fingerprint{}; // SHA-256 computed by the host from the request bytes
 };
 struct ActorState { std::uint64_t revision = 0; std::string bytes; };
+// Only the current run (or final winner) belongs in the host checkpoint.
+struct InfluenceRun {
+    Key player{};
+    std::uint64_t incarnation=0,first=0,last=0;
+    std::string name;
+    bool won=false;
+    bool operator==(const InfluenceRun&)const=default;
+};
 struct OpeningActor { Key player{}; std::string privateState; };
 struct Receipt {
     std::uint64_t actorRevision = 0, worldRevision = 0;
@@ -90,6 +98,8 @@ public:
     // Never reuse a session ID, including an older completed session.
     ResultCode BeginSession(const Key& session);
     Key CurrentSession();
+    InfluenceRun ReadInfluence(const Key& session);
+    void SaveInfluence(const Key& session,const InfluenceRun& run);
     // The pair is scoped to a world and survives character replacement.
     std::vector<std::pair<Key,Key>> FriendPairs(const Key& session);
     bool Friends(const Key& session, Key a, Key b);

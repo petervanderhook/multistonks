@@ -5648,6 +5648,7 @@ draw_forum = fun (ox, oy, blue, ink) {
   draw_set_color(ink)
   let note = "Select a player to view their details."
   if (i == 0) { note = "No rankings yet." }
+  if (multiplayer.influence_note != "") { note = multiplayer.influence_note }
   if (!multiplayer.directory) { note = "Update the host to enable rankings." }
   draw_text(mail_x(ox + 20), mail_text_y(oy + 249, oy + 260), note)
 }
@@ -6205,6 +6206,43 @@ profile_caption = fun () {
   return multiplayer_username() + " [" + global.myname + "]"
 }
 
+multiplayer_message = fun (subject, text) {
+  let duration = 90000000
+  let notice = {
+    id: multiplayer.news_sequence + 1,
+    calendar: news_calendar(), title: subject, category: "News", invitation: false, amy: false,
+    stamp: news_timestamp(), text: text, page_count: 1, page: 0,
+    phone: false, choice: false, same_day: false, horse_final: false, horse_year: news_calendar().year,
+    annual_review: false, yes_label: "", no_label: "", outing: false,
+    share: false, investment: false, insider: undefined, result_note: "", duration: duration,
+    action: undefined, arguments: [], decline: undefined, answer_bind: undefined,
+    state: "pending", expires: get_timer() + duration
+  }
+  array_push(multiplayer.notices, notice)
+  multiplayer.news_sequence = notice.id
+  mail_focus_arrival(notice)
+  news_insert_history(notice)
+  multiplayer.news_dirty = true
+  news_prune_history()
+}
+
+influence_update = fun (reply) {
+  multiplayer.influence_supported = true
+  multiplayer.influence_note = "Hold first place in Tokyo for one year to win."
+  if (!variable_struct_exists(reply, "champion") or !is_string(reply.champion)
+      or string_byte_length(reply.champion) > 96 or !mp_setup_index_valid(reply.heldDays, 366)
+      or (reply.yearDays != 365 and reply.yearDays != 366) or reply.heldDays > reply.yearDays) { return }
+  let name = mail_fit(reply.champion, 170)
+  multiplayer.influence_note = name + " leads Tokyo  " + string(reply.heldDays) + " / " + string(reply.yearDays) + " days"
+  if (reply.won == 1 and reply.heldDays == reply.yearDays) {
+    multiplayer.influence_note = "Winner  " + name + "  -  King of Tokyo"
+    if (!multiplayer.influence_announced) {
+      multiplayer.influence_announced = true
+      multiplayer_message("King of Tokyo", reply.champion + " won the game by holding first place in Tokyo for a full year!")
+    }
+  }
+}
+
 player_report = fun () {
   let report = {kind: "friends", op: "list"}
   if (!variable_global_exists("stonks_mp_client_character_present")
@@ -6216,7 +6254,16 @@ player_report = fun () {
   report.name = multiplayer_username()
   if (multiplayer.directory) {
     report.start = multiplayer.player_start
-    if (multiplayer.out_supported and multiplayer.activity_out) { report.out = 1 }
+    if (multiplayer.influence_supported) {
+      let date = news_calendar()
+      -- Pack the day and four flags so even full history polls fit in 16 keys.
+      report.influence = (date.year * 10000 + date.month * 100 + date.day) * 16
+      if (variable_global_exists("top100_last_tokyo") and global.top100_last_tokyo == 1) { report.influence += 1 }
+      if (multiplayer.activity_out) { report.influence += 2 }
+      if (multiplayer.player_share and variable_global_exists("fortune") and journey_number(global.fortune)) {
+        report.influence += 4
+      }
+    } else if (multiplayer.out_supported and multiplayer.activity_out) { report.out = 1 }
     if (multiplayer.forum_open) {
       report.board = multiplayer.board
       report.start = 0
@@ -6235,8 +6282,12 @@ player_report = fun () {
     }
     if (variable_global_exists("fortune") and journey_number(global.fortune)) {
       report.worth = abs(round(global.fortune))
-      report.worthNeg = 0
-      if (global.fortune < 0) { report.worthNeg = 1 }
+      if (multiplayer.influence_supported) {
+        if (global.fortune < 0) { report.influence += 8 }
+      } else {
+        report.worthNeg = 0
+        if (global.fortune < 0) { report.worthNeg = 1 }
+      }
     }
     let homes = forum_estate()
     let arcade = forum_arcade()
@@ -6248,7 +6299,9 @@ player_report = fun () {
   }
   if (multiplayer.irc_open) { report.after = multiplayer.irc_after }
   -- History requests reserve the last two fields of the 16-key packet.
-  if (multiplayer.player_share and !variable_struct_exists(report, "focus") and variable_global_exists("fortune") and journey_number(global.fortune)) {
+  if (multiplayer.player_share and !variable_struct_exists(report, "focus") and !variable_struct_exists(report, "influence")
+      and !(multiplayer.activity_out and (multiplayer.forum_open or multiplayer.irc_open))
+      and variable_global_exists("fortune") and journey_number(global.fortune)) {
     let amount = round(global.fortune)
     report.amount = abs(amount)
     report.negative = 0
@@ -6386,6 +6439,9 @@ players_refresh = fun () {
   if (multiplayer.irc_session != multiplayer.native_session_id) {
     multiplayer.swap = undefined
     multiplayer.swap_open = false
+    multiplayer.influence_supported = false
+    multiplayer.influence_note = ""
+    multiplayer.influence_announced = false
     variable_global_set("stonks_mp_swap_request", "")
     variable_global_set("stonks_mp_swap_reply", "")
     variable_global_set("stonks_mp_swap_poll", 0)
@@ -6425,6 +6481,9 @@ players_refresh = fun () {
           let on_phone = false
           let compact = variable_struct_exists(reply, "compact") and reply.compact == true
           multiplayer.out_supported = compact and variable_struct_exists(reply, "outStatus") and reply.outStatus == 1
+          if (compact and variable_struct_exists(reply, "influence") and reply.influence == 1) {
+            influence_update(reply)
+          }
           let ranking = compact and variable_struct_exists(reply, "board")
           let count = array_length(reply.rows)
           let first = 0
@@ -8944,6 +9003,7 @@ multiplayer = {
   worth_series: undefined,
   player_total: 0,
   player_share: false,
+  influence_supported: false, influence_note: "", influence_announced: false,
   player_received: 0,
   player_next: 0,
   activity_camera: undefined, world_palette: undefined, options_visible: false,
@@ -9365,23 +9425,7 @@ multiplayer = {
     }
     news_share_result(text)
     facility_feedback(text, true, "")
-    let duration = 90000000
-    let notice = {
-      id: multiplayer.news_sequence + 1,
-      calendar: news_calendar(), title: "Trade", category: "News", invitation: false, amy: false,
-      stamp: news_timestamp(), text: text, page_count: 1, page: 0,
-      phone: false, choice: false, same_day: false, horse_final: false, horse_year: news_calendar().year,
-      annual_review: false, yes_label: "", no_label: "", outing: false,
-      share: false, investment: false, insider: undefined, result_note: "", duration: duration,
-      action: undefined, arguments: [], decline: undefined, answer_bind: undefined,
-      state: "pending", expires: get_timer() + duration
-    }
-    array_push(multiplayer.notices, notice)
-    multiplayer.news_sequence = notice.id
-    mail_focus_arrival(notice)
-    news_insert_history(notice)
-    multiplayer.news_dirty = true
-    news_prune_history()
+    multiplayer_message("Trade", text)
   },
   mp_market_news: fun () {
     market_news_update()
