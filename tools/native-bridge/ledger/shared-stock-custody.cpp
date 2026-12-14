@@ -195,6 +195,12 @@ struct Store::Impl {
  "CREATE TRIGGER IF NOT EXISTS stock_splits_no_update BEFORE UPDATE ON stock_splits BEGIN SELECT RAISE(ABORT,'Immutable split'); END;"
  "CREATE TRIGGER IF NOT EXISTS stock_splits_no_delete BEFORE DELETE ON stock_splits BEGIN SELECT RAISE(ABORT,'Immutable split'); END;"
  "PRAGMA user_version=7;");t.Commit();}
+ Exec(api,db,"CREATE TABLE IF NOT EXISTS stock_transfers("
+   "player BLOB NOT NULL REFERENCES players(id),incarnation INTEGER NOT NULL,player_revision INTEGER NOT NULL,"
+   "world_revision INTEGER NOT NULL,market_revision INTEGER NOT NULL,day INTEGER NOT NULL,"
+   "issuer BLOB NOT NULL,generation INTEGER NOT NULL,slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 29),"
+   "before_qty INTEGER NOT NULL CHECK(before_qty>=0),after_qty INTEGER NOT NULL CHECK(after_qty>=0),"
+   "PRIMARY KEY(player,incarnation,player_revision));");
  }catch(...){api.close(db);db=nullptr;throw;}}
  ~Impl(){if(db)api.close(db);}
  std::optional<World> WorldRow(){Statement q(api,db,"SELECT id,host,revision,market_revision FROM world WHERE singleton=1");if(!q.Next())return {};World w{q.K<16>(0),q.K<16>(1),q.N(2),q.N(3)};Need(Nonzero(w.world)&&Nonzero(w.host));return w;}
@@ -361,14 +367,19 @@ std::optional<std::vector<SplitReceipt>> Store::ReadSplits(const Key& world,cons
  if(!w||w->world!=world)return {};
  const auto owner=d.PlayerRow(player);
  if(!owner||owner->retired||owner->incarnation!=incarnation||owner->revision<through)return {};
- Statement rows(d.api,d.db,"SELECT issuer,generation,player_revision,world_revision,market_revision,day,factor,reverse,before_qty,after_qty "
-    "FROM stock_splits WHERE player=?1 AND incarnation=?2 AND player_revision>?3 AND player_revision<=?4 ORDER BY player_revision LIMIT 12");
+ const bool transfers=Scalar(d.api,d.db,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='stock_transfers'")!=0;
+ std::string sql="SELECT issuer,generation,player_revision,world_revision,market_revision,day,factor,reverse,before_qty,after_qty,30 "
+    "FROM stock_splits WHERE player=?1 AND incarnation=?2 AND player_revision>?3 AND player_revision<=?4 ";
+ if(transfers)sql+="UNION ALL SELECT issuer,generation,player_revision,world_revision,market_revision,day,0,0,before_qty,after_qty,slot "
+    "FROM stock_transfers WHERE player=?1 AND incarnation=?2 AND player_revision>?3 AND player_revision<=?4 ";
+ sql+="ORDER BY player_revision LIMIT 12";
+ Statement rows(d.api,d.db,sql.c_str());
  rows.K(1,player);rows.N(2,incarnation);rows.N(3,after);rows.N(4,through);
  std::vector<SplitReceipt> result;
  while(rows.Next()){
   Need(rows.N(6)<=100&&rows.N(7)<=1);
   SplitReceipt r{rows.K<16>(0),rows.N(1),rows.N(2),rows.N(3),rows.N(4),rows.N(5),
-       static_cast<unsigned>(rows.N(6)),rows.N(7)!=0,rows.N(8),rows.N(9)};
+       static_cast<unsigned>(rows.N(6)),rows.N(7)!=0,rows.N(8),rows.N(9),static_cast<unsigned>(rows.N(10))};
   Need(r.Valid()&&r.playerRevision>after&&r.playerRevision<=through&&r.worldRevision<=w->revision&&r.marketRevision<=w->marketRevision);
   after=r.playerRevision;result.push_back(r);
  }
@@ -518,6 +529,58 @@ Code Store::PublishQuote(const Quote& q,std::uint64_t now){try{if(!ValidQuote(q)
  const auto p=d.PlayerRow(q.context.player);if(!p)return Code::UnknownPlayer;const auto i=d.IssuerRow(q.issuer);if(p->retired||!i||p->incarnation!=q.incarnation||p->revision!=q.playerRevision||w->revision!=q.worldRevision||w->marketRevision!=q.marketRevision||i->generation!=q.generation||i->revision!=q.issuerRevision)return Code::Stale;
  Statement insert(d.api,d.db,"INSERT INTO quotes VALUES(?1,?2)");insert.K(1,q.id);insert.B(2,payload);insert.Run();t.Commit();return Code::Committed;
  }catch(const Invalid&){return Code::InvalidInput;}catch(const DbError& e){return Error(e.code);}catch(...){return Code::StorageFailure;}}
+// Both authenticated parties approved exactly these legs and revisions.
+// No market inventory is consumed, no client-supplied price changes hands.
+Code Store::SwapShares(const Key& world,const SwapParty& a,const SwapParty& b,
+                       std::span<const SwapLeg> legs,std::uint64_t day){
+ try{
+  if(a.player==b.player||legs.size()<2||legs.size()>MaxIssuers||!day||day>4000000)return Code::InvalidInput;
+  auto& d=*impl_;Transaction tx(d.api,d.db);
+  const auto w=d.WorldRow();if(!w||w->world!=world)return Code::WrongWorld;
+  if(w->revision>=Max||!w->marketRevision)return Code::Capacity;
+  const auto left=d.PlayerRow(a.player),right=d.PlayerRow(b.player);
+  auto current=[&](const auto& owner,const auto& party){
+   return owner&&!owner->retired&&owner->incarnation==party.incarnation&&owner->revision==party.revision&&party.revision<=Max-legs.size();
+  };
+  if(!current(left,a)||!current(right,b))return Code::Stale;
+  std::array<bool,MaxIssuers> seen{};std::set<Key> ids;bool gives=false,takes=false;
+  std::uint64_t index=0;
+  for(const auto& leg:legs){
+   if(!leg.quantity||leg.quantity>Max||leg.slot>=MaxIssuers||seen[leg.slot]||!ids.insert(leg.issuer).second)return Code::InvalidInput;
+   seen[leg.slot]=true;++index;
+   if(leg.give)gives=true;else takes=true;
+   const auto issuer=d.IssuerRow(leg.issuer);
+   if(!issuer||!issuer->active||issuer->generation!=leg.generation||issuer->revision>=Max)return Code::Stale;
+   for(const auto* party:{&a,&b}){
+    const auto& owner=party==&a?*left:*right;
+    std::uint64_t before=0;
+    for(const auto& p:owner.positions)if(p.issuer==leg.issuer){Need(p.generation==leg.generation);before=p.quantity;}
+    const bool debit=(party==&a)==leg.give;
+    if(debit?before<leg.quantity:leg.quantity>issuer->issued-before)return Code::Capacity;
+    const auto after=debit?before-leg.quantity:before+leg.quantity;
+    Statement row(d.api,d.db,"INSERT INTO stock_transfers VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)");
+    row.K(1,party->player);row.N(2,party->incarnation);row.N(3,party->revision+index);
+    row.N(4,w->revision+1);row.N(5,w->marketRevision);row.N(6,day);
+    row.K(7,leg.issuer);row.N(8,leg.generation);row.N(9,leg.slot);row.N(10,before);row.N(11,after);row.Run();
+    if(after){
+     Statement put(d.api,d.db,"INSERT INTO positions VALUES(?1,?2,?3,?4) ON CONFLICT(player,issuer) DO UPDATE SET quantity=excluded.quantity");
+     put.K(1,party->player);put.K(2,leg.issuer);put.N(3,leg.generation);put.N(4,after);put.Run();
+    }else{
+     Statement drop(d.api,d.db,"DELETE FROM positions WHERE player=?1 AND issuer=?2");
+     drop.K(1,party->player);drop.K(2,leg.issuer);drop.Run();
+    }
+   }
+   Statement bump(d.api,d.db,"UPDATE issuers SET revision=revision+1 WHERE id=?1");bump.K(1,leg.issuer);bump.Run();
+   Need(d.IssuerRow(leg.issuer)->playerOwned==issuer->playerOwned);
+  }
+  if(!gives||!takes)return Code::InvalidInput;
+  for(const auto* p:{&a,&b}){
+   Statement advance(d.api,d.db,"UPDATE players SET revision=?2 WHERE id=?1");
+   advance.K(1,p->player);advance.N(2,p->revision+legs.size());advance.Run();
+  }
+  d.WorldRevision(w->revision+1);tx.Commit();return Code::Committed;
+ }catch(const DbError& error){return Error(error.code);}catch(...){return Code::StorageFailure;}
+}
 #include "direct-sale.inc"
 Result Store::LookupExecuted(const Context& c,const Intent& intent){try{
  if(!ValidContext(c)||!ValidIntent(intent))return {Code::InvalidInput,{}};auto& d=*impl_;ReadTransaction t(d.api,d.db);

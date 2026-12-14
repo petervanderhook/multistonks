@@ -5324,6 +5324,10 @@ irc_transcript = fun (width) {
 -- viewport never reassigns actions until new rows have arrived.
 mail_scroll = fun (x, y, delta) {
   if (y < 63 or y > 245 or x < 15 or x > 497) { return }
+  if (multiplayer.players_open and multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
+    multiplayer.swap.start = clamp(multiplayer.swap.start + delta, 0, max(0, array_length(multiplayer.swap.rows) - 7))
+    return
+  }
   if (!multiplayer.players_open and !multiplayer.irc_open and !multiplayer.forum_open) {
     if (multiplayer.decisions_open) {
       let last = max(0, array_length(mail_decisions()) - 5)
@@ -5906,6 +5910,11 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
     return
   }
   if (multiplayer.players_open) {
+    if (multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
+      draw_stock_swap(ox, oy, accent, ink, mx, my)
+      mail_scroll_track(ox + 492, oy + 84, oy + 216, multiplayer.swap.start, array_length(multiplayer.swap.rows), blue, 7)
+      return
+    }
     draw_players(ox, oy, accent, ink, mx, my)
     mail_scroll_track(ox + 492, oy + 82, oy + 241, multiplayer.player_offset, multiplayer.player_total, blue, 8)
     return
@@ -6265,8 +6274,121 @@ player_phone_notice = fun () {
       title: item.name, call_id: item.callId, expires: deadline, duration: 30000000 }
 }
 
+stock_swap_new = fun (peer, state) {
+  let rows = []
+  let i = 0
+  while (i < min(30, array_length(global.company_name), array_length(global.stonks_mp_native_company_generations))) {
+    if (global.company_liq[i] != 1 and global.company_name[i] != "" and global.stonks_mp_native_company_generations[i] > 0) {
+      array_push(rows, { slot: i, generation: global.stonks_mp_native_company_generations[i], amount: 0 })
+    }
+    i += 1
+  }
+  return { peer: peer, state: state, id: "", rows: rows, start: 0, step: 1, note: "" }
+}
+
+stock_swap_refresh = fun () {
+  if (!variable_global_exists("stonks_mp_swap_reply")) { return }
+  let text = variable_global_get("stonks_mp_swap_reply")
+  if (!is_string(text) or text == "") { return }
+  variable_global_set("stonks_mp_swap_reply", "")
+  let data = json_parse(text, undefined, true)
+  let open = multiplayer.swap_open
+  if (data.state == "error") {
+    if (!is_undefined(multiplayer.swap)) { multiplayer.swap.note = "Swap unavailable. Check your offer." }
+    return
+  }
+  if (data.state == "idle" or data.state == "done") {
+    multiplayer.swap = undefined
+    multiplayer.swap_open = false
+    return
+  }
+  let offer = stock_swap_new(data.peer, data.state)
+  offer.id = data.id
+  offer.rows = []
+  let parts = string_split(data.legs, ",")
+  let i = 0
+  while (i < array_length(parts)) {
+    let fields = string_split(parts[i], ":")
+    let amount = real(fields[3])
+    if (fields[2] == "0") { amount = -amount }
+    array_push(offer.rows, { slot: real(fields[0]), generation: real(fields[1]), amount: amount })
+    i += 1
+  }
+  multiplayer.swap_open = open and !is_undefined(multiplayer.swap) and multiplayer.swap.peer == offer.peer and data.state != "incoming"
+  multiplayer.swap = offer
+}
+
+stock_swap_click = fun (x, y) {
+  let offer = multiplayer.swap
+  if (y >= 225 and y <= 240) {
+    if (x >= 20 and x <= 92) {
+      if (offer.state == "draft") { multiplayer.swap = undefined }
+      multiplayer.swap_open = false
+      return
+    }
+    if (offer.state == "draft" and x >= 100 and x <= 190) {
+      offer.step = offer.step * 10
+      if (offer.step > 1000000) { offer.step = 1 }
+      return
+    }
+    let op = ""
+    if (x >= 396 and x <= 490) {
+      if (offer.state == "draft") { op = "offer" }
+      if (offer.state == "incoming") { op = "accept" }
+    }
+    if (x >= 292 and x <= 388 and (offer.state == "incoming" or offer.state == "outgoing")) { op = "decline" }
+    if (op == "") { return }
+    let give = false
+    let receive = false
+    let legs = ""
+    let i = 0
+    while (i < array_length(offer.rows)) {
+      let row = offer.rows[i]
+      if (row.amount != 0) {
+        if (op != "decline" and (global.stonks_mp_native_company_generations[row.slot] != row.generation
+            or global.company_liq[row.slot] == 1 or row.amount > global.company_ac[row.slot])) {
+          offer.note = "Company or holdings changed."
+          return
+        }
+        let side = "0"
+        if (row.amount > 0) {
+          side = "1"
+          give = true
+        } else { receive = true }
+        if (legs != "") { legs += "," }
+        legs += string(row.slot) + ":" + string(row.generation) + ":" + side + ":" + string(abs(row.amount))
+      }
+      i += 1
+    }
+    if (!give or !receive) {
+      offer.note = "Choose shares to give and shares to receive."
+      return
+    }
+    if (string_length(legs) > 1024) {
+      offer.note = "Too many shares in one offer."
+      return
+    }
+    variable_global_set("stonks_mp_swap_request", json_stringify({op: op, peer: offer.peer, id: offer.id, legs: legs}))
+    offer.note = "Sending..."
+    return
+  }
+  if (offer.state != "draft" or y < 84 or y >= 217) { return }
+  let i = offer.start + floor((y - 84) / 19)
+  if (i >= array_length(offer.rows) or (y - 84) % 19 > 15) { return }
+  let row = offer.rows[i]
+  if (x >= 315 and x <= 361) { row.amount = min(global.company_ac[row.slot], row.amount + offer.step) }
+  else if (x >= 367 and x <= 439) { row.amount = max(-999999999, row.amount - offer.step) }
+  else if (x >= 445 and x <= 487) { row.amount = 0 }
+  offer.note = ""
+}
+
 players_refresh = fun () {
   if (multiplayer.irc_session != multiplayer.native_session_id) {
+    multiplayer.swap = undefined
+    multiplayer.swap_open = false
+    variable_global_set("stonks_mp_swap_request", "")
+    variable_global_set("stonks_mp_swap_reply", "")
+    variable_global_set("stonks_mp_swap_poll", 0)
     multiplayer.username = ""
     irc_reset()
     player_directory_reset()
@@ -6290,6 +6412,7 @@ players_refresh = fun () {
   if (now - multiplayer.player_received >= 10000000) {
     player_directory_reset()
   }
+  stock_swap_refresh()
   if (variable_global_exists("stonks_mp_friends_reply")) {
     let text = variable_global_get("stonks_mp_friends_reply")
     if (is_string(text) and text != "") {
@@ -6419,6 +6542,7 @@ players_refresh = fun () {
           if (variable_struct_exists(reply, "directory") and reply.directory == 1) { multiplayer.directory = true }
           multiplayer.player_call = call
           multiplayer.player_share = share
+          if (share) { variable_global_set("stonks_mp_swap_poll", 1) }
           multiplayer.player_incoming = incoming
           multiplayer.player_received = now
           -- A list poll can finish after the next button click. Only the
@@ -6499,6 +6623,58 @@ player_yen = fun (amount) {
   return sign + string_copy(digits, 1, start) + grouped
 }
 
+draw_stock_swap = fun (ox, oy, accent, ink, mx, my) {
+  let offer = multiplayer.swap
+  let draft = offer.state == "draft"
+  mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 16)
+  draw_set_color(ink)
+  mail_text(ox + 20, oy + 66, "Stock swap  #" + string(offer.peer))
+  mail_text(ox + 151, oy + 66, "Owned")
+  mail_text(ox + 220, oy + 66, "Your side")
+  let i = 0
+  while (i < 7 and i + offer.start < array_length(offer.rows)) {
+    let row = offer.rows[offer.start + i]
+    let top = 84 + i * 19
+    let focus = my >= top and my <= top + 15
+    let name = "Unavailable"
+    if (global.stonks_mp_native_company_generations[row.slot] == row.generation and global.company_liq[row.slot] != 1) {
+      name = global.company_name[row.slot]
+    }
+    draw_set_color(ink)
+    mail_text(ox + 20, oy + top + 3, mail_fit(name, 124))
+    mail_text(ox + 151, oy + top + 3, string(global.company_ac[row.slot]))
+    let side = "-"
+    if (row.amount > 0) { side = "Give " + string(row.amount) }
+    if (row.amount < 0) { side = "Get " + string(-row.amount) }
+    mail_text(ox + 220, oy + top + 3, side)
+    if (draft) {
+      draw_player_button(ox + 315, oy + top, ox + 361, "Give", accent, ink, focus and mx >= 315 and mx <= 361)
+      draw_player_button(ox + 367, oy + top, ox + 439, "Request", accent, ink, focus and mx >= 367 and mx <= 439)
+      draw_player_button(ox + 445, oy + top, ox + 487, "Clear", accent, ink, focus and mx >= 445 and mx <= 487)
+    }
+    i += 1
+  }
+  let bottom = my >= 225 and my <= 240
+  draw_player_button(ox + 20, oy + 225, ox + 92, "Back", accent, ink, bottom and mx >= 20 and mx <= 92)
+  let note = "Waiting for the other player."
+  if (draft) {
+    draw_player_button(ox + 100, oy + 225, ox + 190, "x" + string(offer.step), accent, ink, bottom and mx >= 100 and mx <= 190)
+    draw_player_button(ox + 396, oy + 225, ox + 490, "Send offer", accent, ink, bottom and mx >= 396 and mx <= 490)
+    note = "Give and request shares in one swap."
+  } else if (offer.state == "incoming" or offer.state == "outgoing") {
+    let caption = "Cancel"
+    if (offer.state == "incoming") {
+      caption = "Decline"
+      draw_player_button(ox + 396, oy + 225, ox + 490, "Accept", accent, ink, bottom and mx >= 396 and mx <= 490)
+      note = "Review all shares before accepting."
+    }
+    draw_player_button(ox + 292, oy + 225, ox + 388, caption, accent, ink, bottom and mx >= 292 and mx <= 388)
+  } else { note = "Confirming both portfolios..." }
+  if (offer.note != "") { note = offer.note }
+  draw_set_color(ink)
+  mail_text(ox + 20, oy + 249, note)
+}
+
 draw_players = fun (ox, oy, accent, ink, mx, my) {
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 16)
   mail_text(ox + 20, oy + 66, "Player")
@@ -6562,7 +6738,14 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
       mail_text(ox + 194, oy + top + 3, label)
     }
     let busy = variable_struct_exists(item, "out") and item.out == 1
-    if (controls[2] != "" and (!busy or controls[2] != "ask")) {
+    if (item.state == "friend" and !busy and !multiplayer.activity_out) {
+      draw_player_button(ox + 286, oy + top, ox + 345, "Remove", accent, ink, focus and mx >= 286 and mx <= 345)
+      if (is_undefined(multiplayer.swap) or multiplayer.swap.peer == player_slot(i)) {
+        let caption = "Trade"
+        if (!is_undefined(multiplayer.swap)) { caption = "Review" }
+        draw_player_button(ox + 350, oy + top, ox + 410, caption, accent, ink, focus and mx >= 350 and mx <= 410)
+      }
+    } else if (controls[2] != "" and (!busy or controls[2] != "ask")) {
       draw_player_button(ox + 286, oy + top, ox + 410, controls[1], accent, ink, focus and mx >= 286 and mx <= 410)
     }
     if (item.state == "incoming") {
@@ -6577,6 +6760,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
   }
   draw_set_color(ink)
   let note = multiplayer.player_note
+  if (!is_undefined(multiplayer.swap)) { note = "Stock swap with #" + string(multiplayer.swap.peer) + "  -  " + multiplayer.swap.state }
   if (note == "" and i == 0) { note = "No characters online." }
   if (note == "") { note = detail }
   if (multiplayer.player_busy) { note = "Sending..." }
@@ -6584,6 +6768,10 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
 }
 
 input_players = fun (x, y) {
+  if (multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
+    stock_swap_click(x, y)
+    return
+  }
   let i = floor((y - 82) / 20)
   if (multiplayer.player_busy or i < 0 or i >= array_length(multiplayer.player_rows) or y > 97 + i * 20) { return }
   let row = multiplayer.player_rows[i]
@@ -6591,6 +6779,12 @@ input_players = fun (x, y) {
   let op = ""
   if (x >= 286 and x <= 410) { op = controls[2] }
   let busy = multiplayer.activity_out or (variable_struct_exists(row, "out") and row.out == 1)
+  if (row.state == "friend" and x > 345 and x <= 410) {
+    if (busy or x < 350) { return }
+    if (is_undefined(multiplayer.swap)) { multiplayer.swap = stock_swap_new(player_slot(i), "draft") }
+    multiplayer.swap_open = multiplayer.swap.peer == player_slot(i)
+    return
+  }
   if (busy and op == "ask") { return }
   if (x >= 416 and x <= 490) {
     if (row.state == "incoming") {
@@ -8733,6 +8927,7 @@ multiplayer = {
   irc_head: undefined,
   irc_unread: 0,
   irc_scroll: 0,
+  swap: undefined, swap_open: false,
   player_rows: [],
   player_offset: 0,
   player_start: 0,

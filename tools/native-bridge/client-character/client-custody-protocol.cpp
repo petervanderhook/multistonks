@@ -95,7 +95,10 @@ std::string SplitRequest(std::uint64_t incarnation,std::uint64_t after,std::uint
         +",\"after\":"+std::to_string(after)+",\"through\":"+std::to_string(through)+"}";
 }
 std::optional<SplitReply> ReadSplit(std::string_view text,const Status& status,std::uint64_t after)noexcept{try{
-    ValidContext(status.context);const auto& rev=status.revisions;const auto o=Flat(text).Parse();
+    ValidContext(status.context);const auto& rev=status.revisions;auto o=Flat(text).Parse();
+    const bool transfer=o.contains("swapSlot");
+    unsigned slot=custody::MaxIssuers;
+    if(transfer){Need(U(o,"swapSlot")<custody::MaxIssuers);slot=static_cast<unsigned>(U(o,"swapSlot"));o.erase("swapSlot");}
     Need(status.hasSplits&&Keys(o,{"kind","schema","world","player","incarnation","after","through","issuer","generation",
         "playerRevision","worldRevision","marketRevision","day","factor","reverse","before","quantity","more"}));
     Need(S(o,"kind")=="custody_split"&&U(o,"schema")==1&&Unhex<custody::Key>(S(o,"world"))==status.context.world
@@ -103,7 +106,7 @@ std::optional<SplitReply> ReadSplit(std::string_view text,const Status& status,s
         &&U(o,"after")==after&&U(o,"through")==rev.playerRevision&&U(o,"factor")<=100);
     custody::SplitReceipt r{Unhex<custody::Key>(S(o,"issuer")),U(o,"generation"),U(o,"playerRevision"),
         U(o,"worldRevision"),U(o,"marketRevision"),U(o,"day"),static_cast<unsigned>(U(o,"factor")),
-        B(o,"reverse"),U(o,"before"),U(o,"quantity")};
+        B(o,"reverse"),U(o,"before"),U(o,"quantity"),slot};
     const auto more=B(o,"more");
     Need(r.Valid()&&r.playerRevision>after&&r.playerRevision<=rev.playerRevision&&(!more||r.playerRevision<rev.playerRevision)
         &&r.worldRevision<=rev.worldRevision&&r.marketRevision<=rev.marketRevision);

@@ -11,6 +11,7 @@
 #include "native-amy-time.hpp"
 #include "ordinary-long-eligibility.hpp"
 #include "../ledger/shared-stock-custody.hpp"
+#include "../ledger/stock-swap.hpp"
 #include "../day-transition/native-guest-company-delete.hpp"
 #include "native-company-closure.hpp"
 #include "native-company-merger.hpp"
@@ -634,6 +635,104 @@ struct NativeGameplay::Impl {
             text+="{\"issuer\":"+Json(Hex(p.issuer))+",\"generation\":"+std::to_string(p.generation)+",\"quantity\":"+std::to_string(p.quantity)+"}";}text+=']';}
         text+='}';Need(text.size()<=transport::MaxActionBytes);return text;
     }
+    struct Swap {
+        Key sessionId{};
+        std::string id;
+        custody::SwapParty party[2];
+        unsigned slot[2]{};
+        std::vector<custody::SwapLeg> legs;
+        std::uint64_t expires=0;
+        bool accepted=false,committed=false,ready[2]{},seen[2]{};
+        int Side(const Key& k)const{return k==party[0].player?0:k==party[1].player?1:-1;}
+    };
+    std::vector<Swap> swaps;
+    std::string SwapAction(const game::AuthenticatedActionContext& c,const aj::Object& o){
+        Need(aj::ExactKeys(o,{"kind","op","id","peer","legs","incarnation","held"}));
+        if(!CustodyIdentity(c)||failed||!frame)return Error("swap_unavailable");
+        const auto& op=Str(o,"op");const auto& id=Str(o,"id");
+        const auto now=GetTickCount64();
+        std::erase_if(swaps,[&](const auto& s){return s.sessionId!=c.session||s.expires<=now;});
+        auto find=[&](const Key& key){
+            return std::find_if(swaps.begin(),swaps.end(),[&](const auto& s){return s.Side(key)>=0;});
+        };
+        auto friends=[&](const Key& other){
+            for(const auto& [a,b]:Store()->FriendPairs(c.session))
+                if((c.player==a&&other==b)||(c.player==b&&other==a))return true;
+            return false;
+        };
+        auto it=find(c.player);
+        const std::string empty=R"({"kind":"stock_swap","state":"idle"})";
+        if(op=="offer"){
+            const auto roster=session->GetHostBootstrap();Need(roster.has_value());
+            const auto& list=roster->approvedActors;
+            const auto peer=UInt(o,"peer");
+            Need(peer&&peer<=list.size()&&id.empty());
+            const auto other=list[peer-1];
+            if(it!=swaps.end()||other==c.player||find(other)!=swaps.end()||!friends(other))return Error("swap_busy");
+            Swap s;s.sessionId=c.session;s.id=Hex(NewKey());s.expires=now+90000;
+            s.legs=custody::ParseSwapRows(Str(o,"legs"));
+            if(s.legs.empty())return Error("swap_invalid");
+            for(auto& l:s.legs){
+                if(l.slot>=frame->issuers.size())return Error("swap_invalid");
+                const auto& i=frame->issuers[l.slot];
+                if(!i.active||i.slot!=l.slot||i.generation!=l.generation)return Error("swap_stale");
+                l.issuer=FreshWorldIssuer(ticket->worldId,l.slot,l.generation);
+            }
+            for(int n=0;n<2;++n){
+                const auto key=n?other:c.player;
+                const auto p=custodyStore->ReadPlayer(ticket->worldId,key);
+                if(!p||p->retired||(!n&&p->incarnation!=UInt(o,"incarnation")))return Error("swap_stale");
+                s.party[n]={key,p->incarnation,p->revision};
+                s.slot[n]=static_cast<unsigned>(std::find(list.begin(),list.end(),key)-list.begin()+1);
+            }
+            swaps.push_back(std::move(s));it=swaps.end()-1;
+        }
+        if(it==swaps.end())return empty;
+        auto& s=*it;const int me=s.Side(c.player);
+        if(s.party[me].incarnation!=UInt(o,"incarnation"))return Error("swap_stale");
+        auto cancel=[&](){swaps.erase(it);return empty;};
+        if(op!="poll"&&op!="offer"&&s.id!=id)return Error("swap_stale");
+        if(s.committed){
+            if(op=="ack")s.seen[me]=true;
+            if(s.seen[0]&&s.seen[1])return cancel();
+            if(s.seen[me])return empty;
+        }else if(op=="decline")return cancel();
+        else if(op=="accept"||op=="ready"){
+            if(!friends(s.party[1-me].player))return cancel();
+            if(op=="accept"){
+                Need(me==1&&Str(o,"legs")==custody::SwapRows(s.legs,true));
+                s.accepted=true;
+            }else{
+                Need(s.accepted&&Str(o,"legs")==custody::SwapRows(s.legs,me==1));
+                const auto p=custodyStore->ReadPlayer(ticket->worldId,c.player);
+                if(!p||p->revision!=s.party[me].revision||p->retired)return cancel();
+                std::string held;
+                for(const auto& l:s.legs){
+                    std::uint64_t count=0;
+                    for(const auto& pos:p->positions)if(pos.issuer==l.issuer)count=pos.quantity;
+                    if(l.give==(me==0)&&count<l.quantity)return cancel();
+                    if(!held.empty())held+=',';
+                    held+=std::to_string(count);
+                }
+                if(held!=Str(o,"held"))return cancel();
+                // A disconnect during the handshake must not reserve the
+                // other portfolio for the remaining 90-second offer window.
+                if(!s.ready[me]&&!s.ready[1-me])s.expires=std::min<std::uint64_t>(s.expires,now+6000);
+                s.ready[me]=true;
+                if(s.ready[0]&&s.ready[1]){
+                    const auto date=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
+                    if(!(date>=1&&date<=4000000)||custodyStore->SwapShares(ticket->worldId,s.party[0],s.party[1],s.legs,
+                       static_cast<std::uint64_t>(date))!=custody::Code::Committed)return cancel();
+                    s.committed=true;s.expires=now+120000;
+                    session->RequireStockCheckpoint(++playerChangeSerial);
+                    const auto w=custodyStore->ReadWorld();Need(w.has_value());custodyWorldRevision=w->revision;
+                }
+            }
+        }else Need(op=="offer"||op=="poll");
+        const auto state=s.committed?"done":s.accepted?"confirm":me?"incoming":"outgoing";
+        return R"({"kind":"stock_swap","state":)"+Json(state)+",\"id\":"+Json(s.id)
+            +",\"peer\":"+std::to_string(s.slot[1-me])+",\"legs\":"+Json(custody::SwapRows(s.legs,me==1))+"}";
+    }
     std::string CustodyAction(const game::AuthenticatedActionContext& c,const aj::Object& o,const std::string& kind){
         if(kind=="custody_split"){
             Need(aj::ExactKeys(o,{"kind","incarnation","after","through"}));
@@ -650,6 +749,7 @@ struct NativeGameplay::Impl {
                 +",\"marketRevision\":"+std::to_string(r.marketRevision)+",\"day\":"+std::to_string(r.day)
                 +",\"factor\":"+std::to_string(r.factor)+",\"reverse\":"+(r.reverse?"true":"false")
                 +",\"before\":"+std::to_string(r.before)+",\"quantity\":"+std::to_string(r.after)
+                +(r.Swap()?",\"swapSlot\":"+std::to_string(r.swapSlot):"")
                 +",\"more\":"+(rows->size()>1?"true":"false")+"}";
         }
         if(kind=="custody_closure"){
@@ -849,6 +949,7 @@ struct NativeGameplay::Impl {
     }
     std::optional<std::string> Action(const game::AuthenticatedActionContext& c,std::string_view bytes){
         const auto parsed=aj::Parse(bytes);if(!parsed)return Error("malformed_action");const auto* kind=aj::String(*parsed,"kind");if(!kind)return Error("malformed_action");
+        if(*kind=="stock_swap")return SwapAction(c,*parsed);
         // Separate shared-stock authority for real native-client characters.
         // The server-private TFIN1/factory path below remains unavailable.
         if(*kind=="native_character_retire"||*kind=="native_cash_grant"||*kind=="client_local_character"||*kind=="custody_status"||*kind=="custody_quote"||*kind=="custody_execute"||*kind=="custody_recover"||*kind=="custody_cancel"||*kind=="custody_split"||*kind=="custody_closure")return CustodyAction(c,*parsed,*kind);

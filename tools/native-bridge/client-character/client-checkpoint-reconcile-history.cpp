@@ -112,6 +112,12 @@ Result CompareHistory(const clientcheckpointstore::History& history,const Source
    else if(next==close)applyClosure();
    else{
     const auto& x=splits[splitIndex++];
+    if(x.Swap()){
+     auto& h=holdings[x.issuer];
+     Need(x.playerRevision==revision+1&&h.quantity==x.before&&
+          (!h.quantity||(h.generation==x.generation&&h.slot==x.swapSlot)),Code::PositionMismatch);
+     h={x.generation,x.after,x.swapSlot};++revision;return true;
+    }
     auto h=holdings.find(x.issuer);
     Need(x.playerRevision==revision+1&&h!=holdings.end()&&h->second.generation==x.generation
         &&h->second.quantity==x.before,Code::PositionMismatch);

@@ -103,6 +103,11 @@ Code Coordinator::Tick(std::uint64_t now)noexcept{auto& s=*state_;if(s.result.ph
    for(const auto& h:s.ancestry->records.front().observation.frontier.opening)
     lastAccepted[h.issuer]={h.generation,h.quantity};
    for(const auto& t:s.trades)if(t.receipt.custodyCommitted)lastAccepted[t.quote.issuer]={t.quote.generation,t.receipt.playerQuantity};
+   // A swap may open or close the last holding without an Exchange receipt.
+   std::map<custody::Key,std::uint64_t> traded;
+   for(const auto& t:s.trades)if(t.receipt.custodyCommitted)traded[t.quote.issuer]=t.receipt.playerRevision;
+   for(const auto& x:s.result.currentStatus->splits)if(x.Swap()&&x.playerRevision>traded[x.issuer])
+    lastAccepted[x.issuer]={x.generation,x.after};
    // A rejected quote or a fully sold position needs no owner closure record.
    // Keep historical accepted holdings across resume epochs: an earlier closure
    // must still explain its revision even when the latest epoch starts flat.

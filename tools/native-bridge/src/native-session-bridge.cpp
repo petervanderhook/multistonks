@@ -1138,6 +1138,7 @@ std::optional<std::uint64_t> NativeSessionBridge::SubmitNativeAction(std::string
     impl_->localPendingAction=id;impl_->localPendingSession=source->session;impl_->lastSubmittedAction=id;
     impl_->localPendingGeneration=source->connectionGeneration;
     const bool page=action.starts_with(dayhistory::Prefix)
+        ||action.starts_with(R"({"kind":"stock_swap",)")
         ||action.starts_with(R"({"kind":"property_catalog",)")
         ||action.starts_with(R"({"kind":"facility_catalog",)");
     impl_->pendingPageRequest=page?id:0;

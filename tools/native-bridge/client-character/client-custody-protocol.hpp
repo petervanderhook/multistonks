@@ -22,7 +22,7 @@ struct Status {
 inline bool UndoLastSplit(Status& status) noexcept {
     if(status.splits.empty())return false;
     const auto& r=status.splits.back();
-    if(!r.Valid()||r.playerRevision!=status.revisions.playerRevision)return false;
+    if(r.Swap()||!r.Valid()||r.playerRevision!=status.revisions.playerRevision)return false;
     for(auto& p:status.positions)if(p.issuer==r.issuer){
         if(p.generation!=r.generation||p.quantity!=r.after)return false;
         p.quantity=r.before;--status.revisions.playerRevision;

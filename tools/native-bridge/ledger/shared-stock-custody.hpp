@@ -40,17 +40,24 @@ struct StockSplit {
  }
 };
 // Immutable owner-only evidence, read in ascending player revision order.
+// Direct swaps and automatic splits share the per-player ordered position
+// history. A swap can open or close a position, unlike a stock split.
+struct SwapLeg { Key issuer{}; std::uint64_t generation=0,quantity=0; unsigned slot=0; bool give=false; };
+struct SwapParty { Key player{}; std::uint64_t incarnation=0,revision=0; };
 struct SplitReceipt {
  Key issuer{};
  std::uint64_t generation=0,playerRevision=0,worldRevision=0,marketRevision=0,day=0;
  unsigned factor=0;
  bool reverse=false;
  std::uint64_t before=0,after=0;
+ unsigned swapSlot=MaxIssuers;
+ bool Swap()const noexcept{return swapSlot<MaxIssuers;}
  bool Valid() const noexcept {
   const StockSplit split{issuer,generation,0,factor,reverse,day};
   return issuer!=Key{}&&generation&&generation<=Max&&playerRevision&&playerRevision<=Max&&
      worldRevision&&worldRevision<=Max&&marketRevision&&marketRevision<=Max&&day&&day<=4000000&&
-     before&&after&&split.Scale(before)==after;
+     (Swap()?(!factor&&!reverse&&before!=after&&before<=Max&&after<=Max):
+         (swapSlot==MaxIssuers&&before&&after&&split.Scale(before)==after));
  }
  bool operator==(const SplitReceipt&)const=default;
 };
@@ -233,6 +240,8 @@ public:
  // Host-only paired terms after both players agree. Each owner reserves
  // its own wallet and calls Execute with its own quote. Busy means pending,
  // and Cancel by either participant produces two durable rejections.
+ Code SwapShares(const Key& world,const SwapParty& from,const SwapParty& to,
+                 std::span<const SwapLeg>,std::uint64_t day);
  Code PublishSale(const Quote& seller,const Quote& buyer,std::uint64_t trustedHostNowMs);
  // Read-only recovery of an ALREADY durable decision. Exact semantic quote
  // intent/world/player/incarnation only; no TTL/current market/player/supply
