@@ -4087,6 +4087,17 @@ filtered_news = fun () {
   return items
 }
 
+mail_after_ok = fun () {
+  multiplayer.events_selected = undefined
+  if (!multiplayer.events_open or multiplayer.events_category == "Expired") { return }
+  let remaining = filtered_news()
+  if (array_length(remaining) == 0 and multiplayer.events_category != "All") {
+    mail_open_inbox()
+    remaining = filtered_news()
+  }
+  mail_select_current(remaining)
+}
+
 -- Only live delivery can fill an empty reader. A folder change can also
 -- clear the selection for one frame, so check its rows before inserting.
 mail_focus_arrival = fun (notice) {
@@ -4466,18 +4477,18 @@ activity_hud = fun () {
   }
   if (room_name == "r_fishing0" or room_name == "r_fishing1"
       or room_name == "r_fishing2" or room_name == "r_fishing3") {
-    return { inset: 25, pachinko: false }
+    return { inset: 25 }
   }
   if (room_name == "r_pachinko" or room_name == "r_pachinko_2" or room_name == "r_pachinko_3"
       or room_name == "r_pachinko13" or room_name == "r_pachinko14"
-      or instance_number(asset_get_index("o_pachinko")) > 0) { return { inset: 23, pachinko: true } }
+      or instance_number(asset_get_index("o_pachinko")) > 0) { return { inset: 23 } }
   -- Keep Help, Go home and the score line away from the curved screen edge.
   if (room_name == "r_golf" or room_name == "rm_poker_game"
       or instance_number(asset_get_index("o_player_golf")) > 0
-      or instance_number(asset_get_index("obj_poker_control")) > 0 or instance_number(asset_get_index("obj_poker_table")) > 0) { return { inset: 25, pachinko: false } }
+      or instance_number(asset_get_index("obj_poker_control")) > 0 or instance_number(asset_get_index("obj_poker_table")) > 0) { return { inset: 25 } }
   if (room_name == "R_skachki" or room_name == "r_blackjack"
       or instance_number(asset_get_index("o_blackjack")) > 0 or instance_number(asset_get_index("o_controlblackjack")) > 0
-      or instance_number(asset_get_index("o_skachki")) > 0 or instance_number(asset_get_index("o_horse")) > 0) { return { inset: 19, pachinko: false } }
+      or instance_number(asset_get_index("o_skachki")) > 0 or instance_number(asset_get_index("o_horse")) > 0) { return { inset: 19 } }
   return undefined
 }
 
@@ -4495,7 +4506,6 @@ activity_camera_update = fun (hud) {
   if (!is_undefined(saved)) {
     if (camera == saved.id) {
       if (inset == saved.inset and height == saved.height + inset and y == saved.y - inset) {
-        saved.pachinko = hud.pachinko
         return
       }
       if (height == saved.height + saved.inset) {
@@ -4510,7 +4520,7 @@ activity_camera_update = fun (hud) {
     multiplayer.activity_camera = undefined
   }
   if (inset > 0 and height > 0) {
-    multiplayer.activity_camera = { id: camera, y: y, height: height, inset: inset, pachinko: hud.pachinko }
+    multiplayer.activity_camera = { id: camera, y: y, height: height, inset: inset }
     camera_set_view_size(camera, camera_get_view_width(camera), height + inset)
     camera_set_view_pos(camera, camera_get_view_x(camera), y - inset)
   }
@@ -4579,11 +4589,7 @@ draw_news_ticker = fun (activity) {
   draw_set_alpha(1)
   let layout = news_ticker_geometry(camera_get_view_width(camera), string_height("Ag"))
   if (activity) {
-    -- Only Pachinko needs space at the left for its native ball count.
-    if (multiplayer.activity_camera.pachinko) {
-      layout.left = min(102, layout.right - 54)
-      layout.text_left = layout.left + 2
-    }
+    -- Camera inset reserves the full status row for every activity.
     draw_activity_status(origin_x, origin_y, camera_get_view_width(camera), layout)
   }
   -- The paper belongs to the visible top bar, including an empty queue.
@@ -8020,7 +8026,7 @@ input_host_events = fun () {
             }
             index -= 1
           }
-          multiplayer.events_selected = undefined
+          mail_after_ok()
         }
       }
     }
