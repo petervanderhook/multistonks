@@ -496,6 +496,8 @@ class Roster {
         if(online[i]&&!profile.name.empty())json+=",\"name\":"+QuotedName(profile.name);
         if(i!=me&&online[i]&&p.linked&&profile.assets&&profile.received>p.linkedAt)
             json+=",\"assets\":"+std::to_string(*profile.assets);
+        // Publish availability without revealing a call's peer or ticket to bystanders.
+        if(phone.InCall(i))json+=",\"busy\":1";
         json+="}";
     }
     static unsigned ClampStart(unsigned start,unsigned total){

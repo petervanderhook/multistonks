@@ -6501,15 +6501,14 @@ forum_winnings = fun () {
   return round(amount)
 }
 
--- The city map is still available for calls. Activity rooms and the
--- games that run inside the home room use the same busy state.
-activity_busy = fun () {
+-- The city map stays available. Reuse the HUD's game detection, including
+-- poker tables, bar blackjack and the race controller inside RoomMain.
+activity_busy = fun (hud) {
+  if (!is_undefined(hud) or instance_number(asset_get_index("o_bar")) > 0
+      or instance_number(asset_get_index("o_meeting")) > 0) { return true }
   if (!variable_global_exists("stonks_mp_native_room_name")) { return false }
   let room = variable_global_get("stonks_mp_native_room_name")
-  if (room != "RoomMain" and room != "r_city") { return room != "" and room != "r_init" }
-  return instance_number(asset_get_index("o_bar")) > 0 or instance_number(asset_get_index("o_blackjack")) > 0
-      or instance_number(asset_get_index("o_controlblackjack")) > 0 or instance_number(asset_get_index("obj_poker_control")) > 0
-      or instance_number(asset_get_index("o_horse")) > 0 or instance_number(asset_get_index("o_meeting")) > 0
+  return room != "" and room != "r_init" and room != "RoomMain" and room != "r_city"
 }
 
 multiplayer_username = fun () {
@@ -7068,6 +7067,16 @@ draw_stock_swap = fun (ox, oy, accent, ink, mx, my) {
   mail_text(ox + 20, oy + 249, note)
 }
 
+contact_busy = fun (item) {
+  return (variable_struct_exists(item, "out") and item.out == 1)
+      or (variable_struct_exists(item, "busy") and item.busy == 1)
+}
+
+contact_callable = fun (item) {
+  return variable_struct_exists(item, "phone") and item.phone == "ready"
+      and !multiplayer.activity_out and !contact_busy(item) and !phone_line_busy()
+}
+
 draw_players = fun (ox, oy, accent, ink, mx, my) {
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 16)
   mail_text(ox + 20, oy + 66, "Player")
@@ -7108,7 +7117,9 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     draw_set_color(ink)
     mail_text(ox + 20 + shift, oy + top + 3, prefix + name)
     let status = controls[0]
-    if (item.seconds > 0) {
+    if (contact_busy(item)) {
+      status = "Busy"
+    } else if (item.seconds > 0) {
       if (item.seconds <= 90) {
         status += " " + string(item.seconds) + "s"
       } else if (item.seconds > 86400) {
@@ -7143,10 +7154,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     }
     if (item.state == "incoming") {
       draw_player_button(ox + 416, oy + top, ox + 490, "Decline", accent, ink, focus and mx >= 416 and mx <= 490)
-    } else if (busy or phone_line_busy()) {
-      draw_set_color(ink)
-      mail_text(ox + 434, oy + top + 3, "Busy")
-    } else if (variable_struct_exists(item, "phone") and item.phone == "ready") {
+    } else if (contact_callable(item)) {
       draw_player_button(ox + 416, oy + top, ox + 490, "Call", accent, ink, focus and mx >= 416 and mx <= 490)
     }
     i += 1
@@ -7182,7 +7190,7 @@ input_players = fun (x, y) {
   if (x >= 416 and x <= 490) {
     if (row.state == "incoming") {
       op = "decline"
-    } else if (!busy and !phone_line_busy() and variable_struct_exists(row, "phone") and row.phone == "ready") {
+    } else if (contact_callable(row)) {
       player_phone_action(player_slot(i), row.ticket, "dial")
       return
     }
@@ -9452,9 +9460,10 @@ multiplayer = {
       multiplayer.events_selected = undefined
     }
     capture_host_speed_inputs()
-    multiplayer.activity_out = !at_title and host_world_active() and activity_busy()
     let hud = undefined
-    if (multiplayer.activity_out) { hud = activity_hud() }
+    let playing = !at_title and host_world_active()
+    if (playing) { hud = activity_hud() }
+    multiplayer.activity_out = playing and activity_busy(hud)
     activity_camera_update(hud)
     let notice_index = array_length(multiplayer.notices) - 1
     while (notice_index >= 0) {
