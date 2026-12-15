@@ -14,6 +14,7 @@ public:
         unsigned edition,bool parentEnabled,std::unique_ptr<Worker>,ChildInvitation,
         std::function<void(const std::string&)> logger,std::function<std::string(bool)> childSave = {});
     ~NativeWorldSupervisor();
+    void SyncWindow(DWORD engineThread)noexcept;
     void Tick(DWORD engineThread)noexcept;
     bool SaveCurrentWorld()noexcept;
     SavedWorldStart ResumeForCharacter(const game::SavedPlayerContext&,const clientcharacter::NativeLoadSelection&)noexcept;

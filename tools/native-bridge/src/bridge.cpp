@@ -419,7 +419,9 @@ bool topbarUiReady = false;
 std::string uiRoomName;
 
 void Log(const std::string& message) {
-    DbgPrint("[STONKS MP] %s", message.c_str());
+    // The loader's aurie.log can contain output from both game processes.
+    DbgPrint("[STONKS MP] [%s %lu] %s", nativeWorkerConfiguration?"server":"player",
+        GetCurrentProcessId(),message.c_str());
     std::ofstream(gameDirectory / nativeLogName, std::ios::app)
         << GetTickCount64() << " " << message << '\n';
 }
@@ -4076,7 +4078,7 @@ void OnCodeDispatch(EngineCodeEvent& event) {
         engineThread = thread;
         if(nativeWorkerConfiguration){
             engine->CallBuiltin("audio_master_gain",{RValue(0.0)});
-            engine->CallBuiltin("window_set_visible",{RValue(false)});
+            if(nativeWorldSupervisor)nativeWorldSupervisor->SyncWindow(thread);
         }
     }
     if (thread != engineThread) {
@@ -4757,11 +4759,13 @@ EXPORTED AurieStatus ModulePreinitialize(AurieModule* module,const fs::path&) {
         if(!length||length>=std::size(path))return AURIE_SUCCESS;
         const fs::path executable(std::wstring(path,length));gameDirectory=executable.parent_path();
         if(stonks::worldprocess::Worker::Requested()){
+            nativeLogName="native-worker-"+std::to_string(GetCurrentProcessId())+".log";
             nativeWorkerEndpoint=stonks::worldprocess::Worker::Adopt();
             if(!nativeWorkerEndpoint){nativeWorkerCapabilityInvalid=true;return AURIE_SUCCESS;}
             nativeWorkerConfiguration=nativeWorkerEndpoint->Initial();
-            nativeLogName="native-worker-"+std::to_string(GetCurrentProcessId())+".log";
         }
+        Log(std::string("process_start role=")+(nativeWorkerConfiguration?"server":"player")
+            +" pid="+std::to_string(GetCurrentProcessId())+" log="+nativeLogName.string());
         if(!fs::exists(gameDirectory/"native-save-evidence.enabled"))return AURIE_SUCCESS;
         const auto build=DetectBuild(executable);
         if(!build||HashData(gameDirectory/"mods"/"Aurie"/"YYToolkit.dll")!="ae7809f136f9222e5f49393d7ce7c3ad4c375c171308e2414660946d4ba0378a"

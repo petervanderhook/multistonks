@@ -18,24 +18,20 @@ using namespace YYTK;
 namespace j=gameplay::actionjson;
 namespace {
 void Need(bool b){if(!b)throw 1;}
-bool HideOwnedWorkerWindow(DWORD thread){
-    // GameMaker can show its window again after the initial native transition.
-    // Match this process AND the engine thread/class; never touch the frontend.
+HWND GameWindow(DWORD thread){
+    // Title, foreground window and creation order are ambiguous during a
+    // host restart. Only accept a unique top-level runner on our own thread.
+    if(!thread||thread!=GetCurrentThreadId())return nullptr;
     struct Match{HWND window=nullptr;unsigned count=0;} match;
     EnumThreadWindows(thread,[](HWND window,LPARAM value)->BOOL{
-        DWORD process=0;GetWindowThreadProcessId(window,&process);
+        DWORD process=0;
         wchar_t name[64]{};
-        if(process==GetCurrentProcessId()&&GetClassNameW(window,name,64)>0&&wcscmp(name,L"YYGameMakerYY")==0){
+        if(GetWindowThreadProcessId(window,&process)==GetCurrentThreadId()&&process==GetCurrentProcessId()
+            &&GetClassNameW(window,name,64)>0&&wcscmp(name,L"YYGameMakerYY")==0){
             auto& match=*reinterpret_cast<Match*>(value);match.window=window;++match.count;
         }return TRUE;
     },reinterpret_cast<LPARAM>(&match));
-    if(match.count!=1)return false;
-    // Hiding alone is insufficient: the native runner can reactivate its
-    // already-invisible window and steal input from a human frontend. Only
-    // this private worker is noninteractive; its engine keeps running.
-    if(IsWindowEnabled(match.window))EnableWindow(match.window,FALSE);
-    if(IsWindowVisible(match.window))ShowWindow(match.window,SW_HIDE);
-    return !IsWindowEnabled(match.window)&&!IsWindowVisible(match.window);
+    return match.count==1?match.window:nullptr;
 }
 Configuration Parse(std::string_view text){
     Need(text.size()<=2048);
@@ -319,12 +315,29 @@ struct NativeWorldSupervisor::Impl {
         Set("stonks_mp_local_host_invite_count",RValue(current?static_cast<double>(inviteCount):0.0));
         if(phase!=lastPhase){lastPhase=phase;if(log)log("local_world_owner phase="+phase);}
     }
-    void HideChildWindow(){
-        if(HideOwnedWorkerWindow(thread)&&!windowReported){windowReported=true;
-            if(log)log("local_world_worker window_hidden=1 window_input_disabled=1");}
+    void SyncWindow(DWORD engineThread){
+        if(!child&&!enabled)return;
+        // Check the player on startup and during both new and resumed host
+        // handoffs. Leave minimization and foreground focus to the user.
+        if(!child&&windowReported&&(!owner||failed||phase=="player"))return;
+        const auto window=GameWindow(engineThread);
+        if(!window)return;
+        if(child){
+            if(IsWindowEnabled(window))EnableWindow(window,FALSE);
+            if(IsWindowVisible(window))ShowWindow(window,SW_HIDE);
+            if(IsWindowEnabled(window)||IsWindowVisible(window))return;
+            if(!windowReported&&log)log("local_world_worker window_hidden=1 window_input_disabled=1 pid="+std::to_string(GetCurrentProcessId()));
+        }else{
+            // STARTF_USESHOWWINDOW is meant for the loader console but can
+            // be consumed by the runner instead. Never activate or unmute it.
+            const bool hidden=!IsWindowVisible(window);
+            if(hidden&&!IsIconic(window))ShowWindow(window,SW_SHOWNA);
+            if(!IsWindowVisible(window))return;
+            if((!windowReported||hidden)&&log)log("local_world_owner window_visible=1 recovered="+std::to_string(hidden)+" pid="+std::to_string(GetCurrentProcessId()));
+        }
+        windowReported=true;
     }
     void TickChild(){
-        HideChildWindow();
         // GameMaker can restore the saved volume when changing rooms.
         engine->CallBuiltin("audio_master_gain",{RValue(0.0)});
         if(child->StopRequested()){engine->CallBuiltin("game_end",{});return;}
@@ -392,7 +405,11 @@ NativeWorldSupervisor::~NativeWorldSupervisor(){
 }
 bool NativeWorldSupervisor::SaveCurrentWorld()noexcept{auto& s=*impl_;try{return !s.child&&s.thread&&GetCurrentThreadId()==s.thread&&s.QueueSave();}catch(...){return false;}}
 SavedWorldStart NativeWorldSupervisor::ResumeForCharacter(const game::SavedPlayerContext& expected,const clientcharacter::NativeLoadSelection& selection)noexcept{try{const auto result=impl_->Resume(expected,selection);if(result==SavedWorldStart::Rejected&&impl_->log)impl_->log(std::string("local_world_owner resume_rejected=1 stage=")+impl_->resumeStage);return result;}catch(...){if(impl_->log)impl_->log(std::string("local_world_owner resume_rejected=1 stage=")+impl_->resumeStage);return SavedWorldStart::Rejected;}}
+void NativeWorldSupervisor::SyncWindow(DWORD thread)noexcept{
+    try{impl_->SyncWindow(thread);}catch(...){}
+}
 void NativeWorldSupervisor::Tick(DWORD thread)noexcept{auto& s=*impl_;if(!thread||GetCurrentThreadId()!=thread||(s.thread&&s.thread!=thread))return;s.thread=thread;
+    SyncWindow(thread);
     try{if(s.child)s.TickChild();else if(s.enabled)s.TickParent();}
     catch(...){s.failed=true;s.phase="failed";s.note="Could not start the server.";try{if(!s.child)s.Publish();}catch(...){}}
 }
