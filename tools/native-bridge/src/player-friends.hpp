@@ -194,7 +194,7 @@ inline std::optional<Request> Parse(std::string_view text) {
 
 // Calls live only in this host session. The authenticated sender is resolved
 // by Roster::Reply. A peer cannot select the caller or supply a deadline.
-constexpr Tick RingMs=30000,FriendRequestMs=90000;
+constexpr Tick RingMs=30000,CallCooldownMs=30000,FriendRequestMs=90000;
 class Switchboard {
     // Only the host's monotonic clock expires a ring. Connected calls have no deadline.
     Tick gameSeconds=0;
@@ -202,31 +202,33 @@ class Switchboard {
     struct Line {
         Phase phase=Phase::Idle;
         unsigned peer=Limit;
-        Tick dialGameTime=0,ringEndMs=0,nextDial=0,call=0;
+        Tick dialGameTime=0,ringEndMs=0,availableAt=0,call=0;
         void Clear(){phase=Phase::Idle;peer=Limit;dialGameTime=0;ringEndMs=0;call=0;}
     };
     Tick serial=0;
     std::array<Line,Limit> lines{};
     std::vector<std::array<Tick,Limit>> tickets{Limit};
     Tick& Ticket(unsigned a,unsigned b){return tickets[(std::min)(a,b)][(std::max)(a,b)];}
-    void End(unsigned i){
+    void End(unsigned i,Tick now){
         const unsigned j=lines[i].peer;
         if(j==Limit)return;
         lines[i].Clear();lines[j].Clear();++Ticket(i,j);
+        // Protect both ends against a different caller as well as an immediate redial.
+        lines[i].availableAt=lines[j].availableAt=now+CallCooldownMs;
     }
 public:
     Switchboard(){for(auto& row:tickets)row.fill(1);}
     void SetGameSeconds(Tick now){gameSeconds=(std::max)(gameSeconds,now);}
     unsigned PeerSlot(unsigned i)const{return lines[i].peer;}
     bool InCall(unsigned i)const{return lines[i].phase!=Phase::Idle;}
-    void EnterActivity(unsigned i){
-        if(lines[i].phase==Phase::Dialing||lines[i].phase==Phase::Ringing)End(i);
+    void EnterActivity(unsigned i,Tick now){
+        if(lines[i].phase==Phase::Dialing||lines[i].phase==Phase::Ringing)End(i,now);
     }
     void Sync(unsigned i,bool changed,bool available,Tick now){
         if(changed){
             for(unsigned j=0;j<Limit;++j)if(j!=i)++Ticket(i,j);
         }
-        if(changed||!available||(lines[i].ringEndMs&&now>=lines[i].ringEndMs))End(i);
+        if(changed||!available||(lines[i].ringEndMs&&now>=lines[i].ringEndMs))End(i,now);
     }
     std::string_view Change(unsigned me,unsigned other,const Request& request,Tick now){
         auto& ticket=Ticket(me,other);
@@ -235,8 +237,7 @@ public:
         auto& theirs=lines[other];
         if(request.op=="dial"){
             if(!gameSeconds||mine.peer!=Limit||theirs.peer!=Limit)return "busy";
-            if(now<mine.nextDial)return "wait";
-            mine.nextDial=now+10000;
+            if(now<mine.availableAt||now<theirs.availableAt)return "busy";
             mine.peer=other;theirs.peer=me;
             mine.phase=Phase::Dialing;theirs.phase=Phase::Ringing;
             mine.dialGameTime=theirs.dialGameTime=gameSeconds;
@@ -244,7 +245,7 @@ public:
             ++ticket;return "dialing";
         }
         if(mine.peer!=other||theirs.peer!=me)return "stale";
-        if(request.op=="hangup"){End(me);return "ended";}
+        if(request.op=="hangup"){End(me,now);return "ended";}
         if(request.op!="answer"||mine.phase!=Phase::Ringing)return "stale";
         mine.call=theirs.call=++serial;
         mine.phase=theirs.phase=Phase::Connected;
@@ -265,6 +266,7 @@ public:
     std::string View(unsigned me,unsigned other,Tick now){
         const auto& line=lines[me];
         if(line.peer!=Limit&&line.peer!=other)return {};
+        if(line.phase==Phase::Idle && (now<line.availableAt||now<lines[other].availableAt||InCall(other)))return {};
         const auto state=line.phase==Phase::Idle?"ready":line.phase==Phase::Dialing?"dialing":
                          line.phase==Phase::Ringing?"ringing":"connected";
         return std::string(",\"phone\":\"")+state+"\",\"ticket\":"+std::to_string(Ticket(me,other))
@@ -612,7 +614,7 @@ public:
             views[me]=request.view;
             profiles[me]=request.profile;
             profiles[me].received=now;
-            if(profiles[me].out)phone.EnterActivity(me);
+            if(profiles[me].out)phone.EnterActivity(me,now);
             Observe(store,me);
             if(!profiles[me].name.empty())profiles[me].name=Username(me,profiles[me].name);
             if(profiles[me].name.empty())phone.Sync(me,false,false,now);

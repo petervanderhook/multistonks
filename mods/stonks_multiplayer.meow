@@ -3635,6 +3635,12 @@ replace_host_information_notices = fun () {
         notice.introduction_quote = candidate.introduction_quote
         write_probe("news share introduction converted native_purchase_executed=0")
       }
+      if (phone_offer and game_call_blocked()) {
+        -- Run the game's missed-call cleanup once, without queuing another ring
+        -- or extending the cooldown each time a duplicate arrives.
+        instance_destroy(popup)
+        do { run_news_action(notice, false) } catch error { write_probe("busy line cleanup failed") }
+      } else {
       if (choice_offer) {
         array_insert(multiplayer.notices, 0, notice)
       } else {
@@ -3686,6 +3692,7 @@ replace_host_information_notices = fun () {
       instance_destroy(popup)
       if (phone_offer and multiplayer.activity_out) { expire_news_notice(notice) }
       }
+      }
     }
     index -= 1
   }
@@ -3734,6 +3741,7 @@ expire_news_notice = fun (notice) {
   if (notice.state != "pending") {
     return
   }
+  if (notice.phone) { phone_rest() }
   if (!news_horse_final_valid(notice)) {
     notice.state = "unavailable"
     notice.result_note = "Invitation is no longer available."
@@ -3847,6 +3855,7 @@ resolve_news_choice = fun (notice, answer) {
     write_probe("news insider rejected before native debit")
     return
   }
+  if (notice.phone) { phone_rest() }
   notice.state = "declined"
   if (answer) {
     notice.state = "accepted"
@@ -4978,6 +4987,7 @@ news_restore_archive = fun (state) {
   market_news_reset()
   news_ticker_reset(0)
   multiplayer.notices = []
+  multiplayer.phone_quiet_until = 0
   multiplayer.outing_prompt = undefined
   multiplayer.event_history = []
   multiplayer.events_open = false
@@ -6626,6 +6636,7 @@ player_report = fun () {
 
 player_phone_action = fun (slot, ticket, op) {
   if (multiplayer.player_busy) { return }
+  multiplayer.dial_pending = op == "dial"
   multiplayer.player_busy = true
   multiplayer.player_next = get_timer() + 6000000
   variable_global_set("stonks_mp_friends_request", json_stringify({kind: "friends", op: op, slot: slot, token: ticket}))
@@ -6771,6 +6782,7 @@ players_refresh = fun () {
     player_directory_reset()
     multiplayer.player_next = 0
     multiplayer.player_busy = false
+    multiplayer.dial_pending = false
     return
   }
   if (!multiplayer.events_open) {
@@ -6913,7 +6925,12 @@ players_refresh = fun () {
           irc_update_count(reply)
           if (variable_struct_exists(reply, "chat")) { irc_receive(reply.chat) }
           if (variable_struct_exists(reply, "directory") and reply.directory == 1) { multiplayer.directory = true }
-          multiplayer.player_call = call
+          if (is_undefined(call) and !is_undefined(multiplayer.player_call)) { phone_rest() }
+          -- An incoming player ring may race a local game call between roster polls.
+          let busy_ring = on_phone and call.phone == "ringing" and phone_line_busy()
+          if (busy_ring) {
+            multiplayer.player_call = undefined
+          } else { multiplayer.player_call = call }
           multiplayer.player_share = share
           if (share) { variable_global_set("stonks_mp_swap_poll", 1) }
           multiplayer.player_incoming = incoming
@@ -6927,8 +6944,10 @@ players_refresh = fun () {
             }
             multiplayer.irc_sending = false
             multiplayer.player_busy = false
+            multiplayer.dial_pending = false
             multiplayer.player_next = now + 1000000
           }
+          if (busy_ring) { player_phone_action(call.slot, call.ticket, "hangup") }
           if (on_phone and !multiplayer.player_busy) { multiplayer.player_next = now + 600000 }
           if (reply.code == "busy") {
             multiplayer.player_note = "Line busy."
@@ -6954,6 +6973,7 @@ players_refresh = fun () {
     multiplayer.reported_out = multiplayer.activity_out
     if (multiplayer.player_busy) {
       multiplayer.player_busy = false
+      multiplayer.dial_pending = false
       multiplayer.irc_sending = false
       multiplayer.player_note = "Refreshing player list..."
     }
@@ -7123,7 +7143,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     }
     if (item.state == "incoming") {
       draw_player_button(ox + 416, oy + top, ox + 490, "Decline", accent, ink, focus and mx >= 416 and mx <= 490)
-    } else if (busy) {
+    } else if (busy or phone_line_busy()) {
       draw_set_color(ink)
       mail_text(ox + 434, oy + top + 3, "Busy")
     } else if (variable_struct_exists(item, "phone") and item.phone == "ready") {
@@ -7162,7 +7182,7 @@ input_players = fun (x, y) {
   if (x >= 416 and x <= 490) {
     if (row.state == "incoming") {
       op = "decline"
-    } else if (!busy and variable_struct_exists(row, "phone") and row.phone == "ready") {
+    } else if (!busy and !phone_line_busy() and variable_struct_exists(row, "phone") and row.phone == "ready") {
       player_phone_action(player_slot(i), row.ticket, "dial")
       return
     }
@@ -7173,18 +7193,35 @@ input_players = fun (x, y) {
   variable_global_set("stonks_mp_friends_request", json_stringify({kind: "friends", op: op, slot: player_slot(i), token: row.token}))
 }
 
+game_call_blocked = fun () {
+  return phone_line_busy() or !is_undefined(multiplayer.player_call)
+      or (multiplayer.player_busy and multiplayer.dial_pending)
+}
+
+phone_rest = fun () {
+  multiplayer.phone_quiet_until = get_timer() + 30000000
+}
+
+game_phone_notice = fun () {
+  let i = 0
+  while (i < array_length(multiplayer.notices)) {
+    let notice = multiplayer.notices[i]
+    if (notice.phone and notice.state == "pending") { return notice }
+    i += 1
+  }
+  return undefined
+}
+
+phone_line_busy = fun () {
+  return get_timer() < multiplayer.phone_quiet_until or !is_undefined(game_phone_notice())
+}
+
 pending_phone_notice = fun () {
   let call = player_phone_notice()
   if (!is_undefined(call)) { return call }
   if (multiplayer.activity_out) { return undefined }
-  let index = array_length(multiplayer.event_history) - 1
-  while (index >= 0) {
-    let notice = multiplayer.event_history[index]
-    if (notice.phone and notice.state == "pending" and news_now(notice) < notice.expires) {
-      return notice
-    }
-    index -= 1
-  }
+  let notice = game_phone_notice()
+  if (!is_undefined(notice) and news_now(notice) < notice.expires) { return notice }
   return undefined
 }
 
@@ -9325,7 +9362,8 @@ multiplayer = {
   player_rows: [],
   player_offset: 0,
   player_start: 0,
-  player_call: undefined,
+  player_call: undefined, dial_pending: false,
+  phone_quiet_until: 0,
   directory: false,
   forum_open: false,
   forum_icons: undefined,
@@ -9529,6 +9567,7 @@ multiplayer = {
     multiplayer.live_world = undefined
     multiplayer.scene_world = undefined
     multiplayer.notices = []
+    multiplayer.phone_quiet_until = 0
     multiplayer.outing_prompt = undefined
     multiplayer.event_history = []
     multiplayer.news_sequence = 0
@@ -9733,6 +9772,7 @@ multiplayer = {
     -- The old actor's callbacks must never execute against the new character.
     -- Its saved archive remains with the retired native slot.
     multiplayer.notices = []
+    multiplayer.phone_quiet_until = 0
     multiplayer.outing_prompt = undefined
     multiplayer.event_history = []
     multiplayer.events_open = false
