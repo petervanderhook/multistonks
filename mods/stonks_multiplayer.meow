@@ -9446,6 +9446,16 @@ multiplayer = {
     facility_feedback_step()
     multiplayer.title_frame += 1
     let at_title = title_screen_active()
+    if (at_title and variable_global_exists("stonks_mp_returned_title") and global.stonks_mp_returned_title > 0) {
+      let note = "Session closed."
+      if (global.stonks_mp_returned_title == 2) { note = "Restart before rejoining to reconcile pending changes." }
+      global.stonks_mp_returned_title = 0
+      -- The native bridge has already stopped the connection.
+      multiplayer.native_mode = false
+      variable_global_set("stonks_mp_native_world", "")
+      variable_global_set("stonks_mp_native_rejoin_selected", 0)
+      close_session(note)
+    }
     if (at_title and (!multiplayer.was_title or layer_get_id("STONKS Multiplayer Prototype") == -1)) {
       install_title_probe()
     }

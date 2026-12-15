@@ -1645,6 +1645,18 @@ void ProbeNativeFieldContext(CInstance* observedController) noexcept {try{
     Log(std::string("field_context migration_complete=1 rounds=2 original_calls=")+std::to_string(originals)+" source_binding_unchanged=1 whole_actor_ready=0 world_continuation=0");
 }catch(...){try{Log("field_context migration_failed=1 whole_actor_ready=0 world_continuation=0");}catch(...){}}}
 
+// The old controller is gone. Start the next character with a fresh
+// mirror, including its per-controller write and reconstruction witnesses.
+void ResetDepartedGuest(){
+    nativeClientCharacter->Invalidate();if(nativeClientRejoin)nativeClientRejoin->Invalidate();
+    nativeRejoinAttempt.reset();nativeTitleLoadSelection.reset();latestAuthenticatedGuestWorld.reset();latestAuthenticatedGuestWorldSource.reset();lastGuestWorldSnapshot.reset();
+    nativeClientWorld=std::make_unique<stonks::clientworld::NativeClientWorld>(engine,currentBuild==&builds[0],nativeCalendarObserver.get());
+    pendingOpeningSave.reset();
+    rejoinDays.Reset();
+    nativeWorldBinding.reset();nativeWorldController=-1;nativeWorldSequence=0;guestWorldReported=false;guestWorldDiagnostic.clear();
+    const bool daysEnabled=nativeClientDay.enabled;nativeClientDay={};nativeClientDay.enabled=daysEnabled;
+}
+
 void TickNativeGuestRetirement() noexcept {try{
     namespace aj=stonks::gameplay::actionjson;
     if(!nativeSession||nativeSession->Hosting()||!nativeClientTrades||GetCurrentThreadId()!=engineThread
@@ -1683,13 +1695,7 @@ void TickNativeGuestRetirement() noexcept {try{
                 // journey review and native creation, without rewinding the
                 // transport or world revision high-water marks.
                 if(!nativeSession->BeginReplacementWorldBaseline(*joined,old.incarnation))return;
-                nativeClientCharacter->Invalidate();if(nativeClientRejoin)nativeClientRejoin->Invalidate();
-                nativeRejoinAttempt.reset();nativeTitleLoadSelection.reset();latestAuthenticatedGuestWorld.reset();latestAuthenticatedGuestWorldSource.reset();lastGuestWorldSnapshot.reset();
-                nativeClientWorld=std::make_unique<stonks::clientworld::NativeClientWorld>(engine,currentBuild==&builds[0],nativeCalendarObserver.get());
-                pendingOpeningSave.reset();
-                rejoinDays.Reset();
-                nativeWorldBinding.reset();nativeWorldController=-1;nativeWorldSequence=0;guestWorldReported=false;guestWorldDiagnostic.clear();
-                const bool daysEnabled=nativeClientDay.enabled;nativeClientDay={};nativeClientDay.enabled=daysEnabled;
+                ResetDepartedGuest();
                 CInstance* global=nullptr;if(!AurieSuccess(engine->GetGlobalInstance(&global))||!global)throw 1;
                 RValue ignored;engine->CallGameScriptEx(ignored,"gml_Script_mods_call_event",global,global,{RValue("mp_character_replacement_begin"),RValue(global)});
                 engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_world_ready"),RValue(0.0)});
@@ -4859,6 +4865,23 @@ bool TickNativeRejoin(const char* activeNativeEvent,CInstance* actualSelf){
                 // advances the incarnation and the local journal catches up.
                 if(GetTickCount64()>=report.deadline)
                     engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_client_character_status"),RValue("Retirement delayed. Leave and rejoin to check your character.")});
+                return true;
+            }
+        }
+        // A controller disappearing alone can also mean a room transition.
+        // Only the actual title menu ends a previously playable guest session.
+        if(!report.source&&nativeWorldBinding&&nativeClientWorld&&nativeClientWorld->GuestBound()
+            &&!CurrentLocalCharacter()){
+            const auto count=[](const char* name){return engine->CallBuiltin("instance_number",{engine->CallBuiltin("asset_get_index",{RValue(name)})}).ToDouble();};
+            if(count("o_pc_menu")==1&&count("o_control")==0&&count("o_startgame")==0&&count("o_slot_picker")==0){
+                const bool settled=!nativeClientDay.active&&(!saveEvidence||!saveEvidence->ClientCheckpointBusy())
+                    &&(!nativeClientProperties||nativeClientProperties->Quiescent())
+                    &&nativeClientTrades&&nativeClientTrades->ResetAfterRetirement();
+                nativeSession->Stop();
+                if(settled)ResetDepartedGuest();
+                engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_world_ready"),RValue(0.0)});
+                engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_returned_title"),RValue(settled?1.0:2.0)});
+                Log(settled?"native_guest_exit title=1 session_closed=1":"native_guest_exit title=1 unresolved_work=1 restart_required=1");
                 return true;
             }
         }
