@@ -1,6 +1,6 @@
 # Build from source
 
-[Source for build 227](https://github.com/petervanderhook/multistonks/archive/refs/tags/friend-test-227.zip) · [Dependencies](https://github.com/petervanderhook/multistonks/releases/download/friend-test-227/MultiStonks-227-dependencies.zip)
+[Source for Proton 227.1](https://github.com/petervanderhook/multistonks/archive/refs/tags/proton-227.1.zip) · [Dependencies](https://github.com/petervanderhook/multistonks/releases/download/proton-227.1/MultiStonks-227-dependencies.zip)
 
 Run the commands from the repository root in PowerShell 7 on Windows x64. Use a fresh output directory for each build.
 
@@ -26,11 +26,11 @@ cmake -S "$deps/mbedtls-4.1.2" -B "$deps/mbedtls-build" -G "Visual Studio 17 202
   -DMBEDTLS_FATAL_WARNINGS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
 cmake --build "$deps/mbedtls-build" --config Release --parallel 4
 ./tools/native-bridge/build.ps1
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-227 -Version friend-test-227 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-227 -Version proton-227.1 -Release
 ```
 
-Run `tools/native-bridge/build/package-227/Multistonks.exe` or ZIP the contents of `package-227` with the executable at the archive root.
+ZIP the contents of `package-227` with the executable at the archive root.
 
 ## Release hashes
 
-[SHA-256 checksums for build 227](../../README.md#build-227-checksums)
+[SHA-256 checksums for Proton 227.1](../../README.md#proton-2271-checksums)

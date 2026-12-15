@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$Version='friend-test-dev',
+    [string]$Version='proton-227.1',
     [switch]$Release,
     [switch]$LauncherOnly
 )
@@ -17,6 +17,9 @@ New-Item -ItemType Directory -Path $output | Out-Null
 & $compiler /nologo /target:winexe "/win32icon:$(Join-Path $PSScriptRoot 'Multistonks.ico')" /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs')
 if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed.'}
 if($LauncherOnly){Get-Item -LiteralPath (Join-Path $output 'Multistonks.exe');return}
+# ZIPs built on Windows must still contain a Unix shell script.
+$script=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Multistonks.sh')
+[IO.File]::WriteAllText((Join-Path $output 'Multistonks.sh'),$script.Replace("`r`n","`n"),[Text.UTF8Encoding]::new($false))
 $inputs=[ordered]@{
     'StonksMultiplayer.dll'=Join-Path $native 'StonksMultiplayer.dll'
     'stonks_multiplayer.meow'=Join-Path $repo 'mods\stonks_multiplayer.meow'

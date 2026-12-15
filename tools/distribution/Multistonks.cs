@@ -36,7 +36,7 @@ public static partial class App {
  [DllImport("kernel32.dll",CharSet=CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module,string name);
  [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr module);
  [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] delegate int ProbeBuild([MarshalAs(UnmanagedType.LPWStr)] string executable);
- static string Image { get { return Process.GetCurrentProcess().MainModule.FileName; } }
+ static string Image { get { return typeof(App).Assembly.Location; } }
  static string PackageRoot { get { return Path.GetDirectoryName(Image); } }
  static string StatePath(string root) { return Path.Combine(root,"installation.json"); }
  static string PendingUpdate(string root) { return Path.Combine(root,"pending-update.json"); }
@@ -51,8 +51,15 @@ public static partial class App {
   Need(result.Length>3 && result.Length<220 && result[1]==':',"Choose a normal local Windows folder."); return result;
  }
  static bool Under(string path,string parent) { return path.StartsWith(parent.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase); }
- static void OrdinaryAncestors(string path) {
-  var item=new DirectoryInfo(path); while(item!=null) { if(item.Exists) Need((item.Attributes&FileAttributes.ReparsePoint)==0,"Linked folders are not supported: "+item.FullName); item=item.Parent; }
+ static void OrdinaryAncestors(string path,bool readOnlyInput=false) {
+  // On Linux /home can be a symlink to /var/home. Only allow this one
+  // ancestor while reading installer inputs. Always check the leaf itself.
+  var leaf=new DirectoryInfo(path);
+  for(var item=leaf;item!=null;item=item.Parent) {
+   if(!item.Exists||(item.Attributes&FileAttributes.ReparsePoint)==0)continue;
+   if(readOnlyInput&&item!=leaf&&String.Equals(item.FullName,@"Z:\home",StringComparison.OrdinalIgnoreCase))continue;
+   throw new InvalidOperationException("Linked folders are not supported: "+item.FullName);
+  }
  }
  static void OrdinaryFile(string path) { Need(File.Exists(path) && (File.GetAttributes(path)&(FileAttributes.Directory|FileAttributes.ReparsePoint))==0,"Expected an ordinary file: "+path); }
  static string Hash(string path) { OrdinaryFile(path); using(var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)) using(var sha=SHA256.Create()) return Hex(sha.ComputeHash(stream)); }
@@ -82,7 +89,7 @@ public static partial class App {
   return state;
  }
  static Package Payload(string folder) {
-  OrdinaryAncestors(Path.Combine(folder,"payload")); var package=Read<Package>(Path.Combine(folder,"package.json")); Need(package.schema==1&&package.files!=null&&package.files.Count>=5&&package.files.Count<=32,"Unsupported mod package.");
+  OrdinaryAncestors(Path.Combine(folder,"payload"),SamePath(folder,PackageRoot)); var package=Read<Package>(Path.Combine(folder,"package.json")); Need(package.schema==1&&package.files!=null&&package.files.Count>=5&&package.files.Count<=32,"Unsupported mod package.");
   var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase); foreach(var file in package.files) {
    Need(!String.IsNullOrEmpty(file.name)&&file.name!="."&&file.name!=".."&&!file.name.Contains(':')&&file.name.IndexOfAny(Path.GetInvalidFileNameChars())<0&&Path.GetFileName(file.name)==file.name&&seen.Add(file.name),"Invalid package file name.");
    Need(Hash(Path.Combine(folder,"payload",file.name))==file.sha256,"Package file failed its checksum: "+file.name);
@@ -104,14 +111,14 @@ public static partial class App {
   Need(Under(destination,root),"Installation file escaped its folder."); state.files.Add(new OwnedFile {path=destination.Substring(root.Length+1).Replace('\\','/'),sha256=Hash(destination)});
  }
  static void CopyAsset(string source,string target,string root,InstallState state) {
-  OrdinaryFile(source); OrdinaryAncestors(Path.GetDirectoryName(source)); Directory.CreateDirectory(Path.GetDirectoryName(target)); OrdinaryAncestors(Path.GetDirectoryName(target)); File.Copy(source,target,false); AddOwned(root,state,target);
+  OrdinaryFile(source); OrdinaryAncestors(Path.GetDirectoryName(source),true); Directory.CreateDirectory(Path.GetDirectoryName(target)); OrdinaryAncestors(Path.GetDirectoryName(target)); File.Copy(source,target,false); AddOwned(root,state,target);
  }
  static void CopyTree(string source,string destination,string root,InstallState state) {
   OrdinaryAncestors(source); foreach(var file in Directory.GetFiles(source)) CopyAsset(file,Path.Combine(destination,Path.GetFileName(file)),root,state);
   foreach(var directory in Directory.GetDirectories(source)) CopyTree(directory,Path.Combine(destination,Path.GetFileName(directory)),root,state);
  }
  static void CollectAssets(string source,string destination,Dictionary<string,string> files) {
-  OrdinaryAncestors(source); foreach(var file in Directory.GetFiles(source)) { OrdinaryFile(file); files.Add(Path.Combine(destination,Path.GetFileName(file)),file); }
+  OrdinaryAncestors(source,true); foreach(var file in Directory.GetFiles(source)) { OrdinaryFile(file); files.Add(Path.Combine(destination,Path.GetFileName(file)),file); }
   foreach(var directory in Directory.GetDirectories(source)) CollectAssets(directory,Path.Combine(destination,Path.GetFileName(directory)),files);
  }
  static void KeepPackageFile(string source,string destination) {
@@ -122,7 +129,7 @@ public static partial class App {
  }
  public static InstallState Install(string source,string root,string edition) {
   source=Full(source); root=Full(root); Need(edition=="Steam"||edition=="GOG","Choose Steam or GOG."); Need(root.Length<=90,"Choose a shorter installation path (90 characters maximum).");
-  Need(!String.Equals(root,source,StringComparison.OrdinalIgnoreCase)&&!Under(root,source)&&!Under(source,root),"Keep the multiplayer installation separate from the original game."); OrdinaryAncestors(source); OrdinaryAncestors(root);
+  Need(!String.Equals(root,source,StringComparison.OrdinalIgnoreCase)&&!Under(root,source)&&!Under(source,root),"Keep the multiplayer installation separate from the original game."); OrdinaryAncestors(source,true); OrdinaryAncestors(root);
   Need(!File.Exists(StatePath(root)),"This destination already has a multiplayer installation. Launch it or choose a new folder."); Idle(root);
   Need(!File.Exists(Path.Combine(root,"incomplete-installation.json")),"An interrupted setup is preserved here. Remove that partial installation first, or choose a new folder.");
   var package=Payload(PackageRoot); var dll=Path.Combine(PackageRoot,"payload","StonksMultiplayer.dll"); Need(Probe(dll,Path.Combine(source,"STONKS-9800.exe"))==(edition=="Steam"?1:2),"Unsupported or changed game files. This build supports Steam 0.11.0.5 and GOG 0.11.0.5.");
@@ -418,7 +425,24 @@ public static partial class App {
    if(args.ContainsKey("--uninstall")) { Uninstall(root); Result(args,new {ok=true,savesPreserved=true}); return 0; }
    if(args.ContainsKey("--new-world")) { var world=NewWorld(root,args["--new-world"]); Result(args,new {ok=true,id=world.id,name=world.name}); return 0; }
    if(args.ContainsKey("--launch-world")) return Launch(root,args["--launch-world"],pid=>Result(args,new {ok=true,pid=pid}));
-   Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Application.Run(new Launcher(root)); return 0;
+   string steamFolder;
+   if(args.TryGetValue("--proton-game",out steamFolder)) {
+    Need(args.Count==1,"Use the Steam launch command from the Proton package.");
+    steamFolder=Full(steamFolder);
+    Need(File.Exists(Path.Combine(steamFolder,"STONKS-9800.exe")),"Steam game folder unavailable.");
+    OrdinaryAncestors(steamFolder,true);
+    OrdinaryAncestors(root);
+    // Steam invokes the extracted launcher every time. Reopen the installed
+    // copy only for this exact build, or offer setup/update as usual.
+    var installed=Path.Combine(root,"Multistonks.exe");
+    if(!SamePath(PackageRoot,root)&&File.Exists(StatePath(root))&&!File.Exists(PendingUpdate(root))
+        &&File.Exists(installed)&&Hash(installed)==Hash(Image)&&Payload(root).version==Payload(PackageRoot).version) {
+     using(var process=Process.Start(new ProcessStartInfo(installed){WorkingDirectory=root,UseShellExecute=false})) {
+      process.WaitForExit();return process.ExitCode;
+     }
+    }
+   }
+   Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Application.Run(new Launcher(root,steamFolder)); return 0;
   } catch(Exception error) {
    if(args!=null&&args.ContainsKey("--result")) { try { Result(args,new {ok=false,error=error.Message}); } catch {} } else MessageBox.Show(error.Message,"Multistonks",MessageBoxButtons.OK,MessageBoxIcon.Error); return 1;
   }
@@ -468,8 +492,7 @@ public static partial class App {
    int offset=first?50:0;
    using(var prompt=new Form {Icon=Icon,Text="Multistonks Setup",ClientSize=new System.Drawing.Size(396,184+offset),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
     var name=new TextBox {Left=18,Top=46,Width=358,MaxLength=24};
-    var link=new CheckBox {Text="Create desktop shortcut",Left=18,Top=50+offset,Width=358};
-    var play=new CheckBox {Text="Launch Multistonks",Left=18,Top=79+offset,Width=358};
+    var play=new CheckBox {Text="Launch Multistonks",Checked=true,Left=18,Top=56+offset,Width=358};
     var finish=new Button {Text="Finish",Left=257,Top=129+offset,Width=120,Height=32,Enabled=!first};
     prompt.Controls.Add(new Label {Text=first?"Enter your username.":title,Left=18,Top=18,Width=358});
     if(first){
@@ -482,18 +505,17 @@ public static partial class App {
       prompt.DialogResult=DialogResult.OK;
      }catch(Exception error){MessageBox.Show(prompt,error.Message,"Multistonks Setup",MessageBoxButtons.OK,MessageBoxIcon.Error);}
     };
-    prompt.Controls.Add(link);prompt.Controls.Add(play);prompt.Controls.Add(finish);prompt.AcceptButton=finish;
+    prompt.Controls.Add(play);prompt.Controls.Add(finish);prompt.AcceptButton=finish;
     if(prompt.ShowDialog(this)==DialogResult.OK){
-     if(link.Checked)try{DesktopLink(root,false);}catch(Exception e){MessageBox.Show(this,e.Message,"Shortcut unavailable");}
-     if(play.Checked)try{Process.Start(new ProcessStartInfo(Path.Combine(root,"Multistonks.exe")){WorkingDirectory=root,UseShellExecute=true});}catch(Exception e){MessageBox.Show(this,e.Message,"Launch failed");}
+     if(play.Checked)try{Process.Start(new ProcessStartInfo(Path.Combine(root,"Multistonks.exe")){WorkingDirectory=root,UseShellExecute=false});}catch(Exception e){MessageBox.Show(this,e.Message,"Launch failed");}
     }
    }
    Close();
   }
   readonly string root; readonly ComboBox worlds=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList }; readonly TextBox source=new TextBox(); readonly ComboBox edition=new ComboBox(); readonly Label status=new Label();
   Button ButtonAt(string text,int x,int y,int width,Action action) { var button=new Button {Text=text,Left=x,Top=y,Width=width,Height=32}; button.Click+=(s,e)=>{try {action();}catch(Exception error){MessageBox.Show(this,error.Message,"Multistonks",MessageBoxButtons.OK,MessageBoxIcon.Error);}}; Controls.Add(button); return button; }
-  public Launcher(string root) {
-   this.root=root; Icon=System.Drawing.Icon.ExtractAssociatedIcon(Image); Text="Multistonks — friend-test build"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
+  public Launcher(string root,string steamFolder=null) {
+   this.root=root; Icon=System.Drawing.Icon.ExtractAssociatedIcon(Image); Text="Multistonks — Proton preview"; ClientSize=new System.Drawing.Size(610,355); StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
    bool setup=!File.Exists(StatePath(root));
    if(setup)Text="Multistonks Setup";
    Controls.Add(new Label {Text=setup?"Multistonks Setup":"Multistonks",Left=18,Top=16,Width=560,Height=35,Font=new System.Drawing.Font("Segoe UI",16)});
@@ -503,7 +525,7 @@ public static partial class App {
     edition.DropDownStyle=ComboBoxStyle.DropDownList;
     edition.Items.AddRange(new object[]{"Steam","GOG"});edition.SetBounds(18,85,172,28);Controls.Add(edition);
     var folders=new[]{
-     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"),
+     steamFolder??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"),
      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"GOG Galaxy","Games","STONKS-9800 Stock Market Simulator")
     };
     Controls.Add(new Label {Text="Adjust the path to match your STONKS-9800 folder.",Left=18,Top=131,Width=570,Height=20});
@@ -549,8 +571,7 @@ public static partial class App {
     });
     ButtonAt("Uninstall",426,182,164,ConfirmUninstall);
    }
-   status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
-   if(File.Exists(StatePath(root))&&String.Equals(root,PackageRoot,StringComparison.OrdinalIgnoreCase)) SetupUpdates();
+   status.Text="Proton preview 227.1"; status.SetBounds(18,246,395,30); Controls.Add(status);
   }
   bool PromptProfile(){
    using(var prompt=new Form {Icon=Icon,Text="Multiplayer profile",ClientSize=new System.Drawing.Size(370,144),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
