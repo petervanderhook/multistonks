@@ -2514,6 +2514,17 @@ classify_ipo_notice = fun (popup) {
 }
 
 classify_native_notice = fun (popup) {
+  -- This single-player encounter creates an unregistered local company
+  -- and gives its shares to the caller. Never run that private listing
+  -- callback against a shared exchange.
+  if (multiplayer.native_mode and multiplayer.session_role == "guest" and instance_exists(popup)
+      and variable_instance_exists(popup, "deistvie") and asset_get_index("s_narko") != -1
+      and variable_instance_get(popup,"deistvie") == asset_get_index("s_narko")
+      and variable_instance_get(popup,"typenow") == 1 and news_noop_decline(popup)) {
+    return {phone:false, interview:false, outing:false, activity:false, investor:false, share:false,
+      investment:false, insider:undefined, insider_offer:false, choice:false, same_day:false,
+      horse_final:false, arguments:[], private_listing:true}
+  }
   let candidate = classify_host_notice(popup)
   if (!is_undefined(candidate)) { return candidate }
   candidate = classify_share_introduction_notice(popup)
@@ -3115,7 +3126,7 @@ update_legacy_news_dim_policy = fun () {
 -- Keep callbacks, private stories, issue read state and variable maps local.
 market_topic = fun (code) {
   if (!is_real(code) or code != floor(code)) { return "" }
-  if (code == 143 or code == 144 or code == 146 or (code >= 227 and code <= 236)) { return "company" }
+  if (code == 88 or code == 143 or code == 144 or code == 146 or (code >= 227 and code <= 236)) { return "company" }
   if (code >= 1310 and code <= 1332) { return "sector" }
   if (code >= 3984 and code <= 3989) { return "yen" }
   if (code >= 4158 and code <= 4163) { return "split" }
@@ -3124,7 +3135,7 @@ market_topic = fun (code) {
 
 market_title = fun (code) {
   if (code == 143) { return 142 }
-  if (code == 144) { return 87 }
+  if (code == 88 or code == 144) { return 87 }
   if (code == 146) { return 145 }
   return 76
 }
@@ -3148,6 +3159,7 @@ market_render = fun (item, date) {
         or string_pos(chr(10), name) > 0 or string_pos(chr(13), name) > 0) { return undefined }
     company = subject
     values = {companynm: name}
+    if (code == 88) { values = {scandal: name} }
     if (topic == "split") { values = {companyname: name, size: string(item[2])} }
   } else if (topic == "sector") {
     if (subject >= 8) { return undefined }
@@ -3172,8 +3184,10 @@ market_local_story = fun (row) {
         and variable_struct_exists(row.v, "size") and is_string(row.v.size)
   }
   if (topic == "company") {
+    let key = "companynm"
+    if (row.i == 88) { key = "scandal" }
     return row.c >= 0 and row.c < global.numberofcompany and row.c == floor(row.c)
-        and variable_struct_exists(row.v, "companynm") and row.v.companynm == global.company_name[row.c]
+        and variable_struct_exists(row.v, key) and variable_struct_get(row.v, key) == global.company_name[row.c]
   }
   if (row.c != -1) { return false }
   if (topic == "sector") {
@@ -3204,6 +3218,110 @@ market_mail = fun (story) {
 -- The perk chooses its subject before the local daily simulation has been
 -- replaced by the shared market. Keep its timing and localized introduction,
 -- but never publish an unverified claim or change the player's random rolls.
+-- A tip is private. Settle it against the shared listing, never the
+-- guest's speculative daily price, and never move the market to match it.
+tip_price = fun (slot) {
+  if (slot >= global.numberofcompany or global.company_liq[slot] == 1 or global.company_number_a[slot] <= 0) { return 0 }
+  return round(global.company_stockprice[slot] / global.company_number_a[slot])
+}
+
+tip_match = fun (plain, company) {
+  if (company == "" or string_pos(string_lower(company), plain) == 0) { return 0 }
+  let codes = [156,1437,1438,1912,1913,2836,2837,2838,2839,3498,3499,3500,3501,3502,3503,3504,3505,3506,3507]
+  let i = 0
+  while (i < array_length(codes)) {
+    let code = codes[i]
+    let line = market_plain(txt(code, 0, 0, {comomo: company, inside_comp_name: company}))
+    if (line != "" and string_pos(line, plain) > 0) { return code }
+    i += 1
+  }
+  return 0
+}
+
+tip_track = fun (notice) {
+  if (multiplayer.session_role != "guest" or !multiplayer.native_mode or notice.choice or notice.phone
+      or !variable_global_exists("company_number_a") or !variable_global_exists("mydata")) { return }
+  let plain = market_plain(notice.text)
+  let i = 0
+  while (i < min(30,global.numberofcompany)) {
+    let name = global.company_name[i]
+    let code = tip_match(plain, name)
+    if (code != 0) {
+      let day = floor(global.mydata)
+      let origin = tip_price(i)
+      let issuer = mp_market_issuer_id(i)
+      if (is_undefined(issuer) or origin <= 0) { return }
+      let up = !(code == 1438 or code == 1913 or code == 2838 or code == 2839
+          or code == 3500 or code == 3502 or code == 3504 or code == 3506)
+      let days = 7
+      if (code == 3498) { days = 90 }
+      if (code == 3500 or code == 3501 or code == 3505) { days = 30 }
+      let sign = "down"
+      if (up) { sign = "up" }
+      let row = {day: day, days: days, slot: i, name: name, issuer: issuer, price: origin, sign: sign}
+      let j = 0
+      while (j < array_length(multiplayer.tips)) {
+        let prev = multiplayer.tips[j]
+        if (prev.day == day and prev.issuer == issuer and prev.days == days and prev.sign == sign) { return }
+        j += 1
+      }
+      if (array_length(multiplayer.tips) >= 256) { return }
+      array_push(multiplayer.tips, row)
+      notice.text += chr(10) + "Price call: " + sign + " from ¥" + string(origin) + " over " + string(days) + " days."
+      multiplayer.news_dirty = true
+      return
+    }
+    i += 1
+  }
+}
+
+tip_result = fun (tip, price) {
+  let met = (tip.sign == "up" and price > tip.price) or (tip.sign == "down" and price < tip.price)
+  let result = "False"
+  if (met) { result = "True" }
+  return {title: "Tip result: " + result, text: tip.name + " (" + tip.sign + ", " + string(tip.days)
+      + " days): ¥" + string(tip.price) + " to ¥" + string(price) + "."}
+}
+
+tip_settle = fun (day) {
+  if (multiplayer.tip_day == day) { return }
+  multiplayer.tip_day = day
+  let i = array_length(multiplayer.tips) - 1
+  while (i >= 0) {
+    let tip = multiplayer.tips[i]
+    if (day >= tip.day + tip.days) {
+      let price = tip_price(tip.slot)
+      if (price <= 0 or tip.issuer != mp_market_issuer_id(tip.slot) or global.company_name[tip.slot] != tip.name) {
+        market_mail({title: "Tip closed", text: tip.name + " is no longer listed."})
+      } else {
+        market_mail(tip_result(tip, price))
+      }
+      array_delete(multiplayer.tips, i, 1)
+    }
+    i -= 1
+  }
+}
+
+tip_restore = fun (state) {
+  multiplayer.tips = []
+  multiplayer.tip_day = -1
+  if (!is_struct(state) or !variable_struct_exists(state,"tips") or !is_array(state.tips)) { return }
+  let i = 0
+  while (i < min(256, array_length(state.tips))) {
+    let t = state.tips[i]
+    if (is_struct(t) and variable_struct_exists(t,"day") and mp_guest_integer(t.day,1)
+        and variable_struct_exists(t,"days") and (t.days == 7 or t.days == 30 or t.days == 90)
+        and variable_struct_exists(t,"slot") and mp_guest_integer(t.slot,0) and t.slot < 30
+        and variable_struct_exists(t,"price") and mp_guest_integer(t.price,1)
+        and variable_struct_exists(t,"issuer") and is_string(t.issuer) and string_length(t.issuer) <= 48
+        and variable_struct_exists(t,"name") and is_string(t.name) and string_length(t.name) <= 96
+        and variable_struct_exists(t,"sign") and (t.sign == "up" or t.sign == "down")) {
+      array_push(multiplayer.tips,t)
+    }
+    i += 1
+  }
+}
+
 fortune_card = fun (popup) {
   if (!multiplayer.native_mode or multiplayer.session_role != "guest"
       or variable_instance_get(popup, "title") != txt(4078)) { return false }
@@ -3213,8 +3331,8 @@ fortune_card = fun (popup) {
     let intro = txt("fortune_cards_" + string(i))
     if (is_string(original) and intro != "" and string_pos(intro, original) == 1) {
       let control = instance_find(asset_get_index("o_control"), 0)
-      multiplayer.reading = { day: floor(global.mydata), intro: intro,
-          kind: variable_instance_get(control, "korysnyi"), slot: variable_instance_get(control, "inside_comp") }
+      array_push(multiplayer.readings, { day: floor(global.mydata), intro: intro,
+          kind: variable_instance_get(control, "korysnyi"), slot: variable_instance_get(control, "inside_comp") })
       return true
     }
     i += 1
@@ -3271,16 +3389,17 @@ fortune_claim = fun (card) {
 }
 
 fortune_deliver = fun () {
-  let card = multiplayer.reading
-  if (is_undefined(card)) { return }
-  if (card.day != floor(global.mydata)) {
-    multiplayer.reading = undefined
-    return
+  if (!variable_global_exists("mydata") or !variable_global_exists("stonks_mp_reading_day")) { return }
+  let day = floor(global.mydata)
+  if (global.stonks_mp_reading_day != day) { return }
+  tip_settle(day)
+  while (array_length(multiplayer.readings) > 0) {
+    let card = multiplayer.readings[0]
+    array_delete(multiplayer.readings, 0, 1)
+    let claim = fortune_claim(card)
+    if (claim == "") { claim = "No active company is reporting a profit or loss." }
+    market_mail({title: txt(4078), text: card.intro + chr(10) + "「" + claim + "」"})
   }
-  if (!variable_global_exists("stonks_mp_reading_day") or variable_global_get("stonks_mp_reading_day") != card.day) { return }
-  let claim = fortune_claim(card)
-  multiplayer.reading = undefined
-  if (claim != "") { market_mail({title: txt(4078), text: card.intro + chr(10) + "「" + claim + "」"}) }
 }
 
 market_plain = fun (text) {
@@ -3288,10 +3407,44 @@ market_plain = fun (text) {
 }
 
 market_replaced_popup = fun (popup) {
-  if (!variable_struct_exists(multiplayer, "market_recent") or array_length(multiplayer.market_recent) == 0) { return false }
   if (!variable_instance_exists(popup, "title") or !variable_instance_exists(popup, "text")) { return false }
   let title = variable_instance_get(popup, "title")
   let text = variable_instance_get(popup, "text")
+  -- The local popup can precede the journal by a frame. Suppress only known
+  -- public templates, not private messages that happen to share their title.
+  if (multiplayer.native_mode and multiplayer.session_role == "guest"
+      and variable_global_exists("company_name") and is_array(global.company_name)) {
+    let plain = market_plain(text)
+    let slot = 0
+    while (slot < min(30, array_length(global.company_name))) {
+      let company = global.company_name[slot]
+      if (is_string(company) and company != "" and string_pos(string_lower(company), plain) > 0) {
+        -- These personalized summaries have no public journal record.
+        -- Discard a contradictory or stale direction before it reaches mail.
+        let movement = 599
+        while (movement <= 603) {
+          if (movement != 601 and plain == market_plain(txt(movement, 0, 0, {companname: company}))) {
+            if (!variable_global_exists("stonks_mp_quote_directions") or !variable_global_exists("mydata")) { return true }
+            let directions = global.stonks_mp_quote_directions
+            let prefix = string(floor(global.mydata)) + "/"
+            if (string_pos(prefix, directions) != 1) { return true }
+            let direction = string_char_at(directions, string_length(prefix) + slot + 1)
+            if (movement < 601) { return direction != "+" }
+            return direction != "-"
+          }
+          movement += 1
+        }
+        let codes = [88, 143, 144, 146, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236]
+        let j = 0
+        while (j < array_length(codes)) {
+          let code = codes[j]
+          if (plain == market_plain(txt(code, 0, 0, {scandal: company, companynm: company}))) { return true }
+          j += 1
+        }
+      }
+      slot += 1
+    }
+  }
   let i = 0
   while (i < array_length(multiplayer.market_recent)) {
     let old = multiplayer.market_recent[i]
@@ -3395,13 +3548,13 @@ market_news_sync = fun () {
     let story = incoming[i]
     let key = string(story.record.i) + "/" + string(story.subject)
     if (market_topic(story.record.i) == "split") { key += "/" + story.record.v.size }
-    if (i >= array_length(multiplayer.market_delivered) or multiplayer.market_delivered[i] != key) {
+    -- An earlier headline can disappear when the quote changes. Do not
+    -- resend every later story just because its position shifted.
+    let seen = 0
+    while (seen < array_length(multiplayer.market_delivered) and multiplayer.market_delivered[seen] != key) { seen += 1 }
+    if (seen == array_length(multiplayer.market_delivered) and seen < 16) {
       market_mail(story)
-      if (i >= array_length(multiplayer.market_delivered)) {
-        array_push(multiplayer.market_delivered, key)
-      } else {
-        multiplayer.market_delivered[i] = key
-      }
+      array_push(multiplayer.market_delivered, key)
     }
     i += 1
   }
@@ -3418,8 +3571,8 @@ market_news_update = fun () {
   }
 }
 
--- Feedback stays with the action. Keep the inbox copy and the original
--- callbacks. Never turn an actionable offer into a passive message.
+-- Click responses stay at the counter. Decisions with real callbacks
+-- retain their native handlers, unrelated daily events still go to mail.
 facility_feedback_step = fun () {
   if (!host_world_active() or multiplayer.events_open or global.vybrano != 5 or multiplayer.activity_out) {
     multiplayer.facility_click = undefined
@@ -3433,31 +3586,33 @@ facility_feedback_step = fun () {
       or get_timer() >= multiplayer.facility_result.until_time)) { multiplayer.facility_result = undefined }
   if (mouse_check_button_pressed(mb_left) or keyboard_check_pressed(vk_enter)) {
     multiplayer.facility_result = undefined
-    multiplayer.facility_click = { tab: tab, until_time: get_timer() + 450000 }
+    multiplayer.facility_click = { tab: tab, until_time: get_timer() + 1500000 }
   }
 }
 
 facility_feedback = fun (message, direct, title) {
   if (multiplayer.events_open or multiplayer.activity_out or !host_world_active()
-      or (global.vybrano != 5 and multiplayer.world_step_tab != 5)) { return }
+      or (global.vybrano != 5 and multiplayer.world_step_tab != 5)) { return false }
   let control = instance_find(asset_get_index("o_control"), 0)
-  if (!instance_exists(control)) { return }
+  if (!instance_exists(control)) { return false }
   let tab = variable_instance_get(control, "vybor_market")
   let click = multiplayer.facility_click
-  if (!direct and (is_undefined(click) or tab != click.tab or get_timer() > click.until_time)) { return }
+  if (!direct and (is_undefined(click) or tab != click.tab or get_timer() > click.until_time)) { return false }
   -- An unrelated report can arrive in the very same frame as a bank reply.
   if (!direct) {
-    if (title == txt(89)) { return }
+    if (title == txt(89) or title == txt(87) or title == txt(142) or title == txt(145)
+        or title == txt(4078) or title == txt(76)) { return false }
     if (tab == 3 and title != txt(8) and title != txt(4) and title != txt(290)
         and title != txt(293) and title != txt(1527) and title != txt(1531)
         and title != txt("bank_bonds_btn") and title != txt(4547)
         and message != txt(41) and message != txt(289) and message != txt(295)
-        and message != txt("bank_bonds_no_money")) { return }
+        and message != txt("bank_bonds_no_money")) { return false }
   }
   let text = string_trim(news_plain_text(message))
-  if (text == "") { return }
+  if (text == "") { return false }
   multiplayer.facility_click = undefined
-  multiplayer.facility_result = { tab: tab, text: text, until_time: get_timer() + 4500000 }
+  multiplayer.facility_result = { tab: tab, text: text, until_time: get_timer() + 6500000 }
+  return true
 }
 
 draw_facility_result = fun (toolbar, ox, oy, paper, ink, accent) {
@@ -3469,11 +3624,7 @@ draw_facility_result = fun (toolbar, ox, oy, paper, ink, accent) {
   let pitch = string_height("Ag") + 2
   let height = 10 + pitch * rows
   let x = ox + floor((toolbar.width - width) / 2)
-  let y = oy + toolbar.background_top - height - 5
-  if (result.tab == 3) {
-    height = 74
-    y = oy + 44
-  }
+  let y = oy + floor((toolbar.background_top - height) / 2)
   draw_set_color(ink)
   draw_roundrect(x - 1, y - 1, x + width + 1, y + height + 1, false)
   draw_set_color(paper)
@@ -3608,6 +3759,12 @@ replace_host_information_notices = fun () {
         state: "pending",
         response_timed: timed, expires: starts + duration
       }
+      let private_listing = variable_struct_exists(candidate, "private_listing") and candidate.private_listing
+      if (private_listing) {
+        notice.text = "The exchange rejected the stranger's company listing. No shares were issued."
+        notice.action = asset_get_index("Pusto")
+        variable_instance_set(popup, "deistvie", notice.action)
+      }
       if (variable_struct_exists(candidate, "house_terms") and !is_undefined(candidate.house_terms)) {
         notice.house_terms = candidate.house_terms
         write_probe("news property warning converted")
@@ -3637,7 +3794,23 @@ replace_host_information_notices = fun () {
         notice.introduction_quote = candidate.introduction_quote
         write_probe("news share introduction converted native_purchase_executed=0")
       }
-      if (phone_offer and game_call_blocked()) {
+      if (!choice_offer and !phone_offer) {
+        do { tip_track(notice) } catch error { write_probe("price tip could not be matched") }
+      }
+      let bar_question = variable_instance_exists(popup, "mp_bar_owner")
+      if (!phone_offer and !outing_confirmation and (bar_question
+          or (!is_undefined(multiplayer.bar_visit) and (private_listing or investor_offer or title == txt(198))))) {
+        let bar_owner = undefined
+        if (bar_question) { bar_owner = variable_instance_get(popup, "mp_bar_owner") }
+        if (acknowledgement) { variable_instance_set(popup, "deistvie", asset_get_index("Pusto")) }
+        instance_destroy(popup)
+        multiplayer.news_sequence = notice.id
+        if (!is_undefined(multiplayer.bar_visit) and (!bar_question or variable_instance_get(multiplayer.bar_visit, "id") == bar_owner)) {
+          bar_enqueue(notice)
+        } else { expire_news_notice(notice) }
+      } else if (!timed and is_undefined(multiplayer.call_follow) and facility_feedback(notice.text, false, title)) {
+        instance_destroy(popup)
+      } else if (phone_offer and game_call_blocked()) {
         -- Run the game's missed-call cleanup once, without queuing another ring
         -- or extending the cooldown each time a duplicate arrives.
         instance_destroy(popup)
@@ -3663,7 +3836,6 @@ replace_host_information_notices = fun () {
           multiplayer.call_follow = undefined
         }
       }
-      if (!timed and !follow) { facility_feedback(notice.text, false, title) }
       -- Home's Go Out is a local confirmation, not an incoming invitation.
       -- Keep its original callbacks and expiry without creating mail or a ticker entry.
       if (outing_confirmation and choice_offer and !follow and !multiplayer.events_open and global.vybrano == 1) {
@@ -5201,6 +5373,7 @@ native_question_owns_input = fun () {
 }
 
 multiplayer_toolbar_visible = fun () {
+  if (instance_number(asset_get_index("o_bar")) > 0) { return false }
   -- The newspaper (tab 31) owns the footer, including its issue and page
   -- controls. Its arrows overlap the Exchange and Profile hit boxes.
   if (variable_global_exists("vybrano") and (global.vybrano == 31
@@ -7682,6 +7855,152 @@ draw_exchange_weekend = fun (ink) {
   draw_text(round(x - string_width("this weekend") / 2), y + 13, "this weekend")
 }
 
+-- The visit owns these offers. Keep them out of mail and only start the
+-- response clock when an offer actually reaches the front of the queue.
+bar_count = fun () {
+  if (!is_undefined(multiplayer.bar_visit) and instance_exists(multiplayer.bar_visit)) {
+    variable_instance_set(multiplayer.bar_visit, "mp_bar_pending", array_length(multiplayer.bar_queue))
+  }
+}
+
+bar_cancel = fun () {
+  let waiting = multiplayer.bar_queue
+  multiplayer.bar_queue = []
+  bar_count()
+  let i = 0
+  while (i < array_length(waiting)) {
+    expire_news_notice(waiting[i])
+    i += 1
+  }
+}
+
+bar_advance = fun () {
+  while (array_length(multiplayer.bar_queue) > 0) {
+    let front = multiplayer.bar_queue[0]
+    if (news_pending(front)) { return }
+    array_delete(multiplayer.bar_queue, 0, 1)
+    expire_news_notice(front)
+    if (array_length(multiplayer.bar_queue) > 0) {
+      let next_offer = multiplayer.bar_queue[0]
+      next_offer.expires = get_timer() + next_offer.duration
+    }
+    bar_count()
+  }
+}
+
+bar_enqueue = fun (notice) {
+  if (multiplayer.bar_leaving or array_length(multiplayer.bar_queue) >= 5) {
+    expire_news_notice(notice)
+    return
+  }
+  array_push(multiplayer.bar_queue, notice)
+  bar_count()
+}
+
+bar_sync = fun (playing) {
+  let bar = undefined
+  if (playing and instance_number(asset_get_index("o_bar")) > 0
+      and instance_number(asset_get_index("o_blackjack")) == 0
+      and instance_number(asset_get_index("o_controlblackjack")) == 0
+      and (!variable_global_exists("stonks_mp_native_room_name") or global.stonks_mp_native_room_name != "r_blackjack")) {
+    bar = instance_find(asset_get_index("o_bar"), 0)
+  }
+  if (multiplayer.bar_visit != bar) {
+    bar_cancel()
+    multiplayer.bar_visit = bar
+    multiplayer.bar_leaving = false
+  }
+  if (is_undefined(bar)) { return }
+  multiplayer.events_open = false
+  multiplayer.events_selected = undefined
+  multiplayer.call_follow = undefined
+  bar_advance()
+}
+
+bar_layout = fun () {
+  let camera = view_get_camera(0)
+  let w = camera_get_view_width(camera)
+  let h = camera_get_view_height(camera)
+  let left = 24
+  let top = h - 138
+  let x = device_mouse_x_to_gui(0) * w / display_get_gui_width()
+  let y = device_mouse_y_to_gui(0) * h / display_get_gui_height()
+  let hit = 0
+  if (x >= w - 164 and x <= w - 40) {
+    if (y >= 80 and y <= 102) { hit = 1 }
+    if (y >= 110 and y <= 132) { hit = 2 }
+  }
+  if (array_length(multiplayer.bar_queue) > 0 and y >= top + 104 and y <= top + 124) {
+    if (multiplayer.bar_queue[0].choice) {
+      if (x >= left + 12 and x <= left + 120) { hit = 3 }
+      if (x >= left + 130 and x <= left + 238) { hit = 4 }
+    } else if (x >= left + 63 and x <= left + 187) { hit = 5 }
+  }
+  return {left: camera_get_view_x(camera) + left, top: camera_get_view_y(camera) + top,
+    right: camera_get_view_x(camera) + w, origin: camera_get_view_y(camera), hit: hit}
+}
+
+bar_input = fun () {
+  if (multiplayer.bar_leaving or !mouse_check_button_pressed(mb_left)) { return }
+  let hit = bar_layout().hit
+  if (hit == 0) { return }
+  mouse_clear(mb_left)
+  if (hit <= 2) {
+    variable_instance_set(multiplayer.bar_visit, "mp_bar_command", hit)
+    if (hit == 2) {
+      multiplayer.bar_leaving = true
+      bar_cancel()
+    }
+    return
+  }
+  let offer = multiplayer.bar_queue[0]
+  if (hit == 5) { acknowledge_news_notice(offer) }
+  else { resolve_news_choice(offer, hit == 3) }
+  bar_advance()
+}
+
+draw_bar_visit = fun () {
+  if (multiplayer.bar_leaving or !instance_exists(multiplayer.bar_visit)) { return }
+  let box = bar_layout()
+  let x = box.left
+  let y = box.top
+  let ink = news_color("color2", make_color_rgb(0, 48, 59))
+  let accent = news_color("color4", make_color_rgb(255, 119, 119))
+  let left = 15
+  if (variable_instance_exists(multiplayer.bar_visit, "mp_bar_seconds")) {
+    left = variable_instance_get(multiplayer.bar_visit, "mp_bar_seconds")
+  }
+  let count = array_length(multiplayer.bar_queue)
+  let panel = box.right - 186
+  let row = box.origin + 26
+  mail_box(panel, row, panel + 168, row + 122, 16777215, false)
+  draw_set_color(accent)
+  draw_rectangle(panel + 2, row + 2, panel + 166, row + 20, false)
+  draw_set_color(ink)
+  draw_text(panel + 10, row + 5, "Bar")
+  draw_text(panel + 115, row + 5, string(left) + "s")
+  draw_text(panel + 22, row + 29, "Offers  " + string(count) + " / 5")
+  mail_button(panel + 22, row + 54, panel + 146, row + 76, "Stay +10s", box.hit == 1, accent, ink)
+  mail_button(panel + 22, row + 84, panel + 146, row + 106, "Leave", box.hit == 2, accent, ink)
+  if (count == 0) { return }
+  let offer = multiplayer.bar_queue[0]
+  mail_box(x, y, x + 250, y + 132, 16777215, false)
+  draw_set_color(accent)
+  draw_rectangle(x + 2, y + 2, x + 248, y + 19, false)
+  draw_set_color(ink)
+  draw_text(x + 8, y + 4, mail_fit(offer.title, 192))
+  draw_text(x + 208, y + 4, string(news_seconds_left(offer)) + "s")
+  scribble(offer.text).starting_format(font_get_name(draw_get_font()), ink).wrap(228, 78, false)
+      .align(fa_left, fa_top).draw(x + 11, y + 22)
+  if (offer.choice) {
+    let labels = news_choice_labels(offer)
+    mail_button(x + 12, y + 104, x + 120, y + 124, labels.yes, box.hit == 3, accent, ink)
+    mail_button(x + 130, y + 104, x + 238, y + 124, labels.no, box.hit == 4, accent, ink)
+  } else {
+    mail_button(x + 63, y + 104, x + 187, y + 124, "OK", box.hit == 5, accent, ink)
+  }
+}
+
 draw_host_events = fun () {
   -- A native question may own input briefly while its initialized content is
   -- moved to News. Hide during that interval without discarding the selected
@@ -7689,7 +8008,7 @@ draw_host_events = fun () {
   if (native_question_owns_input()) {
     return
   }
-  if (!multiplayer_toolbar_visible()) {
+  if (is_undefined(multiplayer.bar_visit) and !multiplayer_toolbar_visible()) {
     multiplayer.events_open = false
     multiplayer.events_selected = undefined
     return
@@ -7708,6 +8027,9 @@ draw_host_events = fun () {
   draw_set_halign(fa_left)
   draw_set_valign(fa_top)
   draw_set_alpha(1)
+  if (!is_undefined(multiplayer.bar_visit)) {
+    draw_bar_visit()
+  } else {
   let camera = view_get_camera(0)
   let origin_x = camera_get_view_x(camera)
   let origin_y = camera_get_view_y(camera)
@@ -7778,6 +8100,7 @@ draw_host_events = fun () {
     if (instance_exists(cursor) and variable_instance_exists(cursor, "toolshow")) {
       variable_instance_set(cursor, "toolshow", 0)
     }
+  }
   }
   draw_set_color(color)
   draw_set_font(font)
@@ -7869,6 +8192,7 @@ input_host_events = fun () {
   if (!host_world_active() or native_question_owns_input()) {
     return
   }
+  if (!is_undefined(multiplayer.bar_visit)) { bar_input() return }
   let prompt = multiplayer.outing_prompt
   if (!is_undefined(prompt)) {
     if (!news_pending(prompt) or !multiplayer_toolbar_visible() or multiplayer.events_open or global.vybrano != 1) {
@@ -9660,7 +9984,7 @@ multiplayer = {
   market_delivered: [],
   market_day: -1,
   market_seq: -1,
-  market_feed: "", reading: undefined,
+  market_feed: "", readings: [], tips: [], tip_day: -1,
   market_failed: false,
   news_sequence: 0,
   processing_share: undefined,
@@ -9717,6 +10041,7 @@ multiplayer = {
   news_pruned_day: -1,
   news_capacity_warning: false,
   outing_prompt: undefined,
+  bar_visit: undefined, bar_queue: [], bar_leaving: false,
   events_open: false,
   reload_dismissed: "",
   mail_layout: undefined,
@@ -9787,6 +10112,7 @@ multiplayer = {
     let playing = !at_title and host_world_active()
     if (playing) { hud = activity_hud() }
     multiplayer.activity_out = playing and activity_busy(hud)
+    bar_sync(playing)
     activity_camera_update(hud)
     let notice_index = array_length(multiplayer.notices) - 1
     while (notice_index >= 0) {
@@ -9877,7 +10203,7 @@ multiplayer = {
     variable_global_set("stonks_mp_journey_live", undefined)
     variable_global_set("stonks_mp_guest_world_applied", 0)
     variable_global_set("stonks_mp_reading_day", -1)
-    multiplayer.reading = undefined
+    multiplayer.readings = []
     -- Both pinned Create bodies emit this before generate_company. Reset and
     -- export together, before on_company_create starts incrementing the slots.
     multiplayer.company_generations = array_create(30, 0)
@@ -9920,6 +10246,7 @@ multiplayer = {
     publish_native_after_save_load()
   },
   after_creating_character: fun () {
+    tip_restore(undefined)
     variable_global_set("stonks_mp_swap_net", 0)
     variable_global_set("stonks_mp_asset_revision", 0)
     variable_global_set("stonks_mp_property_restore_event", 3)
@@ -9934,6 +10261,7 @@ multiplayer = {
   },
   save_data: fun () {
     let state = news_archive_data()
+    state.tips = multiplayer.tips
     state.swap_net = global.stonks_mp_swap_net
     state.asset_revision = global.stonks_mp_asset_revision
     state.shop_receipt = ""
@@ -10032,11 +10360,12 @@ multiplayer = {
     }
     variable_global_set("stonks_mp_guest_world_applied", 0)
     variable_global_set("stonks_mp_reading_day", -1)
-    multiplayer.reading = undefined
+    multiplayer.readings = []
     let earned = 0
     if (is_struct(state) and variable_struct_exists(state, "winnings") and journey_number(state.winnings) and state.winnings >= 0) { earned = round(state.winnings) }
     variable_global_set("stonks_mp_winnings", earned)
     journey_restore(state)
+    tip_restore(state)
     news_restore_archive(state)
   },
   step: fun () {
@@ -10141,8 +10470,7 @@ multiplayer = {
       return
     }
     news_share_result(text)
-    facility_feedback(text, true, "")
-    multiplayer_message("Trade", text)
+    if (!facility_feedback(text, true, "")) { multiplayer_message("Trade", text) }
   },
   mp_market_news: fun () {
     market_news_update()
@@ -10155,6 +10483,7 @@ multiplayer = {
   mp_window_before_draw: fun () {
     -- The native bridge dispatches this before the native dimming layer.
     -- Conversion still uses the allowlist and the native Destroy cleanup.
+    if (host_world_active() and instance_number(asset_get_index("o_bar")) > 0) { bar_sync(true) }
     replace_host_information_notices()
   },
   mp_legacy_dim_policy: fun () {
@@ -10220,7 +10549,7 @@ multiplayer = {
         draw_host_events()
         if (!is_undefined(multiplayer.mail_layout)) { draw_host_notice(0, 0) }
         multiplayer.mail_layout = undefined
-        draw_incoming_phone()
+        if (is_undefined(multiplayer.bar_visit)) { draw_incoming_phone() }
       } catch error {
         multiplayer.mail_layout = undefined
         if (!multiplayer.news_draw_failed) {

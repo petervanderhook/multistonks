@@ -407,7 +407,7 @@ std::string lastWorldDate;
 int64_t activeBarId = -1;
 constexpr uint64_t BarVisitDurationMs = 15'000;
 uint64_t barEnteredAtMs = 0;
-uint64_t barClearSinceMs = 0;
+uint64_t barClearSinceMs = 0, barDeadlineMs = 0;
 stonks::timing::Profiler transitionTiming;
 std::unique_ptr<stonks::timing::NativeDailyStages> dailyStages;
 std::unique_ptr<stonks::timing::NativeDimPolicy> nativeDimPolicy;
@@ -3073,11 +3073,31 @@ bool CaptureNewsBeforeDraw(EngineCodeEvent& event, const std::string& eventName)
     return initialized;
 }
 
+// Mark only questions created by this visit. Daily news and calls may arrive
+// in the same frame and must never be routed into the bartender's queue.
+void StepBarAndMarkQuestions(EngineCodeEvent& event, const RValue& id) {
+    if (event.CalledOriginal()) return;
+    const auto questions = engine->CallBuiltin("asset_get_index", {RValue("o_window_q")});
+    const auto before = engine->CallBuiltin("instance_number", {questions}).ToInt64();
+    event.Call();
+    const auto after = engine->CallBuiltin("instance_number", {questions}).ToInt64();
+    for (auto i = before; i < after; ++i) {
+        const auto question = engine->CallBuiltin("instance_find", {questions, RValue(static_cast<double>(i))});
+        if (engine->CallBuiltin("instance_exists", {question}).ToBoolean())
+            engine->CallBuiltin("variable_instance_set", {question, RValue("mp_bar_owner"), id});
+    }
+}
+
 bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
-    if (!clockProbeActive || eventName != "gml_Object_o_bar_Step_0") return false;
+    if (!clockProbeActive || (eventName != "gml_Object_o_bar_Step_0" &&
+        eventName != "gml_Object_o_bar_Alarm_0" && eventName != "gml_Object_o_bar_Create_0")) return false;
     auto* bar = std::get<0>(event.Arguments());
     RValue id;
     if (!bar || !AurieSuccess(engine->GetBuiltin("id", bar, NULL_INDEX, id))) return false;
+    if (eventName != "gml_Object_o_bar_Step_0") {
+        StepBarAndMarkQuestions(event, id);
+        return true;
+    }
     const auto controlAsset = engine->CallBuiltin("asset_get_index", {RValue("o_control")});
     const auto control = engine->CallBuiltin("instance_find", {controlAsset, RValue(0)});
     if (!engine->CallBuiltin("instance_exists", {control}).ToBoolean()) return false;
@@ -3093,10 +3113,30 @@ bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
     if (activeBarId != id.ToInt64()) {
         activeBarId = id.ToInt64();
         barEnteredAtMs = now;
+        barDeadlineMs = now + BarVisitDurationMs;
         barClearSinceMs = now;
         Log("bar_visit started; 15 real seconds");
     }
-    if (now - barEnteredAtMs >= BarVisitDurationMs) {
+    auto visitValue = [&](const char* field) -> int {
+        if (!engine->CallBuiltin("variable_instance_exists", {id, RValue(field)}).ToBoolean()) return 0;
+        const auto value = engine->CallBuiltin("variable_instance_get", {id, RValue(field)});
+        return value.IsNumberConvertible() ? static_cast<int>(value.ToInt64()) : 0;
+    };
+    auto setVisit = [&](const char* field, double value) {
+        engine->CallBuiltin("variable_instance_set", {id, RValue(field), RValue(value)});
+    };
+    const int command = visitValue("mp_bar_command");
+    if (command) setVisit("mp_bar_command", 0);
+    if (command == 1) barDeadlineMs = (std::max)(now, barDeadlineMs) + 10000;
+    if (command == 2) barDeadlineMs = now;
+    const int pending = visitValue("mp_bar_pending");
+    setVisit("mp_bar_seconds", now < barDeadlineMs ? static_cast<double>((barDeadlineMs-now+999)/1000) : 0.0);
+    if (now >= barDeadlineMs) {
+        if (pending > 0 && command != 2) {
+            barClearSinceMs = now;
+            event.Override(true);
+            return true;
+        }
         // A choice can outlive the visit. Returning Home underneath it
         // would put the Home panels over a subsequent Blackjack hand.
         // Keep the scene alive without stepping another bar encounter.
@@ -3124,7 +3164,7 @@ bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
         return true;
     }
     const double previousDate = date.ToDouble();
-    if (!event.CalledOriginal()) event.Call();
+    StepBarAndMarkQuestions(event, id);
     if (!engine->CallBuiltin("instance_exists", {control}).ToBoolean()) return true;
     // The bar's independent +0.5 write must not accelerate the canonical
     // controller. Do not undo an unexpected calendar/timer transition.
@@ -4234,6 +4274,12 @@ void OnCodeDispatch(EngineCodeEvent& event) {
     // own draw/input events. Replace Draw End with just the status row.
     if (clockProbeActive && (eventName=="gml_Object_o_control_Draw_0"
         || eventName=="gml_Object_o_control_Draw_73")) {
+        // The bar and the dashboard share RoomMain. Only the bar should
+        // paint the scene during a visit. Keep Draw End for the mod UI.
+        if (activeBarId >= 0 && eventName=="gml_Object_o_control_Draw_0") {
+            event.Override(true);
+            return;
+        }
         const auto table=engine->CallBuiltin("asset_get_index",{RValue("o_controlblackjack")});
         if(engine->CallBuiltin("instance_exists",{table}).ToBoolean()){
             if(eventName=="gml_Object_o_control_Draw_73"){
@@ -5208,7 +5254,7 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
         if(clientCheckpointStoreEnabled)pendingOpeningSave=*local;
     }
     lastGuestCommodityPrices.reset();
-    std::string headlines;
+    std::string headlines, directions;
     if(charts){
         const bool repaired=nativeCompanyChartMirror.BindEngineThread(engineThread)&&nativeCompanyChartMirror.Apply(*engine,local->controller,*charts,*projected);
         if(repaired&&!historical)lastGuestCommodityPrices=charts->prices;
@@ -5216,6 +5262,14 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
         // above. Only let the reader use fully mirrored results for that day.
         if(repaired&&charts->market&&charts->market->inputs&&charts->market->results){
             engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_reading_day"),RValue(std::floor(projected->nativeDate))});
+        }
+        // Personal price alerts aren't public journal entries. Hand off only
+        // the direction of the mirrored quotes, tied to this calendar day.
+        if(repaired&&charts->market&&charts->market->paper){
+            const auto& history=*charts->market->paper;
+            directions=std::to_string(static_cast<unsigned>(std::floor(frame->clock.nativeDateTime)))+"/";
+            for(size_t i=0;i<history.size()&&i<charts->world.companies.size();++i)
+                directions+=stonks::companycharts::QuoteDirection(charts->world.companies[i],history[i]);
         }
         // Keep the Meow handoff numeric and day-scoped, including an empty
         // host day. Missing/legacy feeds leave native personal notices alone.
@@ -5252,6 +5306,7 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
     if(nativeClientDay.enabled&&nativeClientDay.returned&&nativeClientDay.targetDate==frame->clock.nativeDate){
         nativeClientDay.attempted=false;nativeClientDay.returned=false;
     }
+    engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_quote_directions"),RValue(directions)});
     engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_market_feed"),RValue(headlines)});
     // A replay can settle multiple days before Meow's next ordinary frame.
     // Reconcile each day before advancing or writing a monthly checkpoint.

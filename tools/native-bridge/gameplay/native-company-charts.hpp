@@ -172,14 +172,35 @@ struct Headline {
 };
 enum class Topic { Local, Company, Sector, Yen, Split };
 constexpr Topic PublicTopic(unsigned id){
-    if(id==143||id==144||id==146||(id>=227&&id<=236))return Topic::Company;
+    if(id==88||id==143||id==144||id==146||(id>=227&&id<=236))return Topic::Company;
     if(id>=1310&&id<=1332)return Topic::Sector;
     if(id>=4158&&id<=4163)return Topic::Split;
     if(id>=3984&&id<=3989)return Topic::Yen;
     return Topic::Local;
 }
 constexpr unsigned HeadlineTitle(unsigned id){
-    return id==143?142:id==144?87:id==146?145:76;
+    return id==143?142:(id==88||id==144)?87:id==146?145:76;
+}
+// Only match a directional claim against the shared per-share quote and
+// the last comparable close for this issuer. A news story never moves a price.
+inline char QuoteDirection(const clientworld::Company& issuer,const PaperPrices& history){
+    if(!issuer.issued||issuer.liquidation==1||issuer.capitalization<=0)return '?';
+    for(unsigned age=1;age<history.prices.size();++age){
+        const double previous=history.prices[age];
+        if(previous<=0)continue;
+        const double delta=std::round(issuer.capitalization/static_cast<double>(issuer.issued))-std::round(previous);
+        return delta>0?'+':delta<0?'-':'=';
+    }
+    return '?';
+}
+inline bool PriceSupportsHeadline(unsigned id,const clientworld::Company& issuer,const PaperPrices& history){
+    const char direction=QuoteDirection(issuer,history);
+    switch(id){
+    case 88: return direction=='+'||direction=='-';
+    case 143: case 231: return direction=='+';
+    case 144: case 146: case 229: case 232: case 236: return direction=='-';
+    default: return true;
+    }
 }
 struct MarketFeed {
     static constexpr unsigned Limit=16;

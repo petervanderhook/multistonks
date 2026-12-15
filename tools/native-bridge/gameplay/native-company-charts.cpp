@@ -156,7 +156,7 @@ RValue& ReportAt(YYTKInterface& e,RValue& list,unsigned index){
 }
 // The paper also contains personal outcomes. Inspect only today's typed
 // market rows. Never serialize a native struct, free text or variable map.
-MarketFeed ReadHeadlines(YYTKInterface& e,const clientworld::Snapshot& world)noexcept{try{
+MarketFeed ReadHeadlines(YYTKInterface& e,const clientworld::Snapshot& world,const std::vector<PaperPrices>& closes)noexcept{try{
  const auto paper=Global(e,"newspaper");
  auto journal=ReportField(e,paper,"journal");
  std::size_t size=0;
@@ -187,7 +187,8 @@ MarketFeed ReadHeadlines(YYTKInterface& e,const clientworld::Snapshot& world)noe
     if(!split||split->id!=id)continue;
     factor=split->factor;
    }
-   const auto name=ReportField(e,ReportField(e,row,"v"),factor?"companyname":"companynm");
+   if(!PriceSupportsHeadline(id,issuer,closes[subject]))continue;
+   const auto name=ReportField(e,ReportField(e,row,"v"),factor?"companyname":id==88?"scandal":"companynm");
    if(!issuer.generation||issuer.name.empty()||name.m_Kind!=VALUE_STRING||name.ToString()!=issuer.name)continue;
   }else{
    if(company!=-1)continue;
@@ -302,7 +303,6 @@ std::optional<Frame> Read(YYTKInterface& e,DWORD engineThread,std::int64_t contr
  m.divisor=Number(Global(e,"mikkei_divisor"));
  stage="index_history";
  auto& levels=m.dailyIndex.emplace();
- m.news=ReadHeadlines(e,world);
  auto& paper=m.paper.emplace(count);
  VisitIndexWeek(e,world.clock.nativeDateTime,[&](const RValue& entry,unsigned age,const RValue& level){
   levels[age]=Number(level);
@@ -310,6 +310,7 @@ std::optional<Frame> Read(YYTKInterface& e,DWORD engineThread,std::int64_t contr
    paper[slot].prices[age]=price;
   });
  });
+ m.news=ReadHeadlines(e,world,paper);
  auto& inputs=m.inputs.emplace();
  VisitMarketColumns(inputs,[&](const char* name,auto& values){
   stage=name;
