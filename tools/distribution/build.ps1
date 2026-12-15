@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Version='friend-test-dev',
     [switch]$Release,
-    [switch]$LauncherOnly
+    [switch]$LauncherOnly,
+    [switch]$SaveExporterOnly
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -14,9 +15,11 @@ if($Version -notmatch '^[a-zA-Z0-9.-]{1,64}$'){throw 'Invalid package version.'}
 $compiler=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if(!(Test-Path -LiteralPath $compiler)){throw 'The Windows x64 .NET Framework C# compiler is missing.'}
 New-Item -ItemType Directory -Path $output | Out-Null
-& $compiler /nologo /target:winexe "/win32icon:$(Join-Path $PSScriptRoot 'Multistonks.ico')" /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs')
+$launcher = if ($SaveExporterOnly) {'MultiStonks-Save-Export.exe'} else {'Multistonks.exe'}
+$entry = if ($SaveExporterOnly) {'Multistonks.SaveExporter'} else {'Multistonks.App'}
+& $compiler /nologo /target:winexe "/main:$entry" "/win32icon:$(Join-Path $PSScriptRoot 'Multistonks.ico')" /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output $launcher)" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs') (Join-Path $PSScriptRoot 'SaveExport.cs')
 if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed.'}
-if($LauncherOnly){Get-Item -LiteralPath (Join-Path $output 'Multistonks.exe');return}
+if($LauncherOnly -or $SaveExporterOnly){Get-Item -LiteralPath (Join-Path $output $launcher);return}
 $inputs=[ordered]@{
     'StonksMultiplayer.dll'=Join-Path $native 'StonksMultiplayer.dll'
     'stonks_multiplayer.meow'=Join-Path $repo 'mods\stonks_multiplayer.meow'

@@ -1,5 +1,5 @@
 // Windows-only installer/launcher. Game assets are copied from the user's own
-// supported installation. This program never reads invites or game save bodies.
+// supported installation. Save export copies opaque files only on request.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -539,14 +539,15 @@ public static partial class App {
     Controls.Add(new Label {Text="Multiplayer profile",Left=18,Top=108,Width=395,Height=22});
     worlds.SetBounds(18,134,395,28); Controls.Add(worlds); RefreshWorlds();
     ButtonAt("New profile…",426,130,164,()=>PromptProfile());
-    AcceptButton=ButtonAt("Launch",18,182,395,()=>{
+    AcceptButton=ButtonAt("Launch",18,182,211,()=>{
      if(worlds.Items.Count==0&&!PromptProfile())return;
-     var selected=State(root).worlds[worlds.SelectedIndex];
+     var selected=SelectedProfileId();
      Hide();
-     Task.Run(()=>{try{Launch(root,selected.id,pid=>{});}
+     Task.Run(()=>{try{Launch(root,selected,pid=>{});}
       catch(Exception error){BeginInvoke((Action)(()=>MessageBox.Show(this,error.Message,"Multistonks")));}
       finally{BeginInvoke((Action)(()=>{Show();RefreshWorlds();}));}});
     });
+    ButtonAt("Export save…",241,182,172,()=>ShowSaveExport(this,root,SelectedProfileId()));
     ButtonAt("Uninstall",426,182,164,ConfirmUninstall);
    }
    status.Text="Private friend-test build • multiplayer save data stays on this PC"; status.SetBounds(18,320,575,24); Controls.Add(status);
@@ -568,8 +569,11 @@ public static partial class App {
    string name=value.Trim();
    return name.Length>0&&name.Length<=24&&!name.Any(Char.IsControl)&&!name.Contains("|")&&Encoding.UTF8.GetByteCount(name)<=64;
   }
+  string[] profileIds=new string[0];
+  string SelectedProfileId(){return worlds.SelectedIndex<0?null:profileIds[worlds.SelectedIndex];}
   void RefreshWorlds() {
    var state=State(root);
+   profileIds=state.worlds.Select(w=>w.id).ToArray();
    worlds.Items.Clear();
    foreach(var world in state.worlds)worlds.Items.Add(String.IsNullOrEmpty(world.game)?world.name:world.name+" ("+world.game+")");
    if(worlds.Items.Count==0)return;

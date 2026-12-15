@@ -12,6 +12,12 @@ Requires the .NET Framework 4 C# compiler included with Windows.
 ./tools/distribution/build.ps1 -LauncherOnly -OutputDirectory tools/native-bridge/build/launcher
 ```
 
+To export a profile before updating, build the standalone Windows tool.
+
+```powershell
+./tools/distribution/build.ps1 -SaveExporterOnly -OutputDirectory tools/native-bridge/build/save-export
+```
+
 ## Full installer
 
 Requires Visual Studio 2022 Build Tools with **Desktop development with C++**, the Windows SDK and CMake. Place the dependencies ZIP in the repository root.
