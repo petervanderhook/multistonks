@@ -99,6 +99,7 @@ struct NativeClientRejoin::Impl {
  std::unique_ptr<clientcheckpointload::NativeClientCheckpointLoad> loaded;
  std::optional<clientcheckpointload::Result> postWarmup;
  std::optional<clientwallet::ResumeEpoch> resumedEpoch;
+ std::vector<custody::SplitReceipt> pendingTransfers;
  std::vector<ownerrelease::Record> ownerReleases;
  std::optional<ownerrelease::Record> releasing;
  std::optional<ownerrelease::Reduction> reduction;
@@ -388,7 +389,24 @@ struct NativeClientRejoin::Impl {
   input.sourcePrivateFingerprint=checkpoint->observation.privateReadback.fingerprint;
   input.loadedPrivateFingerprint=handoff.observed->fingerprint;input.current={owner->authority,*local,*controller,true,true,false,false};
   auto status=proof.beforePendingAcceptance?*proof.beforePendingAcceptance:*proof.currentStatus;
-  if(status.hasSplits){
+  pendingTransfers.clear();
+  if(proof.checkpointBeforeTransfer){
+   At("interrupted_transfer_at_native_save");
+   Need(!acceptedReplay&&status.hasSplits&&!status.splits.empty());
+   const auto& all=proof.currentStatus->splits;
+   // Older checkpoints can predate the transfer, even on the same day.
+   // A later save must never reacquire shares sold after that trade.
+   Need(savedHostDay>0&&savedHostDay<=all.back().day
+        &&UInt(Global("stonks_mp_asset_revision"))<all.back().worldRevision);
+   Need(clientcustody::UndoLastTransfer(status));
+   pendingTransfers.assign(all.begin()+status.splits.size(),all.end());
+   for(const auto& leg:pendingTransfers){
+    Need(std::any_of(proof.market.begin(),proof.market.end(),[&](const auto& m){
+     return m.slot==leg.swapSlot&&m.issuer==leg.issuer&&m.generation==leg.generation;
+    }));
+   }
+  }
+  if(status.hasSplits||proof.checkpointBeforeTransfer){
    At("split_history_at_native_save");
    const auto date=savedHostDay;
    Need(checkpointHistory&&date>0&&date<=4000000);
@@ -638,6 +656,10 @@ void NativeClientRejoin::AfterWarmupAlarm1(CInstance* self,CCode* code)noexcept{
 std::optional<clientwallet::ResumeEpoch> NativeClientRejoin::WalletEpoch(const clientcharacter::LocalCharacter& actual)const{
  const auto current=Current();if(!current||!impl_->resumedEpoch||!clientwallet::SameCharacter(*current,actual)||!clientwallet::SameCharacter(actual,impl_->resumedEpoch->Data().character))return {};
  return impl_->resumedEpoch;
+}
+std::vector<custody::SplitReceipt> NativeClientRejoin::PendingTransfers(const clientcharacter::LocalCharacter& actual)const{
+ if(!WalletEpoch(actual))return {};
+ return impl_->pendingTransfers;
 }
 Phase NativeClientRejoin::CurrentPhase()const noexcept{return impl_->phase;}const char* NativeClientRejoin::Stage()const noexcept{return impl_->stage;}
 std::optional<clientcharacter::LocalCharacter> NativeClientRejoin::RepairCharacterForSave()const{try{return impl_->RepairActual();}catch(...){return {};}}

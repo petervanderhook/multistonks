@@ -125,7 +125,17 @@ Code Coordinator::Tick(std::uint64_t now)noexcept{auto& s=*state_;if(s.result.ph
    const auto& fields=s.history->privateReadback.fields;
    const auto held=std::find_if(fields.begin(),fields.end(),[](const auto& f){return f.name=="company_ac"&&f.array;});
    Need(held!=fields.end()&&held->values.size()>=custody::MaxIssuers,Code::InvalidCheckpoint);
-   while(clientcustody::UndoLastSplit(prior)){
+   // A committed transfer may outrun the local save. Do this comparison
+   // before proposing a release of an incoming share as a native sale.
+   if(!s.pendingAcceptance&&clientcustody::UndoLastTransfer(prior)){
+    const auto exact=clientreconcile::CompareHistory(*s.ancestry,s.result.authenticatedSource,s.files,
+        s.result.recoveredReceipts,prior,s.result.market,s.result.recoveredClosures,s.result.recoveredOwnerReleases);
+    if(exact.code==clientreconcile::Code::Matched){
+     comparison=exact;s.result.checkpointBeforeTransfer=true;
+    }
+    prior=comparisonStatus;
+   }
+   while(!s.result.checkpointBeforeTransfer&&clientcustody::UndoLastSplit(prior)){
     bool same=true;
     for(const auto& p:prior.positions){
      const auto issuer=std::find_if(s.result.market.begin(),s.result.market.end(),[&](const auto& m){return m.issuer==p.issuer&&m.generation==p.generation;});

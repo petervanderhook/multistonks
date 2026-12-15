@@ -37,6 +37,7 @@ struct Result {
  // Explicit comparison-only pretrade view. currentStatus remains the REAL
  // authenticated custody; neither this view nor Matched releases a character.
  std::optional<clientcustody::Status> beforePendingAcceptance;
+ bool checkpointBeforeTransfer=false;
  std::optional<custody::Receipt> recoveredPendingAcceptance;
  std::vector<clientreconcile::MarketIssuer> market;
  std::vector<clientwallet::CoveredJournal> journalInventory;

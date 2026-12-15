@@ -600,7 +600,7 @@ std::optional<std::vector<SwapAssetRecord>> Store::SwapAssetHistory(const Key& w
   auto& d=*impl_;ReadTransaction tx(d.api,d.db);
   const auto w=d.WorldRow();if(!w||w->world!=world)return {};
   Statement rows(d.api,d.db,"SELECT world_revision,terms,assets,a FROM player_trades WHERE "
-     "((a=?1 AND inc_a=?2) OR (b=?1 AND inc_b=?2)) AND world_revision>?3 AND assets IS NOT NULL "
+     "((a=?1 AND inc_a=?2) OR (b=?1 AND inc_b=?2)) AND world_revision>?3 "
      "ORDER BY world_revision LIMIT 10");
   rows.K(1,player);rows.N(2,incarnation);rows.N(3,after);
   std::vector<SwapAssetRecord> result;
@@ -608,7 +608,7 @@ std::optional<std::vector<SwapAssetRecord>> Store::SwapAssetHistory(const Key& w
    const auto terms=ParseSwapRows(rows.B(1,1024));
    Need(!terms.empty());
    const bool invert=rows.K<16>(3)!=player;
-   result.push_back({rows.N(0),SwapRows(terms,invert),rows.B(2,8192),invert});
+   result.push_back({rows.N(0),SwapRows(terms,invert),terms.back().slot>=SwapCar?rows.B(2,8192):std::string{},invert});
   }
   tx.Commit();return result;
  }catch(...){return {};}
@@ -633,7 +633,7 @@ Code Store::SwapShares(const Key& world,const SwapParty& a,const SwapParty& b,
    return owner&&!owner->retired&&owner->incarnation==party.incarnation&&owner->revision==party.revision&&party.revision<=Max-legs.size();
   };
   if(!current(left,a)||!current(right,b))return Code::Stale;
-  if(mixed){
+  if(Nonzero(tradeId)){
    Statement prior(d.api,d.db,"SELECT 1 FROM player_trades WHERE id=?1");
    prior.K(1,tradeId);if(prior.Next())return Code::Conflict;
    Statement put(d.api,d.db,"INSERT INTO player_trades VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)");

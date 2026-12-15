@@ -5735,6 +5735,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
                                 return nativeClientTrades->InterruptedSaveOwner(*latestAuthenticatedGuestWorldSource);
                             return local;
                         };
+                        trades.pendingTransfers=[](const auto& character){return nativeClientRejoin->PendingTransfers(character);};
                         trades.resumedEpoch=[](const auto& character){return nativeClientRejoin?nativeClientRejoin->WalletEpoch(character):std::nullopt;};
                         trades.currentWorld=[]{
                             auto current=lastGuestWorldSnapshot;

@@ -131,6 +131,7 @@ public:
  bool BeforeWarmupAlarm1(YYTK::CInstance*,YYTK::CCode*)noexcept;
  void AfterWarmupAlarm1(YYTK::CInstance*,YYTK::CCode*)noexcept;
  std::optional<clientcharacter::LocalCharacter> Current()const;
+ std::vector<custody::SplitReceipt> PendingTransfers(const clientcharacter::LocalCharacter&)const;
  std::optional<clientwallet::ResumeEpoch> WalletEpoch(const clientcharacter::LocalCharacter&)const;
  // Save-provider access only. These never expose Current/Ready or allow a
  // personal day during repair, and accept no peer-supplied context or paths.

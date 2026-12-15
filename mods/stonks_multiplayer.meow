@@ -10292,16 +10292,6 @@ multiplayer = {
     return state
   },
   load_data: fun (state) {
-    variable_global_set("stonks_mp_swap_net", 0)
-    variable_global_set("stonks_mp_asset_revision", 0)
-    if (is_struct(state) and variable_struct_exists(state, "swap_net") and is_real(state.swap_net)
-        and abs(state.swap_net) <= 9007199254740991 and floor(state.swap_net) == state.swap_net) {
-      global.stonks_mp_swap_net = state.swap_net
-    }
-    if (is_struct(state) and variable_struct_exists(state, "asset_revision")
-        and mp_guest_integer(state.asset_revision, 0) and state.asset_revision <= 9007199254740991) {
-      global.stonks_mp_asset_revision = state.asset_revision
-    }
     variable_global_set("stonks_mp_saved_short_generations", undefined)
     if (is_struct(state) and variable_struct_exists(state, "short_generations")) {
       let saved = state.short_generations
@@ -10331,6 +10321,16 @@ multiplayer = {
     variable_global_set("stonks_mp_property_restore_shape", shape)
     if (is_undefined(state)) {
       state = mp_native_saved_mod_state()
+    }
+    variable_global_set("stonks_mp_swap_net", 0)
+    variable_global_set("stonks_mp_asset_revision", 0)
+    if (is_struct(state) and variable_struct_exists(state, "swap_net") and is_real(state.swap_net)
+        and abs(state.swap_net) <= 9007199254740991 and floor(state.swap_net) == state.swap_net) {
+      global.stonks_mp_swap_net = state.swap_net
+    }
+    if (is_struct(state) and variable_struct_exists(state, "asset_revision")
+        and mp_guest_integer(state.asset_revision, 0) and state.asset_revision <= 9007199254740991) {
+      global.stonks_mp_asset_revision = state.asset_revision
     }
     variable_global_set("stonks_mp_shop_receipt", "")
     if (is_struct(state) and variable_struct_exists(state, "shop_receipt")) {

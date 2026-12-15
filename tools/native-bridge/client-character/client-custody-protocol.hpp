@@ -30,6 +30,36 @@ inline bool UndoLastSplit(Status& status) noexcept {
     }
     return false;
 }
+// Compare a detached copy with the checkpoint immediately before one
+// atomic player trade. Never rewind just one leg or cross a later action.
+inline bool UndoLastTransfer(Status& status) {
+    if(status.splits.empty()||!status.splits.back().Swap())return false;
+    const auto world=status.splits.back().worldRevision;
+    const auto day=status.splits.back().day;
+    auto prior=status;
+    bool seen[custody::MaxIssuers]{};
+    while(!prior.splits.empty()&&prior.splits.back().worldRevision==world){
+        const auto& r=prior.splits.back();
+        if(!r.Valid()||!r.Swap()||r.day!=day||seen[r.swapSlot]
+           ||r.playerRevision!=prior.revisions.playerRevision)return false;
+        seen[r.swapSlot]=true;
+        auto it=prior.positions.begin();
+        while(it!=prior.positions.end()&&it->issuer!=r.issuer)++it;
+        if(!r.after){
+            if(it!=prior.positions.end()||prior.positions.size()>=custody::MaxIssuers)return false;
+            prior.positions.push_back({r.issuer,r.generation,r.before});
+        }else{
+            if(it==prior.positions.end()||it->generation!=r.generation||it->quantity!=r.after)return false;
+            if(!r.before)prior.positions.erase(it);
+            else it->quantity=r.before;
+        }
+        --prior.revisions.playerRevision;
+        prior.splits.pop_back();
+    }
+    prior.hasSplits=!prior.splits.empty();
+    status=std::move(prior);
+    return true;
+}
 struct SplitReply {custody::SplitReceipt receipt;bool more=false;};
 std::string SplitRequest(std::uint64_t incarnation,std::uint64_t after,std::uint64_t through);
 std::optional<SplitReply> ReadSplit(std::string_view,const Status&,std::uint64_t after)noexcept;

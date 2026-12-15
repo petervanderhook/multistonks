@@ -2,6 +2,7 @@
     // replayed one revision at a time. Both watermarks travel with the native
     // character, so reconnecting does not grant another copy of a transfer.
     struct SwapCell {const char* name;unsigned slot;double before,after;};
+    std::vector<custody::SplitReceipt> pendingTransfers;
     struct SwapClient {
         std::uint64_t request=0,next=0,peer=0;
         std::optional<game::NativeActionResult> response;
@@ -101,6 +102,22 @@
         ClosureNeed(value>=0&&std::floor(value)==value);
         return static_cast<std::uint64_t>(value);
     }
+    // car is global, but koef_car belongs to this player's o_control.
+    // Check the instance before telling the other side we're ready to commit.
+    std::optional<RValue> LastCarController(const std::vector<AssetEdit>& edits){
+        for(const auto& e:edits)if(!e.art){
+            ClosureNumber(ReadGlobal("car"));
+            if(!e.after.empty())continue;
+            const auto type=engine->CallBuiltin("asset_get_index",{RValue("o_control")});
+            ClosureNeed(character&&ClosureNumber(engine->CallBuiltin("instance_number",{type}))==1);
+            const auto control=engine->CallBuiltin("instance_find",{type,RValue(0.0)});
+            const auto id=engine->CallBuiltin("variable_instance_get",{control,RValue("id")});
+            ClosureNeed((Numeric(id)||id.m_Kind==VALUE_REF)&&id.ToInt64()==character->controller);
+            ClosureNumber(engine->CallBuiltin("variable_instance_get",{control,RValue("koef_car")}));
+            return control;
+        }
+        return {};
+    }
     bool PrepareSwap(std::string& held){
         const auto frame=CurrentUiWorld();
         if(!frame||!observedAllocation||NativeHoldings()!=*observedAllocation)return false;
@@ -108,10 +125,16 @@
         if(legs.empty())return false;
         const auto assets=ParseTradeAssets(swap.assets,legs,!legs.back().give);
         if(!assets)return false;
-        try{AssetChanges(*assets,!legs.back().give);}catch(...){return false;}
+        try{LastCarController(AssetChanges(*assets,!legs.back().give));}catch(...){return false;}
+        return PlanSwapShares(legs,*observedAllocation,held,false);
+    }
+    bool PlanSwapShares(const std::vector<custody::SwapLeg>& legs,const std::array<std::uint64_t,30>& holdings,
+                        std::string& held,bool restoring){
+        const auto frame=CurrentUiWorld();
+        ClosureNeed(frame.has_value());
         double basis=0,received=0,required=0;
         swap.writes.clear();
-        if(legs.front().Stock()&&(TradingBan().value_or(true)||WorkUnavailable(*frame).value_or(true)))return false;
+        if(!restoring&&legs.front().Stock()&&(TradingBan().value_or(true)||WorkUnavailable(*frame).value_or(true)))return false;
         for(const auto& l:legs){
             if(!l.Stock()){
                 if(l.give&&(l.slot==custody::SwapCash||l.slot==custody::SwapMonthly))
@@ -121,7 +144,7 @@
             if(l.slot>=frame->companies.size()||frame->companies[l.slot].generation!=l.generation
                ||frame->companies[l.slot].liquidation==1
                ||ClosureNumber(ClosureCell("stonks_mp_native_company_generations",l.slot))!=l.generation)return false;
-            const auto n=(*observedAllocation)[l.slot];
+            const auto n=holdings[l.slot];
             if(!held.empty())held+=',';
             held+=std::to_string(n);
             if(l.give){
@@ -129,11 +152,11 @@
                 basis+=ClosureNumber(ClosureCell("company_ac_average",l.slot))*l.quantity;
             }else received+=static_cast<double>(l.quantity);
         }
-        if(required&&ClosureNumber(ReadGlobal("money"))<required)return false;
+        if(!restoring&&required&&ClosureNumber(ReadGlobal("money"))<required)return false;
         basis+=required;
         if(!(basis>=0&&basis<=custody::Max))return false;
         for(const auto& l:legs)if(l.Stock()){
-            const auto count=static_cast<double>((*observedAllocation)[l.slot]);
+            const auto count=static_cast<double>(holdings[l.slot]);
             const auto q=static_cast<double>(l.quantity);
             const auto after=l.give?count-q:count+q;
             const auto price=ClosureNumber(ClosureCell("company_ac_average",l.slot));
@@ -164,6 +187,7 @@
         const auto revision=aj::Integer(data,"revision").value_or(0);
         const auto saved=AssetRevision();
         const bool apply=revision>saved;
+        if(!pendingTransfers.empty()&&!apply)return;
         if(!apply&&!*delta)return;
         std::vector<AssetEdit> edits;
         if(apply){
@@ -172,6 +196,25 @@
             ClosureNeed(rows&&payload);
             const auto legs=custody::ParseSwapRows(*rows);
             ClosureNeed(!legs.empty());
+            if(!pendingTransfers.empty()){
+                // A transfer committed between this checkpoint and the crash.
+                // The independent custody receipts must match every stock leg
+                // and the loaded cells before replaying cash, stock and assets.
+                ClosureNeed(revision==pendingTransfers.front().worldRevision);
+                const auto holdings=NativeHoldings();
+                std::size_t i=0;
+                for(const auto& leg:legs)if(leg.Stock()){
+                    ClosureNeed(i<pendingTransfers.size());
+                    const auto& r=pendingTransfers[i++];
+                    ClosureNeed(r.Valid()&&r.Swap()&&r.swapSlot==leg.slot&&r.generation==leg.generation
+                        &&r.worldRevision==revision&&holdings[leg.slot]==r.before
+                        &&(r.before>r.after)==leg.give
+                        &&(leg.give?r.before-r.after:r.after-r.before)==leg.quantity);
+                }
+                std::string unused;
+                ClosureNeed(i==pendingTransfers.size()&&PlanSwapShares(legs,holdings,unused,true));
+                live=true;
+            }
             const bool receive=!legs.back().give;
             const auto assets=ParseTradeAssets(*payload,legs,receive);
             ClosureNeed(assets.has_value());
@@ -191,27 +234,32 @@
             stage("money",ClosureNumber(ReadGlobal("money"))+*delta);
             stage("stonks_mp_swap_net",double(balance));
         }
+        const auto control=LastCarController(edits);
+        const auto carFactor=[&]{return ClosureNumber(engine->CallBuiltin("variable_instance_get",{*control,RValue("koef_car")}));};
+        const auto setCarFactor=[&](double n){engine->CallBuiltin("variable_instance_set",{*control,RValue("koef_car"),RValue(n)});};
+        const double oldFactor=control?carFactor():0.0;
         for(const auto& e:edits)if(!e.art){
-            if(e.after.empty()){
-                stage("car",0);stage("koef_car",0);
-            }else if(e.before.empty())stage("car",1);
+            if(e.after.empty())stage("car",0);
+            else if(e.before.empty())stage("car",1);
         }
         if(apply)stage("stonks_mp_asset_revision",double(revision));
         try{
             if(shares)for(const auto& w:swap.writes)ClosureSet(w.name,w.slot,RValue(w.after));
             if(shares)for(const auto& w:swap.writes)ClosureNeed(ClosureNumber(ClosureCell(w.name,w.slot))==w.after);
             for(const auto& e:edits)SetAssetList(e.art,e.after);
+            if(control){setCarFactor(0);ClosureNeed(carFactor()==0);}
             for(const auto& c:changes){
                 Global(c.name,RValue(c.after));
                 ClosureNeed(ClosureNumber(ReadGlobal(c.name))==c.after);
             }
         }catch(...){
+            if(control)setCarFactor(oldFactor);
             for(const auto& c:changes)Global(c.name,RValue(c.before));
             if(shares)for(const auto& w:swap.writes)ClosureSet(w.name,w.slot,RValue(w.before));
             for(const auto& e:edits)SetAssetList(e.art,e.before);
             throw;
         }
-        if(shares)observedAllocation.reset();
+        if(shares){observedAllocation.reset();pendingTransfers.clear();}
         tradeCheckpoint.reset();Set(Phase::Checkpoint);
         Status(committed?"Trade completed.":apply?"Trade restored.":"Trade payment settled.",true);
     }
@@ -337,7 +385,7 @@
         }
         std::string op="poll",held;
         const auto command=ReadGlobal("stonks_mp_swap_request");
-        const bool ui=!swap.locked&&!swap.applied&&swap.state!="confirm"&&command.m_Kind==VALUE_STRING&&!command.ToString().empty();
+        const bool ui=pendingTransfers.empty()&&!swap.locked&&!swap.applied&&swap.state!="confirm"&&command.m_Kind==VALUE_STRING&&!command.ToString().empty();
         if(ui){
             const auto data=aj::Parse(command.ToString());
             const auto choice=data?aj::String(*data,"op"):nullptr;

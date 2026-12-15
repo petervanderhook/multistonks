@@ -20,6 +20,7 @@
 #include <limits>
 #include <bit>
 #include <set>
+#include <source_location>
 #include "../day-transition/native-guest-company-delete.hpp"
 
 namespace stonks::clienttrades {
@@ -193,7 +194,13 @@ struct NativeClientTrades::Impl {
     void LogClosureFailure(){if(callbacks.log)callbacks.log(std::string("native_company_closure failed=1 replay_forbidden=1 stage=")+closureStage
         +" mutation_started="+std::to_string(closureMutationStarted)+" shares_returned="+std::to_string(closureSharesReturned)+" delete_returned="+std::to_string(closureDeleteReturned));}
     static std::string KeyHex(const auto& key){constexpr char h[]="0123456789abcdef";std::string out;for(auto b:key){out+=h[b>>4];out+=h[b&15];}return out;}
-    void ClosureNeed(bool yes){if(!yes)throw 1;}
+    void ClosureNeed(bool yes,std::source_location site=std::source_location::current()){
+        if(yes)return;
+        if(callbacks.log&&(swap.locked||!pendingTransfers.empty()))
+            callbacks.log(std::string("native_trade guard_failed=1 stage=")
+                +(pendingTransfers.empty()?"commit":"replay")+" line="+std::to_string(site.line()));
+        throw 1;
+    }
     bool ClosureBusy()const noexcept{return closing.has_value()||closureFault;}
     bool WalletQuiet()const noexcept{return !swap.locked&&phase==Phase::Idle&&!order&&!quote&&!receipt&&!pendingRequest&&!wallet->BlocksNativeTrading()&&wallet->CanShutdown();}
     bool TradeQuiet()const noexcept{return WalletQuiet()&&!AllocationBusy();}
@@ -790,10 +797,21 @@ struct NativeClientTrades::Impl {
             Global("stonks_mp_share_incarnation",RValue(static_cast<double>(character->affinity.incarnation)));
             const auto epoch=callbacks.resumedEpoch?callbacks.resumedEpoch(*character):std::nullopt;
             if(!(epoch?wallet->BindResumed(t,*character,*epoch):wallet->Bind(t,*character))){Recovery();return;}Set(Phase::Register);
+            if(epoch&&callbacks.pendingTransfers)pendingTransfers=callbacks.pendingTransfers(*character);
         }else if(current->affinity!=character->affinity||current->controller!=character->controller){if(wallet->BlocksNativeTrading())Recovery();return;}
         ObservePersonalShares("outer_tick");
-        try{TickAllocation();}catch(...){allocationFault=true;Status("Stock synchronization needs recovery. Rejoin this world.",true);if(callbacks.log)callbacks.log(std::string("native_live_allocation_release failed=1 stage=")+(allocation?AllocationName(allocation->stage):"unprepared")+" native_financial_writes=0");}
-        try{TickSwap();}catch(...){if(swap.locked){allocationFault=true;Recovery();}else {swap.next=GetTickCount64()+3000;RejectSwap();}}
+        try{if(pendingTransfers.empty())TickAllocation();}catch(...){allocationFault=true;Status("Stock synchronization needs recovery. Rejoin this world.",true);if(callbacks.log)callbacks.log(std::string("native_live_allocation_release failed=1 stage=")+(allocation?AllocationName(allocation->stage):"unprepared")+" native_financial_writes=0");}
+        // A restored checkpoint can precede the transfer by many days.
+        // Keep the old inventory through earlier settlements, including rent
+        // and monthly car expenses. Use the replayed frame, not the live host.
+        try{
+            if(pendingTransfers.empty())TickSwap();
+            else if(const auto frame=callbacks.currentWorld();frame&&
+                    std::floor(frame->clock.nativeDate)>=pendingTransfers.front().day)TickSwap();
+        }catch(...){
+            if(swap.locked||!pendingTransfers.empty()){allocationFault=true;Recovery();}
+            else {swap.next=GetTickCount64()+3000;RejectSwap();}
+        }
         AdvanceBasket();
         InputUi();
         if(!swap.locked)PollNewsOffer();
@@ -968,7 +986,7 @@ bool NativeClientTrades::HandleStock(CodeEvent& event,DWORD thread,const char* n
 }
 bool NativeClientTrades::PrepareCompanyClosures(const clientworld::Snapshot& frame)noexcept{try{return impl_->PrepareClosures(frame);}catch(...){impl_->closureFault=true;return false;}}
 void NativeClientTrades::RunCompanyClosures(CInstance* actual,DWORD thread)noexcept{try{impl_->ApplyClosure(actual,thread);}catch(...){impl_->closureFault=true;try{impl_->Status("Company settlement needs recovery.",true);impl_->LogClosureFailure();}catch(...){}}}
-bool NativeClientTrades::PortfolioReserved()const noexcept{return impl_->swap.locked||impl_->phase==Phase::Checkpoint||impl_->order.has_value()||impl_->wallet->BlocksNativeTrading()||impl_->ClosureBusy()||impl_->AllocationBusy();}
+bool NativeClientTrades::PortfolioReserved()const noexcept{return !impl_->pendingTransfers.empty()||impl_->swap.locked||impl_->phase==Phase::Checkpoint||impl_->order.has_value()||impl_->wallet->BlocksNativeTrading()||impl_->ClosureBusy()||impl_->AllocationBusy();}
 bool NativeClientTrades::PersonalDayReserved()const noexcept{const auto& s=*impl_;
     return s.swap.locked||s.phase==Phase::Checkpoint||s.order.has_value()||s.wallet->BlocksNativeTrading()||s.ClosureBusy()||s.allocationFault
         ||(s.allocation&&s.allocation->record.has_value());
@@ -976,7 +994,7 @@ bool NativeClientTrades::PersonalDayReserved()const noexcept{const auto& s=*impl
 bool NativeClientTrades::QuiescentForRetirement()const noexcept{const auto& s=*impl_;
     // A failed title restore never binds a wallet or enters Idle.
     const bool inactive=s.phase==Phase::Idle||(s.phase==Phase::WaitingCharacter&&!s.character);
-    return s.thread&&GetCurrentThreadId()==s.thread&&inactive&&!s.swap.locked&&!s.swap.request&&!s.basket&&!s.order&&!s.quote&&!s.receipt&&!s.pendingRequest
+    return s.thread&&GetCurrentThreadId()==s.thread&&inactive&&s.pendingTransfers.empty()&&!s.swap.locked&&!s.swap.request&&!s.basket&&!s.order&&!s.quote&&!s.receipt&&!s.pendingRequest
         &&!s.wallet->BlocksNativeTrading()&&s.wallet->CanShutdown()&&!s.ClosureBusy()&&!s.AllocationBusy();
 }
 bool NativeClientTrades::ResetAfterRetirement()noexcept{try{

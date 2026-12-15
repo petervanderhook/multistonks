@@ -12,6 +12,7 @@ struct Callbacks {
     std::function<std::optional<clientcharacter::LocalCharacter>()> currentCharacter;
     // Actual rejoin owner only: immutable Store-sealed epoch for this exact
     // loaded character. Missing proof retains the fresh Bind journal guard.
+    std::function<std::vector<custody::SplitReceipt>(const clientcharacter::LocalCharacter&)> pendingTransfers;
     std::function<std::optional<clientwallet::ResumeEpoch>(const clientcharacter::LocalCharacter&)> resumedEpoch;
     std::function<std::optional<clientworld::Snapshot>()> currentWorld;
     std::function<std::optional<gameplay::CommodityPrices>()> commodityPrices;
