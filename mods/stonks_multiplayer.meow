@@ -4179,34 +4179,60 @@ draw_reload_notice = fun (status) {
   draw_set_valign(vertical)
 }
 
+-- Some activities draw their counters before the playing piece is created,
+-- and bar Blackjack runs over RoomMain. Keep the HUD for the whole scene.
+activity_hud = fun () {
+  let room_name = ""
+  if (variable_global_exists("stonks_mp_native_room_name")) {
+    room_name = variable_global_get("stonks_mp_native_room_name")
+  }
+  if (room_name == "r_fishing0" or room_name == "r_fishing1"
+      or room_name == "r_fishing2" or room_name == "r_fishing3") {
+    return { inset: 25, pachinko: false }
+  }
+  if (room_name == "r_pachinko" or room_name == "r_pachinko_2" or room_name == "r_pachinko_3"
+      or room_name == "r_pachinko13" or room_name == "r_pachinko14"
+      or instance_number(asset_get_index("o_pachinko")) > 0) { return { inset: 23, pachinko: true } }
+  -- Keep Help, Go home and the score line away from the curved screen edge.
+  if (room_name == "r_golf" or room_name == "rm_poker_game"
+      or instance_number(asset_get_index("o_player_golf")) > 0
+      or instance_number(asset_get_index("obj_poker_control")) > 0 or instance_number(asset_get_index("obj_poker_table")) > 0) { return { inset: 25, pachinko: false } }
+  if (room_name == "R_skachki" or room_name == "r_blackjack"
+      or instance_number(asset_get_index("o_blackjack")) > 0 or instance_number(asset_get_index("o_controlblackjack")) > 0
+      or instance_number(asset_get_index("o_skachki")) > 0 or instance_number(asset_get_index("o_horse")) > 0) { return { inset: 19, pachinko: false } }
+  return undefined
+}
+
 -- Reserve the 13px status row plus clearance for controls drawn above
 -- the board. The native camera also maps pointer input to the resized view.
-activity_camera_update = fun (active) {
+activity_camera_update = fun (hud) {
   let saved = multiplayer.activity_camera
-  if (!active and is_undefined(saved)) { return }
-  let inset = 19
-  if (!is_undefined(saved)) { inset = saved.inset }
-  else if (instance_number(asset_get_index("o_pachinko")) > 0) { inset = 23 }
+  if (is_undefined(hud) and is_undefined(saved)) { return }
+  let inset = 0
+  if (!is_undefined(hud)) { inset = hud.inset }
   let camera = view_get_camera(0)
-  if (camera < 0) { return }
+  if (camera < 0) { multiplayer.activity_camera = undefined return }
   let y = camera_get_view_y(camera)
   let height = camera_get_view_height(camera)
   if (!is_undefined(saved)) {
     if (camera == saved.id) {
-      if (active and height == saved.height + inset and y == saved.y - inset) { return }
-      if (height == saved.height + inset) {
+      if (inset == saved.inset and height == saved.height + inset and y == saved.y - inset) {
+        saved.pachinko = hud.pachinko
+        return
+      }
+      if (height == saved.height + saved.inset) {
         height = saved.height
         camera_set_view_size(camera, camera_get_view_width(camera), height)
       }
-      if (y == saved.y - inset) {
+      if (y == saved.y - saved.inset) {
         y = saved.y
         camera_set_view_pos(camera, camera_get_view_x(camera), y)
       }
     }
     multiplayer.activity_camera = undefined
   }
-  if (active and height > 0) {
-    multiplayer.activity_camera = { id: camera, y: y, height: height, inset: inset }
+  if (inset > 0 and height > 0) {
+    multiplayer.activity_camera = { id: camera, y: y, height: height, inset: inset, pachinko: hud.pachinko }
     camera_set_view_size(camera, camera_get_view_width(camera), height + inset)
     camera_set_view_pos(camera, camera_get_view_x(camera), y - inset)
   }
@@ -4219,6 +4245,19 @@ draw_activity_status = fun (x, y, width, layout) {
   let day = "0" + string(date.day)
   let calendar = string(date.year) + "/" + string_copy(month, string_length(month) - 1, 2)
       + "/" + string_copy(day, string_length(day) - 1, 2)
+  -- mods_get_date().hour can stay at zero in activity rooms. The host
+  -- replicates the controller's day progress from 0 to 100 at rollover.
+  let control = instance_find(asset_get_index("o_control"), 0)
+  let minutes = 0
+  if (is_real(date.hour)) { minutes = date.hour * 60 }
+  if (instance_exists(control) and variable_instance_exists(control, "timer")) {
+    let progress = variable_instance_get(control, "timer")
+    if (is_real(progress)) { minutes = progress * 1440 / 100 }
+  }
+  minutes = clamp(floor(minutes), 0, 1439)
+  let hour = "0" + string(floor(minutes / 60))
+  let minute = "0" + string(minutes % 60)
+  calendar += "  " + string_copy(hour, string_length(hour) - 1, 2) + ":" + string_copy(minute, string_length(minute) - 1, 2)
   let cash = player_yen(round(global.money))
   let income = ""
   if (variable_global_exists("dohod") and is_real(global.dohod)) { income = "Income " + player_yen(round(global.dohod)) }
@@ -4262,8 +4301,8 @@ draw_news_ticker = fun (activity) {
   draw_set_alpha(1)
   let layout = news_ticker_geometry(camera_get_view_width(camera), string_height("Ag"))
   if (activity) {
-    -- The native ball count is in GUI space and ignores the board camera inset.
-    if (instance_number(asset_get_index("o_pachinko")) > 0) {
+    -- Only Pachinko needs space at the left for its native ball count.
+    if (multiplayer.activity_camera.pachinko) {
       layout.left = min(102, layout.right - 54)
       layout.text_left = layout.left + 2
     }
@@ -7395,6 +7434,7 @@ capture_host_speed_inputs = fun () {
 }
 
 reload_development_mod = fun () {
+  activity_camera_update(undefined)
   variable_global_set("stonks_mp_toolbar_command", 0)
   write_probe("dev reload started")
   let popup_index = instance_number(asset_get_index("o_window_q")) - 1
@@ -9100,13 +9140,9 @@ multiplayer = {
     }
     capture_host_speed_inputs()
     multiplayer.activity_out = !at_title and host_world_active() and activity_busy()
-    let board = multiplayer.activity_out and (instance_number(asset_get_index("o_pachinko")) > 0
-        or instance_number(asset_get_index("o_player_golf")) > 0
-        or instance_number(asset_get_index("o_blackjack")) > 0
-        or instance_number(asset_get_index("o_controlblackjack")) > 0
-        or instance_number(asset_get_index("obj_poker_control")) > 0
-        or instance_number(asset_get_index("obj_poker_table")) > 0)
-    activity_camera_update(board)
+    let hud = undefined
+    if (multiplayer.activity_out) { hud = activity_hud() }
+    activity_camera_update(hud)
     let notice_index = array_length(multiplayer.notices) - 1
     while (notice_index >= 0) {
       let item = multiplayer.notices[notice_index]

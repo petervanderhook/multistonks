@@ -80,7 +80,7 @@ struct NativeTopbar::Impl {
     Log log;DWORD thread=0;bool installed=false,owned=false,enabled=false,failed=false;
     bool protectionFailure=false;unsigned depth=0;CInstance* self=nullptr;double width=0;
     std::uint64_t shifted=0;void* source=nullptr;
-    std::array<void*,2> callers{};std::array<Patch,4> patches{};
+    std::array<void*,3> callers{};std::array<Patch,4> patches{};
     void Say(const char* text){if(log)log(std::string("topbar ")+text);}
     bool OnThread()const noexcept{return thread&&thread==GetCurrentThreadId();}
     unsigned char* Base()const noexcept{return reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));}
@@ -109,14 +109,19 @@ bool NativeTopbar::Install(){
     if(s.thread&&!s.OnThread())return false;s.thread=GetCurrentThreadId();
     if(s.installed)return true;
     for(const auto& p:s.patches)if(!s.Matches(p,false)){s.failed=true;s.Say("policy byte preflight rejected");return false;}
-    const std::array<std::uint32_t,2> sites=s.steam
-        ?std::array<std::uint32_t,2>{0x20105f1,0x20108d9}
-        :std::array<std::uint32_t,2>{0x2010971,0x2010c59};
-    const std::array<std::array<unsigned char,5>,2> bytes=s.steam
-        ?std::array<std::array<unsigned char,5>,2>{{{0xe8,0x1a,0x81,0x6c,0xfe},{0xe8,0x32,0x7e,0x6c,0xfe}}}
-        :std::array<std::array<unsigned char,5>,2>{{{0xe8,0xba,0x86,0x6c,0xfe},{0xe8,0xd2,0x83,0x6c,0xfe}}};
+    // Cash shadow, cash foreground, then the Fishing Points label in
+    // oPlayer Draw End. The fishing aim and prompts use other draws.
+    const std::array<std::uint32_t,3> sites=s.steam
+        ?std::array<std::uint32_t,3>{0x20105f1,0x20108d9,0x2331046}
+        :std::array<std::uint32_t,3>{0x2010971,0x2010c59,0x2333696};
+    const auto scribble=s.steam?0x6d8710:0x6d9030;
     for(std::size_t i=0;i<sites.size();++i){auto* a=s.Base()+sites[i];
-        if(!Memory(a,5,true,true)||std::memcmp(a,bytes[i].data(),5)){s.failed=true;s.Say("cash caller fingerprint rejected");return false;}
+        if(!Memory(a,5,true,true)||a[0]!=0xe8){s.failed=true;s.Say("text call missing");return false;}
+        std::int32_t displacement;
+        std::memcpy(&displacement,a+1,sizeof(displacement));
+        if(static_cast<std::int64_t>(sites[i])+5+displacement!=scribble){
+            s.failed=true;s.Say("text caller fingerprint rejected");return false;
+        }
         s.callers[i]=a+5;
     }
     void* pointer=nullptr;
@@ -125,7 +130,7 @@ bool NativeTopbar::Install(){
     if(!ScriptName(script->m_Name)||!Memory(script->m_Functions,sizeof(YYGMLFuncs))
         ||!ScriptName(script->m_Functions->m_Name)){s.failed=true;s.Say("cash script identity rejected");return false;}
     s.source=reinterpret_cast<void*>(script->m_Functions->m_ScriptFunction);
-    if(s.source!=s.Base()+(s.steam?0x6d8710:0x6d9030)
+    if(s.source!=s.Base()+scribble
         ||!Memory(s.source,Prologue.size(),true,true)||std::memcmp(s.source,Prologue.data(),Prologue.size())
         ||MmHookExists(s.module,HookName)!=AURIE_OBJECT_NOT_FOUND){s.failed=true;s.Say("cash entry fingerprint/ownership rejected");return false;}
     owner=this;void* trampoline=nullptr;
@@ -169,6 +174,14 @@ std::uint64_t NativeTopbar::ShiftedCalls()const noexcept{return impl_->shifted;}
 RValue& NativeTopbar::Dispatch(void* caller,CInstance* self,CInstance* other,RValue& result,int argc,RValue** args){
     auto& s=*impl_;const bool shadow=caller==s.callers[0],main=caller==s.callers[1];
     double x=0,y=0;
+    // The label follows the camera, so a larger board inset alone cannot
+    // move it. Offset only its Y argument, retaining the native text and style.
+    if(caller==s.callers[2]&&Ready()&&s.OnThread()&&argc==4&&args&&args[0]&&args[1]
+        &&args[2]&&args[3]&&args[2]->m_Kind==VALUE_STRING&&Number(*args[1],y)){
+        RValue belowBar(y+15.0);
+        std::array<RValue*,4> copy{args[0],&belowBar,args[2],args[3]};
+        return original(self,other,result,argc,copy.data());
+    }
     if(s.installed&&s.enabled&&!s.failed&&s.depth==1&&s.OnThread()&&s.self==self&&(shadow||main)
         &&argc==4&&args&&args[0]&&args[1]&&args[2]&&args[3]
         &&Number(*args[0],x)&&Number(*args[1],y)&&std::abs(y)<100000
