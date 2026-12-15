@@ -1,6 +1,6 @@
 # Build from source
 
-[Source for Proton 227.2](https://github.com/petervanderhook/multistonks/archive/refs/tags/proton-227.2.zip) · [Dependencies](https://github.com/petervanderhook/multistonks/releases/download/proton-227.2/MultiStonks-227-dependencies.zip)
+[Source for Proton 227.3](https://github.com/petervanderhook/multistonks/archive/refs/tags/proton-227.3.zip) · [Dependencies](https://github.com/petervanderhook/multistonks/releases/download/proton-227.3/MultiStonks-227-dependencies.zip)
 
 Run the commands from the repository root in PowerShell 7 on Windows x64. Use a fresh output directory for each build.
 
@@ -33,4 +33,4 @@ ZIP the contents of `package-227` with the executable at the archive root.
 
 ## Release hashes
 
-[SHA-256 checksums for Proton 227.2](../../README.md#proton-2272-checksums)
+[SHA-256 checksums for Proton 227.3](../../README.md#proton-2273-checksums)

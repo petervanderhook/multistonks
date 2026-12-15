@@ -1,4 +1,4 @@
-[Download the Proton preview ZIP](https://github.com/petervanderhook/multistonks/releases/download/proton-227.2/MultiStonks-Proton-227.2.zip) or [compile the installer](tools/distribution/README.md#full-installer).
+[Download the Proton preview ZIP](https://github.com/petervanderhook/multistonks/releases/download/proton-227.3/MultiStonks-Proton-227.3.zip) or [compile the installer](tools/distribution/README.md#full-installer).
 
 # MultiStonks for Steam Proton
 
@@ -24,10 +24,10 @@ For Linux path support and the new Steam launch script, update the extracted fol
 
 In the installed launcher, select **Check for updates** and enter your GitHub token for private builds. After the token is saved, the launcher checks for signed Proton releases at startup. Right-click **Check for updates** to forget the token.
 
-## Proton 227.2 checksums
+## Proton 227.3 checksums
 
 | File | SHA-256 |
 | --- | --- |
-| `MultiStonks-Proton-227.2.zip` | `2b8ee3032326bec7a9d4998d5640d7e7f86cc8c43d022eb7269142784472dde4` |
-| `Multistonks.exe` | `2133f5760ed12d7e641358c847bd709422f19c196b6415520dad4c570e34b76e` |
+| `MultiStonks-Proton-227.3.zip` | `1778e8347066b941af1c7dc550160e1cc60425fad3751fd13fc4e227cb074dd2` |
+| `Multistonks.exe` | `57816635db743946dc5aef624abb8a234a57612cb0b8b24a3cb2c93c712c2efe` |
 | `MultiStonks-227-dependencies.zip` | `3601bc2600b80dc29d420826643f6b110e243dcade8a6a0a0c512965c0b39bbc` |
