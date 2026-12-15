@@ -2,6 +2,8 @@
 native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
 -- A local click is valid only for this loaded mod instance.
+variable_global_set("stonks_mp_swap_net", 0)
+variable_global_set("stonks_mp_asset_revision", 0)
 variable_global_set("stonks_mp_toolbar_command", 0)
 write_probe = fun (message) {
   if (native_probe_logging) {
@@ -6232,7 +6234,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   }
   if (multiplayer.players_open) {
     if (multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
-      draw_stock_swap(ox, oy, accent, ink, mx, my)
+      draw_trade(ox, oy, blue, ink)
       mail_scroll_track(ox + 492, oy + 84, oy + 216, multiplayer.swap.start, array_length(multiplayer.swap.rows), blue, 7)
       return
     }
@@ -6651,118 +6653,332 @@ player_phone_notice = fun () {
       title: item.name, call_id: item.callId, expires: deadline, duration: 30000000 }
 }
 
-stock_swap_new = fun (peer, state) {
-  let rows = []
+-- A draft keeps a single, ordered set of terms. Tabs are views over those
+-- same rows. Positive amounts are what this player gives in the exchange.
+trade_tab = fun (offer, tab) {
+  offer.tab = tab
+  offer.start = 0
+  offer.field = -1
+  offer.note = ""
+  offer.rows = []
   let i = 0
-  while (i < min(30, array_length(global.company_name), array_length(global.stonks_mp_native_company_generations))) {
-    if (global.company_liq[i] != 1 and global.company_name[i] != "" and global.stonks_mp_native_company_generations[i] > 0) {
-      array_push(rows, { slot: i, generation: global.stonks_mp_native_company_generations[i], amount: 0 })
+  while (i < array_length(offer.terms)) {
+    let row = offer.terms[i]
+    if ((tab == 0 and row.slot < 30) or (tab == 1 and row.slot >= 30 and row.slot <= 31)
+        or (tab == 2 and row.slot >= 64) or (tab == 3 and row.slot >= 32 and row.slot < 64)
+        or (tab == 4 and row.amount != 0)) { array_push(offer.rows, row) }
+    i += 1
+  }
+}
+
+trade_company = fun (row) {
+  return row.slot < global.numberofcompany and row.slot < array_length(global.stonks_mp_native_company_generations)
+      and global.stonks_mp_native_company_generations[row.slot] == row.generation and global.company_liq[row.slot] != 1
+}
+
+-- The bridge snapshots the local inventory for editing and verifies the
+-- same identities again at commit. Labels never come from another player.
+trade_assets = fun (offer, assets) {
+  let i = 0
+  let last = 31
+  while (i < array_length(assets)) {
+    let item = assets[i]
+    if (item[0] > last and item[0] < 128) {
+      last = item[0]
+      if (offer.state == "draft") {
+        array_push(offer.terms, { slot: item[0], generation: item[1], amount: 0, label: item[2] })
+      } else {
+        let j = 0
+        while (j < array_length(offer.terms)) {
+          let row = offer.terms[j]
+          if (row.slot == item[0] and row.generation == item[1]) { row.label = item[2] }
+          j += 1
+        }
+      }
     }
     i += 1
   }
-  return { peer: peer, state: state, id: "", rows: rows, start: 0, step: 1, note: "" }
+  offer.loaded = true
+  if (offer.tab == 2 or offer.tab == 3) { trade_tab(offer, offer.tab) }
 }
 
-stock_swap_refresh = fun () {
+trade_new = fun (peer, state) {
+  let offer = { peer: peer, state: state, id: "", terms: [], rows: [], start: 0, step: 1,
+      tab: 4, field: -1, note: "", waiting: false, replace: false, loaded: false, name: "#" + string(peer) }
+  let n = 0
+  while (n < array_length(multiplayer.player_rows)) {
+    let item = multiplayer.player_rows[n]
+    if (item.slot == peer and variable_struct_exists(item, "name")) { offer.name = item.name }
+    n += 1
+  }
+  if (state != "draft") { return offer }
+  let i = 0
+  while (i < min(30, global.numberofcompany, array_length(global.company_name), array_length(global.stonks_mp_native_company_generations))) {
+    if (global.company_liq[i] != 1 and global.company_name[i] != "" and global.stonks_mp_native_company_generations[i] > 0) {
+      array_push(offer.terms, { slot: i, generation: global.stonks_mp_native_company_generations[i], amount: 0 })
+    }
+    i += 1
+  }
+  array_push(offer.terms, { slot: 30, generation: 1, amount: 0 })
+  array_push(offer.terms, { slot: 31, generation: 1, amount: 0 })
+  variable_global_set("stonks_mp_trade_assets", "")
+  variable_global_set("stonks_mp_trade_assets_request", 1)
+  trade_tab(offer, 0)
+  return offer
+}
+
+-- The host holds up to one pending offer per pair. Only the trade being
+-- viewed needs a copy of its terms, even when several friends have offers.
+trade_pending = fun (peer) {
+  let i = 0
+  while (i < array_length(multiplayer.trades)) {
+    let entry = multiplayer.trades[i]
+    if (entry[0] == peer) { return entry }
+    i += 1
+  }
+  return undefined
+}
+
+trade_close = fun () {
+  multiplayer.swap_open = false
+  multiplayer.swap = undefined
+}
+
+trade_open = fun (peer) {
+  let pending = trade_pending(peer)
+  if (is_undefined(pending)) {
+    if (array_length(multiplayer.trades) >= 20) { return }
+    multiplayer.swap = trade_new(peer, "draft")
+  } else {
+    multiplayer.swap = trade_new(peer, "loading")
+    multiplayer.swap.id = pending[1]
+    variable_global_set("stonks_mp_swap_request", json_stringify({op: "review", peer: peer, id: pending[1], legs: ""}))
+  }
+  multiplayer.swap_open = true
+}
+
+trade_refresh_list = fun () {
+  if (!variable_global_exists("stonks_mp_trade_list")) { return }
+  let text = variable_global_get("stonks_mp_trade_list")
+  if (!is_string(text) or text == "" or text == multiplayer.trade_snapshot) { return }
+  let entries = json_parse(text, undefined, true)
+  if (!is_array(entries) or array_length(entries) > 20) { return }
+  multiplayer.trade_snapshot = text
+  multiplayer.trades = entries
+  let active = multiplayer.swap
+  if (is_undefined(active) or active.state == "draft") { return }
+  let pending = trade_pending(active.peer)
+  if (is_undefined(pending) or pending[1] != active.id) { trade_close() }
+  else if (active.state != "loading" and pending[2] == "confirm") { active.state = "confirm" }
+}
+
+trade_refresh = fun () {
+  trade_refresh_list()
+  let draft = multiplayer.swap
+  if (!is_undefined(draft) and draft.state == "draft" and !draft.loaded) {
+    let payload = variable_global_get("stonks_mp_trade_assets")
+    if (is_string(payload) and payload != "") {
+      variable_global_set("stonks_mp_trade_assets", "")
+      trade_assets(draft, json_parse(payload, undefined, true))
+    }
+  }
   if (!variable_global_exists("stonks_mp_swap_reply")) { return }
   let text = variable_global_get("stonks_mp_swap_reply")
   if (!is_string(text) or text == "") { return }
   variable_global_set("stonks_mp_swap_reply", "")
   let data = json_parse(text, undefined, true)
-  let open = multiplayer.swap_open
+  -- A completed background trade must never displace another friend's
+  -- draft, or turn a button under the pointer into an Accept button.
+  if (is_undefined(draft) or (variable_struct_exists(data, "peer") and data.peer != draft.peer)
+      or (draft.id != "" and variable_struct_exists(data, "id") and data.id != draft.id)
+      or (draft.state == "draft" and !draft.waiting)) { return }
   if (data.state == "error") {
-    if (!is_undefined(multiplayer.swap)) { multiplayer.swap.note = "Swap unavailable. Check your offer." }
+    if (draft.state == "loading") { trade_close() return }
+    draft.waiting = false
+    draft.note = "Trade unavailable. Check your offer."
     return
   }
   if (data.state == "idle" or data.state == "done") {
-    multiplayer.swap = undefined
-    multiplayer.swap_open = false
+    trade_close()
     return
   }
-  let offer = stock_swap_new(data.peer, data.state)
+  if (data.state == "incoming" and draft.state != "loading") { return }
+  let offer = trade_new(data.peer, data.state)
   offer.id = data.id
-  offer.rows = []
   let parts = string_split(data.legs, ",")
   let i = 0
   while (i < array_length(parts)) {
     let fields = string_split(parts[i], ":")
     let amount = real(fields[3])
     if (fields[2] == "0") { amount = -amount }
-    array_push(offer.rows, { slot: real(fields[0]), generation: real(fields[1]), amount: amount })
+    array_push(offer.terms, { slot: real(fields[0]), generation: real(fields[1]), amount: amount })
     i += 1
   }
-  multiplayer.swap_open = open and !is_undefined(multiplayer.swap) and multiplayer.swap.peer == offer.peer and data.state != "incoming"
+  if (variable_struct_exists(data, "assets") and is_array(data.assets)) { trade_assets(offer, data.assets) }
+  trade_tab(offer, 4)
   multiplayer.swap = offer
 }
 
-stock_swap_click = fun (x, y) {
-  let offer = multiplayer.swap
-  if (y >= 225 and y <= 240) {
-    if (x >= 20 and x <= 92) {
-      if (offer.state == "draft") { multiplayer.swap = undefined }
-      multiplayer.swap_open = false
-      return
-    }
-    if (offer.state == "draft" and x >= 100 and x <= 190) {
-      offer.step = offer.step * 10
-      if (offer.step > 1000000) { offer.step = 1 }
-      return
-    }
-    let op = ""
-    if (x >= 396 and x <= 490) {
-      if (offer.state == "draft") { op = "offer" }
-      if (offer.state == "incoming") { op = "accept" }
-    }
-    if (x >= 292 and x <= 388 and (offer.state == "incoming" or offer.state == "outgoing")) { op = "decline" }
-    if (op == "") { return }
-    let give = false
-    let receive = false
-    let legs = ""
-    let i = 0
-    while (i < array_length(offer.rows)) {
-      let row = offer.rows[i]
-      if (row.amount != 0) {
-        if (op != "decline" and (global.stonks_mp_native_company_generations[row.slot] != row.generation
-            or global.company_liq[row.slot] == 1 or row.amount > global.company_ac[row.slot])) {
+trade_send = fun (offer, op) {
+  let give = false
+  let receive = false
+  let reserve = 0
+  let assets = 0
+  let legs = ""
+  let i = 0
+  while (i < array_length(offer.terms)) {
+    let row = offer.terms[i]
+    if (row.amount != 0) {
+      if (op != "decline") {
+        if (row.slot < 30 and (!trade_company(row) or row.amount > global.company_ac[row.slot])) {
           offer.note = "Company or holdings changed."
           return
         }
-        let side = "0"
-        if (row.amount > 0) {
-          side = "1"
-          give = true
-        } else { receive = true }
-        if (legs != "") { legs += "," }
-        legs += string(row.slot) + ":" + string(row.generation) + ":" + side + ":" + string(abs(row.amount))
+        if (row.slot >= 32) {
+          assets += 1
+          if (!variable_struct_exists(row, "label")) { offer.note = "Asset details unavailable." return }
+          if (assets > 4) { offer.note = "Choose up to four cars or works of art." return }
+        }
+        if (row.slot == 30 or row.slot == 31) {
+          if (abs(row.amount) > floor(9007199254740991 / row.generation)) {
+            offer.note = "Payment too large."
+            return
+          }
+          if (row.amount > 0) { reserve += row.amount * row.generation }
+        }
       }
-      i += 1
+      let side = "0"
+      if (row.amount > 0) {
+        side = "1"
+        give = true
+      } else { receive = true }
+      if (legs != "") { legs += "," }
+      legs += string(row.slot) + ":" + string_format(row.generation, 1, 0) + ":" + side + ":" + string_format(abs(row.amount), 1, 0)
     }
-    if (!give or !receive) {
-      offer.note = "Choose shares to give and shares to receive."
-      return
-    }
-    if (string_length(legs) > 1024) {
-      offer.note = "Too many shares in one offer."
-      return
-    }
-    variable_global_set("stonks_mp_swap_request", json_stringify({op: op, peer: offer.peer, id: offer.id, legs: legs}))
-    offer.note = "Sending..."
+    i += 1
+  }
+  if (!give or !receive) {
+    offer.note = "Choose something to give and something to receive."
     return
   }
-  if (offer.state != "draft" or y < 84 or y >= 217) { return }
+  if (reserve > 0 and (reserve > 9007199254740991 or reserve > global.money)) {
+    offer.note = "Insufficient cash to cover the full trade."
+    return
+  }
+  if (string_length(legs) > 1024) {
+    offer.note = "Too many items in one offer."
+    return
+  }
+  variable_global_set("stonks_mp_swap_request", json_stringify({op: op, peer: offer.peer, id: offer.id, legs: legs}))
+  offer.waiting = true
+  offer.note = "Sending..."
+}
+
+trade_keyboard = fun () {
+  if (!multiplayer.events_open or !multiplayer.players_open or !multiplayer.swap_open or native_question_owns_input()) { return }
+  let offer = multiplayer.swap
+  if (is_undefined(offer) or offer.field < 0 or offer.waiting) { return }
+  if (keyboard_check_pressed(vk_enter) or keyboard_check_pressed(vk_escape)) {
+    keyboard_clear(vk_enter)
+    keyboard_clear(vk_escape)
+    offer.field = -1
+    return
+  }
+  let row = offer.rows[offer.field]
+  let value = abs(row.amount)
+  if (keyboard_check_pressed(vk_backspace)) {
+    keyboard_clear(vk_backspace)
+    value = floor(value / 10)
+    offer.replace = false
+  }
+  let digit = 0
+  while (digit < 10) {
+    if (keyboard_check_pressed(48 + digit) or keyboard_check_pressed(96 + digit)) {
+      keyboard_clear(48 + digit)
+      keyboard_clear(96 + digit)
+      if (offer.replace) { value = 0 }
+      offer.replace = false
+      if (value * 10 + digit <= 9007199254740991) { value = value * 10 + digit }
+    }
+    digit += 1
+  }
+  row.amount = value * row.side
+}
+
+trade_click = fun (x, y) {
+  let offer = multiplayer.swap
+  if (offer.waiting) { return }
+  offer.field = -1
+  offer.note = ""
+  let draft = offer.state == "draft"
+  if (draft and y >= 64 and y <= 79 and x >= 119 and x < 494) {
+    trade_tab(offer, floor((x - 119) / 75))
+    return
+  }
+  if (y >= 225 and y <= 240) {
+    if (x >= 20 and x <= 92) {
+      trade_close()
+      return
+    }
+    if (draft and offer.tab <= 1 and x >= 100 and x <= 190) {
+      offer.step = offer.step * 10
+      if (offer.step > 1000000000) { offer.step = 1 }
+      return
+    }
+    if (x >= 396 and x <= 490) {
+      if (draft and offer.tab != 4) { trade_tab(offer, 4) return }
+      if (offer.start + 7 < array_length(offer.rows)) { offer.note = "Scroll to review the remaining terms." return }
+      if (draft) { trade_send(offer, "offer") }
+      else if (offer.state == "incoming") { trade_send(offer, "accept") }
+    }
+    if (x >= 292 and x <= 388 and (offer.state == "incoming" or offer.state == "outgoing")) { trade_send(offer, "decline") }
+    return
+  }
+  if (!draft or offer.tab == 4 or y < 84 or y >= 217) { return }
+  if (offer.tab == 1 and y >= 128 and y <= 143) {
+    let changes = [-12, -1, 1, 12]
+    let k = floor((x - 151) / 52)
+    if (k >= 0 and k < 4 and (x - 151) % 52 <= 48) {
+      let monthly = offer.rows[1]
+      monthly.generation = clamp(monthly.generation + changes[k], 1, 120)
+    }
+    return
+  }
   let i = offer.start + floor((y - 84) / 19)
   if (i >= array_length(offer.rows) or (y - 84) % 19 > 15) { return }
   let row = offer.rows[i]
-  if (x >= 315 and x <= 361) { row.amount = min(global.company_ac[row.slot], row.amount + offer.step) }
-  else if (x >= 367 and x <= 439) { row.amount = max(-999999999, row.amount - offer.step) }
-  else if (x >= 445 and x <= 487) { row.amount = 0 }
-  offer.note = ""
+  if (x >= 445 and x <= 487) { row.amount = 0 return }
+  if (offer.tab >= 2) {
+    if (x >= 367 and x <= 439) { row.amount = 1 }
+    return
+  }
+  if (offer.tab == 1 and x >= 123 and x <= 307) {
+    offer.field = i
+    row.side = 1
+    if (row.amount < 0) { row.side = -1 }
+    offer.replace = true
+    return
+  }
+  let side = 0
+  if (x >= 315 and x <= 361) { side = 1 }
+  if (x >= 367 and x <= 439) { side = -1 }
+  if (side == 0) { return }
+  if (offer.tab == 1 and row.amount * side < 0) { row.amount = -row.amount return }
+  let limit = 9007199254740991
+  if (offer.tab == 0) {
+    if (!trade_company(row)) { offer.note = "Company changed." return }
+    if (side > 0) { limit = global.company_ac[row.slot] }
+  }
+  row.amount = side * min(limit, max(0, row.amount * side) + offer.step)
 }
 
 players_refresh = fun () {
   if (multiplayer.irc_session != multiplayer.native_session_id) {
     multiplayer.swap = undefined
     multiplayer.swap_open = false
+    multiplayer.trades = []
+    multiplayer.trade_snapshot = ""
+    variable_global_set("stonks_mp_trade_list", "")
     multiplayer.influence_supported = false
     multiplayer.influence_note = ""
     multiplayer.influence_announced = false
@@ -6793,7 +7009,7 @@ players_refresh = fun () {
   if (now - multiplayer.player_received >= 10000000) {
     player_directory_reset()
   }
-  stock_swap_refresh()
+  trade_refresh()
   if (variable_global_exists("stonks_mp_friends_reply")) {
     let text = variable_global_get("stonks_mp_friends_reply")
     if (is_string(text) and text != "") {
@@ -7015,56 +7231,142 @@ player_yen = fun (amount) {
   return sign + string_copy(digits, 1, start) + grouped
 }
 
-draw_stock_swap = fun (ox, oy, accent, ink, mx, my) {
+trade_name = fun (row) {
+  if (row.slot == 30) { return "Cash now" }
+  if (row.slot == 31) { return "Monthly" }
+  if (row.slot >= 32) {
+    if (variable_struct_exists(row, "label")) { return row.label }
+    return "Asset unavailable"
+  }
+  if (!trade_company(row)) { return "Unavailable" }
+  return global.company_name[row.slot]
+}
+
+trade_line = fun (row) {
+  let side = "Give  "
+  if (row.amount < 0) { side = "Get   " }
+  let amount = abs(row.amount)
+  if (row.slot < 30) { return side + string_format(amount, 1, 0) + " shares of " + trade_name(row) }
+  if (row.slot == 30) { return side + player_yen(amount) + " now" }
+  if (row.slot == 31) {
+    return side + player_yen(amount) + " x " + string(row.generation) + " months  =  " + player_yen(amount * row.generation)
+  }
+  return side + trade_name(row)
+}
+
+draw_trade = fun (ox, oy, blue, ink) {
   let offer = multiplayer.swap
   let draft = offer.state == "draft"
+  let note = "Waiting for the other player."
+  let tabs = ["Stocks", "Cash", "Art", "Cars", "Review"]
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 16)
   draw_set_color(ink)
-  mail_text(ox + 20, oy + 66, "Stock swap  #" + string(offer.peer))
-  mail_text(ox + 151, oy + 66, "Owned")
-  mail_text(ox + 220, oy + 66, "Your side")
+  mail_text(ox + 20, oy + 66, mail_fit("Trade  " + offer.name, 97))
+  if (draft) {
+    let k = 0
+    while (k < 5) {
+      let x = ox + 119 + k * 75
+      mail_button(x, oy + 64, x + 72, oy + 79, tabs[k], offer.tab == k, blue, ink)
+      k += 1
+    }
+    note = "Trade with " + offer.name + "  (#" + string(offer.peer) + ")"
+    if (offer.tab == 1) { note = "Click a cash amount to type. Give or Request sets the side." }
+    if (offer.tab == 2 or offer.tab == 3) { note = "Offer up to four cars or works of art." }
+    if (offer.tab == 4) { note = "Check both sides before sending." }
+  } else {
+    mail_text(ox + 151, oy + 66, mail_fit("Review trade with " + offer.name + "  (#" + string(offer.peer) + ")", 334))
+    if (offer.state == "incoming") { note = "Check both sides before accepting." }
+    if (offer.state == "confirm") { note = "Confirming trade..." }
+  }
+  if (array_length(offer.rows) == 0) {
+    let message = "Nothing selected."
+    if (offer.state == "loading") { message = "Loading trade..." }
+    if (offer.tab == 0) { message = "No companies available." }
+    if (offer.tab == 2 or offer.tab == 3) {
+      message = "No items available to trade."
+      if (!offer.loaded) { message = "Loading inventory..." }
+    }
+    draw_set_color(ink)
+    mail_text(ox + 22, oy + 91, message)
+  }
   let i = 0
   while (i < 7 and i + offer.start < array_length(offer.rows)) {
     let row = offer.rows[offer.start + i]
-    let top = 84 + i * 19
-    let focus = my >= top and my <= top + 15
-    let name = "Unavailable"
-    if (global.stonks_mp_native_company_generations[row.slot] == row.generation and global.company_liq[row.slot] != 1) {
-      name = global.company_name[row.slot]
-    }
+    let top = oy + 84 + i * 19
     draw_set_color(ink)
-    mail_text(ox + 20, oy + top + 3, mail_fit(name, 124))
-    mail_text(ox + 151, oy + top + 3, string(global.company_ac[row.slot]))
-    let side = "-"
-    if (row.amount > 0) { side = "Give " + string(row.amount) }
-    if (row.amount < 0) { side = "Get " + string(-row.amount) }
-    mail_text(ox + 220, oy + top + 3, side)
-    if (draft) {
-      draw_player_button(ox + 315, oy + top, ox + 361, "Give", accent, ink, focus and mx >= 315 and mx <= 361)
-      draw_player_button(ox + 367, oy + top, ox + 439, "Request", accent, ink, focus and mx >= 367 and mx <= 439)
-      draw_player_button(ox + 445, oy + top, ox + 487, "Clear", accent, ink, focus and mx >= 445 and mx <= 487)
+    if (offer.tab == 4) {
+      mail_text(ox + 20, top + 3, mail_fit(trade_line(row), 466))
+    } else {
+      let side = "-"
+      if (row.amount > 0) { side = "Give " + string(row.amount) }
+      if (row.amount < 0) { side = "Get " + string(-row.amount) }
+      if (offer.tab == 0) {
+        let owned = "?"
+        if (trade_company(row)) { owned = string(global.company_ac[row.slot]) }
+        mail_text(ox + 20, top + 3, mail_fit(trade_name(row), 105))
+        mail_text(ox + 130, top + 3, mail_fit("Own " + owned, 78))
+        mail_text(ox + 212, top + 3, mail_fit(side, 98))
+      } else if (offer.tab == 1) {
+        mail_text(ox + 20, top + 3, trade_name(row))
+        let label = "Give " + player_yen(row.amount)
+        if (row.amount < 0) { label = "Get " + player_yen(-row.amount) }
+        if (offer.field == i) { label += "_" }
+        mail_button_face(ox + 123, top, ox + 307, top + 15, label, offer.field == i, blue, ink, 16777215)
+      } else {
+        mail_text(ox + 20, top + 3, mail_fit(trade_name(row), 334))
+      }
+      if (offer.tab <= 1) {
+        mail_button(ox + 315, top, ox + 361, top + 15, "Give", row.amount > 0, blue, ink)
+        mail_button(ox + 367, top, ox + 439, top + 15, "Request", row.amount < 0, blue, ink)
+      } else { mail_button(ox + 367, top, ox + 439, top + 15, "Give", row.amount > 0, blue, ink) }
+      mail_button(ox + 445, top, ox + 487, top + 15, "Clear", false, blue, ink)
     }
     i += 1
   }
-  let bottom = my >= 225 and my <= 240
-  draw_player_button(ox + 20, oy + 225, ox + 92, "Back", accent, ink, bottom and mx >= 20 and mx <= 92)
-  let note = "Waiting for the other player."
-  if (draft) {
-    draw_player_button(ox + 100, oy + 225, ox + 190, "x" + string(offer.step), accent, ink, bottom and mx >= 100 and mx <= 190)
-    draw_player_button(ox + 396, oy + 225, ox + 490, "Send offer", accent, ink, bottom and mx >= 396 and mx <= 490)
-    note = "Give and request shares in one swap."
-  } else if (offer.state == "incoming" or offer.state == "outgoing") {
-    let caption = "Cancel"
-    if (offer.state == "incoming") {
-      caption = "Decline"
-      draw_player_button(ox + 396, oy + 225, ox + 490, "Accept", accent, ink, bottom and mx >= 396 and mx <= 490)
-      note = "Review all shares before accepting."
+  if (offer.tab == 1) {
+    let monthly = offer.rows[1]
+    draw_set_color(ink)
+    mail_text(ox + 20, oy + 131, "Months  " + string(monthly.generation))
+    let changes = ["-12", "-1", "+1", "+12"]
+    let j = 0
+    while (j < 4) {
+      let x = ox + 151 + j * 52
+      mail_button(x, oy + 128, x + 48, oy + 143, changes[j], false, blue, ink)
+      j += 1
     }
-    draw_player_button(ox + 292, oy + 225, ox + 388, caption, accent, ink, bottom and mx >= 292 and mx <= 388)
-  } else { note = "Confirming both portfolios..." }
+    draw_set_color(ink)
+    mail_text(ox + 20, oy + 155, "Available cash     " + player_yen(global.money))
+    mail_text(ox + 20, oy + 174, "Reserved up front  " + player_yen(max(0, monthly.amount) * monthly.generation))
+    mail_text(ox + 20, oy + 193, "Due now            " + player_yen(max(0, offer.rows[0].amount)))
+  }
+  mail_button(ox + 20, oy + 225, ox + 92, oy + 240, "Back", false, blue, ink)
+  if (draft and offer.tab <= 1) {
+    mail_button(ox + 100, oy + 225, ox + 190, oy + 240, "x" + string(offer.step), false, blue, ink)
+  }
+  if (offer.state == "incoming" or offer.state == "outgoing") {
+    let caption = "Cancel"
+    if (offer.state == "incoming") { caption = "Decline" }
+    mail_button(ox + 292, oy + 225, ox + 388, oy + 240, caption, false, blue, ink)
+  }
+  let review = offer.tab == 4
+  if (review) {
+    let j = 0
+    while (j < array_length(offer.rows)) {
+      if (offer.rows[j].slot == 31) { note = "Monthly payments are reserved in full up front." }
+      j += 1
+    }
+  }
+  if (review and offer.start + 7 < array_length(offer.rows)) {
+    note = "Scroll to review the remaining terms."
+  } else if (draft or offer.state == "incoming") {
+    let caption = "Review"
+    if (review) { caption = "Send offer" }
+    if (!draft) { caption = "Accept" }
+    mail_button(ox + 396, oy + 225, ox + 490, oy + 240, caption, false, blue, ink)
+  }
   if (offer.note != "") { note = offer.note }
   draw_set_color(ink)
-  mail_text(ox + 20, oy + 249, note)
+  mail_text(ox + 20, oy + 249, mail_fit(note, 470))
 }
 
 contact_busy = fun (item) {
@@ -7144,9 +7446,14 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
     let busy = variable_struct_exists(item, "out") and item.out == 1
     if (item.state == "friend" and !busy and !multiplayer.activity_out) {
       draw_player_button(ox + 286, oy + top, ox + 345, "Remove", accent, ink, focus and mx >= 286 and mx <= 345)
-      if (is_undefined(multiplayer.swap) or multiplayer.swap.peer == player_slot(i)) {
+      let pending = trade_pending(player_slot(i))
+      if (!is_undefined(pending) or array_length(multiplayer.trades) < 20) {
         let caption = "Trade"
-        if (!is_undefined(multiplayer.swap)) { caption = "Review" }
+        if (!is_undefined(pending)) {
+          caption = "Review"
+          if (pending[2] == "outgoing") { caption = "Sent" }
+          if (pending[2] == "incoming") { caption = "Review !" }
+        }
         draw_player_button(ox + 350, oy + top, ox + 410, caption, accent, ink, focus and mx >= 350 and mx <= 410)
       }
     } else if (controls[2] != "" and (!busy or controls[2] != "ask")) {
@@ -7161,7 +7468,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
   }
   draw_set_color(ink)
   let note = multiplayer.player_note
-  if (!is_undefined(multiplayer.swap)) { note = "Stock swap with #" + string(multiplayer.swap.peer) + "  -  " + multiplayer.swap.state }
+  if (array_length(multiplayer.trades) > 0) { note = "Pending trades  " + string(array_length(multiplayer.trades)) + " / 20" }
   if (note == "" and i == 0) { note = "No characters online." }
   if (note == "") { note = detail }
   if (multiplayer.player_busy) { note = "Sending..." }
@@ -7170,7 +7477,7 @@ draw_players = fun (ox, oy, accent, ink, mx, my) {
 
 input_players = fun (x, y) {
   if (multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
-    stock_swap_click(x, y)
+    trade_click(x, y)
     return
   }
   let i = floor((y - 82) / 20)
@@ -7182,8 +7489,7 @@ input_players = fun (x, y) {
   let busy = multiplayer.activity_out or (variable_struct_exists(row, "out") and row.out == 1)
   if (row.state == "friend" and x > 345 and x <= 410) {
     if (busy or x < 350) { return }
-    if (is_undefined(multiplayer.swap)) { multiplayer.swap = stock_swap_new(player_slot(i), "draft") }
-    multiplayer.swap_open = multiplayer.swap.peer == player_slot(i)
+    trade_open(player_slot(i))
     return
   }
   if (busy and op == "ask") { return }
@@ -7202,7 +7508,7 @@ input_players = fun (x, y) {
 }
 
 game_call_blocked = fun () {
-  return phone_line_busy() or !is_undefined(multiplayer.player_call)
+  return multiplayer.activity_out or phone_line_busy() or !is_undefined(multiplayer.player_call)
       or (multiplayer.player_busy and multiplayer.dial_pending)
 }
 
@@ -9366,7 +9672,7 @@ multiplayer = {
   irc_head: undefined,
   irc_unread: 0,
   irc_scroll: 0,
-  swap: undefined, swap_open: false,
+  swap: undefined, swap_open: false, trades: [], trade_snapshot: "",
   player_rows: [],
   player_offset: 0,
   player_start: 0,
@@ -9463,6 +9769,7 @@ multiplayer = {
     mp_native_load_join_step()
     step_session()
     irc_keyboard()
+    trade_keyboard()
     if (multiplayer.events_open and !multiplayer.irc_open and !native_question_owns_input() and (keyboard_check_pressed(ord("1")) or keyboard_check_pressed(ord("2"))
         or keyboard_check_pressed(ord("3")) or keyboard_check_pressed(ord("4"))
         or keyboard_check_pressed(ord("5")) or keyboard_check_pressed(ord("6")) or keyboard_check_pressed(ord("7")))) {
@@ -9607,6 +9914,8 @@ multiplayer = {
     publish_native_after_save_load()
   },
   after_creating_character: fun () {
+    variable_global_set("stonks_mp_swap_net", 0)
+    variable_global_set("stonks_mp_asset_revision", 0)
     variable_global_set("stonks_mp_property_restore_event", 3)
     variable_global_set("stonks_mp_shop_receipt", "")
     variable_global_set("stonks_mp_company_closure_watermark", "")
@@ -9619,6 +9928,8 @@ multiplayer = {
   },
   save_data: fun () {
     let state = news_archive_data()
+    state.swap_net = global.stonks_mp_swap_net
+    state.asset_revision = global.stonks_mp_asset_revision
     state.shop_receipt = ""
     if (variable_global_exists("stonks_mp_shop_receipt")) {
       let receipt = variable_global_get("stonks_mp_shop_receipt")
@@ -9647,6 +9958,16 @@ multiplayer = {
     return state
   },
   load_data: fun (state) {
+    variable_global_set("stonks_mp_swap_net", 0)
+    variable_global_set("stonks_mp_asset_revision", 0)
+    if (is_struct(state) and variable_struct_exists(state, "swap_net") and is_real(state.swap_net)
+        and abs(state.swap_net) <= 9007199254740991 and floor(state.swap_net) == state.swap_net) {
+      global.stonks_mp_swap_net = state.swap_net
+    }
+    if (is_struct(state) and variable_struct_exists(state, "asset_revision")
+        and mp_guest_integer(state.asset_revision, 0) and state.asset_revision <= 9007199254740991) {
+      global.stonks_mp_asset_revision = state.asset_revision
+    }
     variable_global_set("stonks_mp_saved_short_generations", undefined)
     if (is_struct(state) and variable_struct_exists(state, "short_generations")) {
       let saved = state.short_generations

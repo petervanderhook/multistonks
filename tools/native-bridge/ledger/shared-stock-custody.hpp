@@ -42,7 +42,23 @@ struct StockSplit {
 // Immutable owner-only evidence, read in ascending player revision order.
 // Direct swaps and automatic splits share the per-player ordered position
 // history. A swap can open or close a position, unlike a stock split.
-struct SwapLeg { Key issuer{}; std::uint64_t generation=0,quantity=0; unsigned slot=0; bool give=false; };
+constexpr unsigned SwapCash=MaxIssuers,SwapMonthly=31,SwapCar=32,SwapArt=64,SwapLimit=128;
+struct SwapLeg {
+ Key issuer{};
+ std::uint64_t generation=0,quantity=0;
+ unsigned slot=0;
+ bool give=false;
+ bool Stock()const noexcept{return slot<MaxIssuers;}
+};
+struct SwapBalance {
+ std::int64_t net=0; // Includes all up-front debits and matured credits.
+ std::uint64_t received=0,pending=0; // Instalments only.
+};
+struct SwapAssetRecord {
+ std::uint64_t worldRevision=0;
+ std::string legs,assets;
+ bool invert=false;
+};
 struct SwapParty { Key player{}; std::uint64_t incarnation=0,revision=0; };
 struct SplitReceipt {
  Key issuer{};
@@ -241,7 +257,11 @@ public:
  // its own wallet and calls Execute with its own quote. Busy means pending,
  // and Cancel by either participant produces two durable rejections.
  Code SwapShares(const Key& world,const SwapParty& from,const SwapParty& to,
-                 std::span<const SwapLeg>,std::uint64_t day);
+                 std::span<const SwapLeg>,std::uint64_t day,const Key& tradeId={},std::string_view assets={});
+ std::optional<SwapBalance> SwapEffects(const Key& world,const Key& player,
+                                       std::uint64_t incarnation,std::uint64_t day);
+ std::optional<std::vector<SwapAssetRecord>> SwapAssetHistory(const Key& world,const Key& player,
+                                       std::uint64_t incarnation,std::uint64_t afterWorldRevision);
  Code PublishSale(const Quote& seller,const Quote& buyer,std::uint64_t trustedHostNowMs);
  // Read-only recovery of an ALREADY durable decision. Exact semantic quote
  // intent/world/player/incarnation only; no TTL/current market/player/supply

@@ -6,7 +6,8 @@
 #endif
 #include <windows.h>
 #include <bcrypt.h>
-#include "shared-stock-custody.hpp"
+#include "stock-swap.hpp"
+#include <chrono>
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -201,6 +202,12 @@ struct Store::Impl {
    "issuer BLOB NOT NULL,generation INTEGER NOT NULL,slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 29),"
    "before_qty INTEGER NOT NULL CHECK(before_qty>=0),after_qty INTEGER NOT NULL CHECK(after_qty>=0),"
    "PRIMARY KEY(player,incarnation,player_revision));");
+ Exec(api,db,"CREATE TABLE IF NOT EXISTS player_trades("
+   "id BLOB PRIMARY KEY CHECK(length(id)=16),world_revision INTEGER NOT NULL UNIQUE,day INTEGER NOT NULL,"
+   "a BLOB NOT NULL REFERENCES players(id),inc_a INTEGER NOT NULL,b BLOB NOT NULL REFERENCES players(id),inc_b INTEGER NOT NULL,"
+   "terms BLOB NOT NULL CHECK(length(terms) BETWEEN 1 AND 1024),assets BLOB CHECK(length(assets) BETWEEN 1 AND 8192)) WITHOUT ROWID;"
+   "CREATE INDEX IF NOT EXISTS trades_a ON player_trades(a,inc_a,world_revision);"
+   "CREATE INDEX IF NOT EXISTS trades_b ON player_trades(b,inc_b,world_revision);");
  }catch(...){api.close(db);db=nullptr;throw;}}
  ~Impl(){if(db)api.close(db);}
  std::optional<World> WorldRow(){Statement q(api,db,"SELECT id,host,revision,market_revision FROM world WHERE singleton=1");if(!q.Next())return {};World w{q.K<16>(0),q.K<16>(1),q.N(2),q.N(3)};Need(Nonzero(w.world)&&Nonzero(w.host));return w;}
@@ -529,12 +536,95 @@ Code Store::PublishQuote(const Quote& q,std::uint64_t now){try{if(!ValidQuote(q)
  const auto p=d.PlayerRow(q.context.player);if(!p)return Code::UnknownPlayer;const auto i=d.IssuerRow(q.issuer);if(p->retired||!i||p->incarnation!=q.incarnation||p->revision!=q.playerRevision||w->revision!=q.worldRevision||w->marketRevision!=q.marketRevision||i->generation!=q.generation||i->revision!=q.issuerRevision)return Code::Stale;
  Statement insert(d.api,d.db,"INSERT INTO quotes VALUES(?1,?2)");insert.K(1,q.id);insert.B(2,payload);insert.Run();t.Commit();return Code::Committed;
  }catch(const Invalid&){return Code::InvalidInput;}catch(const DbError& e){return Error(e.code);}catch(...){return Code::StorageFailure;}}
-// Both authenticated parties approved exactly these legs and revisions.
-// No market inventory is consumed, no client-supplied price changes hands.
-Code Store::SwapShares(const Key& world,const SwapParty& a,const SwapParty& b,
-                       std::span<const SwapLeg> legs,std::uint64_t day){
+namespace {
+// The first payment falls one calendar month after acceptance. Preserve the
+// original day of month, clipping to the last day of shorter months.
+unsigned PaidMonths(std::uint64_t start,std::uint64_t today){
+ using namespace std::chrono;
+ if(today<=start)return 0;
+ const auto epoch=sys_days{1899y/12/30};
+ const year_month_day first{epoch+days{static_cast<int>(start)}};
+ const year_month_day now{epoch+days{static_cast<int>(today)}};
+ const auto elapsed=(now.year()/now.month())-(first.year()/first.month());
+ const auto lastDay=(now.year()/now.month()/last).day();
+ return static_cast<unsigned>(elapsed.count())-(now.day()<std::min(first.day(),lastDay)?1u:0u);
+}
+
+// Settlement is a pure projection of durable trades. No mutable "paid"
+// flag can get out of step with a save, even when a client misses months.
+SwapBalance BalanceAt(Api& api,sqlite3* db,const Key& player,std::uint64_t incarnation,std::uint64_t today){
+ Statement rows(api,db,"SELECT day,terms,a FROM player_trades WHERE (a=?1 AND inc_a=?2) OR (b=?1 AND inc_b=?2)");
+ rows.K(1,player);rows.N(2,incarnation);
+ SwapBalance out;
+ std::uint64_t paid=0,credits=0;
+ while(rows.Next()){
+  const auto start=rows.N(0);
+  Need(start&&start<=4000000);
+  const auto terms=ParseSwapRows(rows.B(1,1024));
+  Need(!terms.empty());
+  const bool first=rows.K<16>(2)==player;
+  for(const auto& leg:terms){
+   if(leg.slot!=SwapCash&&leg.slot!=SwapMonthly)continue;
+   const auto total=leg.quantity*leg.generation;
+   if(first==leg.give){
+    Need(total<=Max-paid);paid+=total;
+   }else{
+    Need(total<=Max-credits);credits+=total;
+    if(leg.slot==SwapMonthly){
+     const auto mature=leg.quantity*std::min<std::uint64_t>(leg.generation,PaidMonths(start,today));
+     out.received+=mature;
+     out.pending+=total-mature;
+    }
+   }
+  }
+ }
+ out.net=static_cast<std::int64_t>(credits-out.pending)-static_cast<std::int64_t>(paid);
+ return out;
+}
+}
+
+std::optional<SwapBalance> Store::SwapEffects(const Key& world,const Key& player,
+                                             std::uint64_t incarnation,std::uint64_t day){
  try{
-  if(a.player==b.player||legs.size()<2||legs.size()>MaxIssuers||!day||day>4000000)return Code::InvalidInput;
+  if(!day||day>4000000||!incarnation||!Nonzero(player))return {};
+  auto& d=*impl_;ReadTransaction tx(d.api,d.db);
+  const auto w=d.WorldRow();if(!w||w->world!=world)return {};
+  const auto result=BalanceAt(d.api,d.db,player,incarnation,day);
+  tx.Commit();return result;
+ }catch(...){return {};}
+}
+std::optional<std::vector<SwapAssetRecord>> Store::SwapAssetHistory(const Key& world,const Key& player,
+                                            std::uint64_t incarnation,std::uint64_t after){
+ try{
+  if(!incarnation||!Nonzero(player))return {};
+  auto& d=*impl_;ReadTransaction tx(d.api,d.db);
+  const auto w=d.WorldRow();if(!w||w->world!=world)return {};
+  Statement rows(d.api,d.db,"SELECT world_revision,terms,assets,a FROM player_trades WHERE "
+     "((a=?1 AND inc_a=?2) OR (b=?1 AND inc_b=?2)) AND world_revision>?3 AND assets IS NOT NULL "
+     "ORDER BY world_revision LIMIT 10");
+  rows.K(1,player);rows.N(2,incarnation);rows.N(3,after);
+  std::vector<SwapAssetRecord> result;
+  while(rows.Next()){
+   const auto terms=ParseSwapRows(rows.B(1,1024));
+   Need(!terms.empty());
+   const bool invert=rows.K<16>(3)!=player;
+   result.push_back({rows.N(0),SwapRows(terms,invert),rows.B(2,8192),invert});
+  }
+  tx.Commit();return result;
+ }catch(...){return {};}
+}
+
+// Both authenticated parties approved exactly these legs and revisions.
+// All transfers commit in one transaction. Only actual stock legs consume
+// a stock revision, so checkpoint history remains contiguous.
+Code Store::SwapShares(const Key& world,const SwapParty& a,const SwapParty& b,
+                       std::span<const SwapLeg> legs,std::uint64_t day,const Key& tradeId,std::string_view assets){
+ try{
+  if(a.player==b.player||legs.size()<2||legs.size()>SwapLimit||!day||day>4000000||assets.size()>8192)return Code::InvalidInput;
+  const auto terms=SwapRows(legs);
+  if(ParseSwapRows(terms).empty()||((legs.back().slot>=SwapCar)!=!assets.empty()))return Code::InvalidInput;
+  const bool mixed=!legs.back().Stock();
+  if(mixed&&!Nonzero(tradeId))return Code::InvalidInput;
   auto& d=*impl_;Transaction tx(d.api,d.db);
   const auto w=d.WorldRow();if(!w||w->world!=world)return Code::WrongWorld;
   if(w->revision>=Max||!w->marketRevision)return Code::Capacity;
@@ -543,12 +633,22 @@ Code Store::SwapShares(const Key& world,const SwapParty& a,const SwapParty& b,
    return owner&&!owner->retired&&owner->incarnation==party.incarnation&&owner->revision==party.revision&&party.revision<=Max-legs.size();
   };
   if(!current(left,a)||!current(right,b))return Code::Stale;
-  std::array<bool,MaxIssuers> seen{};std::set<Key> ids;bool gives=false,takes=false;
+  if(mixed){
+   Statement prior(d.api,d.db,"SELECT 1 FROM player_trades WHERE id=?1");
+   prior.K(1,tradeId);if(prior.Next())return Code::Conflict;
+   Statement put(d.api,d.db,"INSERT INTO player_trades VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)");
+   put.K(1,tradeId);put.N(2,w->revision+1);put.N(3,day);
+   put.K(4,a.player);put.N(5,a.incarnation);put.K(6,b.player);put.N(7,b.incarnation);
+   put.B(8,terms);if(!assets.empty())put.B(9,assets);
+   put.Run();
+   for(const auto* party:{&a,&b})BalanceAt(d.api,d.db,party->player,party->incarnation,day);
+  }
+  std::set<Key> ids;
   std::uint64_t index=0;
   for(const auto& leg:legs){
-   if(!leg.quantity||leg.quantity>Max||leg.slot>=MaxIssuers||seen[leg.slot]||!ids.insert(leg.issuer).second)return Code::InvalidInput;
-   seen[leg.slot]=true;++index;
-   if(leg.give)gives=true;else takes=true;
+   if(!leg.Stock())continue;
+   if(!ids.insert(leg.issuer).second)return Code::InvalidInput;
+   ++index;
    const auto issuer=d.IssuerRow(leg.issuer);
    if(!issuer||!issuer->active||issuer->generation!=leg.generation||issuer->revision>=Max)return Code::Stale;
    for(const auto* party:{&a,&b}){
@@ -573,10 +673,9 @@ Code Store::SwapShares(const Key& world,const SwapParty& a,const SwapParty& b,
    Statement bump(d.api,d.db,"UPDATE issuers SET revision=revision+1 WHERE id=?1");bump.K(1,leg.issuer);bump.Run();
    Need(d.IssuerRow(leg.issuer)->playerOwned==issuer->playerOwned);
   }
-  if(!gives||!takes)return Code::InvalidInput;
   for(const auto* p:{&a,&b}){
    Statement advance(d.api,d.db,"UPDATE players SET revision=?2 WHERE id=?1");
-   advance.K(1,p->player);advance.N(2,p->revision+legs.size());advance.Run();
+   advance.K(1,p->player);advance.N(2,p->revision+index);advance.Run();
   }
   d.WorldRevision(w->revision+1);tx.Commit();return Code::Committed;
  }catch(const DbError& error){return Error(error.code);}catch(...){return Code::StorageFailure;}

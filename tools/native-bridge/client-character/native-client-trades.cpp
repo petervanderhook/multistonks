@@ -1,5 +1,6 @@
 #include "native-client-trades.hpp"
-#include "../ledger/stock-swap.hpp"
+#include "trade-assets.hpp"
+#include "../ledger/swap-balance.hpp"
 #include "../gameplay/action-json.hpp"
 #include <bcrypt.h>
 #include "client-custody-protocol.hpp"
@@ -521,147 +522,7 @@ struct NativeClientTrades::Impl {
         return values.m_Kind==VALUE_ARRAY&&AurieSuccess(engine->GetArraySize(values,size))&&size==gameplay::HostStockSlots
             &&AurieSuccess(engine->GetArrayEntry(values,row.slot,cell))&&cell&&Numeric(*cell)&&cell->ToDouble()==row.delta;
     }
-    struct SwapCell {const char* name;unsigned slot;double before,after;};
-    struct SwapClient {
-        std::uint64_t request=0,next=0,peer=0;
-        std::string state,id,rows,operation,approved;
-        std::vector<SwapCell> writes;
-        bool locked=false,applied=false;
-    } swap;
-    bool PrepareSwap(std::string& held){
-        const auto frame=CurrentUiWorld();
-        if(!frame||!observedAllocation||NativeHoldings()!=*observedAllocation||
-           TradingBan().value_or(true)||WorkUnavailable(*frame).value_or(true))return false;
-        const auto legs=custody::ParseSwapRows(swap.rows);
-        if(legs.empty())return false;
-        // Carry the basis surrendered across the incoming shares. This is
-        // a barter, so neither side earns cash or incurs a purchase expense.
-        double basis=0,received=0;
-        swap.writes.clear();
-        for(const auto& l:legs){
-            if(l.slot>=frame->companies.size()||frame->companies[l.slot].generation!=l.generation
-               ||frame->companies[l.slot].liquidation==1
-               ||ClosureNumber(ClosureCell("stonks_mp_native_company_generations",l.slot))!=l.generation)return false;
-            const auto n=(*observedAllocation)[l.slot];
-            if(!held.empty())held+=',';
-            held+=std::to_string(n);
-            if(l.give){
-                if(n<l.quantity)return false;
-                basis+=ClosureNumber(ClosureCell("company_ac_average",l.slot))*l.quantity;
-            }else received+=static_cast<double>(l.quantity);
-        }
-        if(!received||!(basis>=0&&basis<=custody::Max))return false;
-        for(const auto& l:legs){
-            const auto count=static_cast<double>((*observedAllocation)[l.slot]);
-            const auto q=static_cast<double>(l.quantity);
-            const auto after=l.give?count-q:count+q;
-            const auto price=ClosureNumber(ClosureCell("company_ac_average",l.slot));
-            const auto next=l.give?(after?price:0.0):(count*price+basis*(q/received))/after;
-            if(after>custody::Max||!(next>=0&&after*next<=custody::Max))return false;
-            swap.writes.push_back({"company_ac",l.slot,count,after});
-            swap.writes.push_back({"company_ac_average",l.slot,price,next});
-            if(!l.give){
-                const auto bought=ClosureNumber(ClosureCell("company_ac_bought_number",l.slot));
-                if(bought+q>custody::Max)return false;
-                swap.writes.push_back({"company_ac_bought_number",l.slot,bought,bought+q});
-            }
-        }
-        return true;
-    }
-    void ApplySwap(){
-        ClosureNeed(swap.locked&&!swap.applied&&!swap.writes.empty()&&phase==Phase::Idle);
-        for(const auto& w:swap.writes)ClosureNeed(ClosureNumber(ClosureCell(w.name,w.slot))==w.before);
-        for(const auto& l:custody::ParseSwapRows(swap.rows))
-            ClosureNeed(ClosureNumber(ClosureCell("stonks_mp_native_company_generations",l.slot))==l.generation);
-        try{
-            for(const auto& w:swap.writes)ClosureSet(w.name,w.slot,RValue(w.after));
-            for(const auto& w:swap.writes)ClosureNeed(ClosureNumber(ClosureCell(w.name,w.slot))==w.after);
-        }catch(...){
-            for(const auto& w:swap.writes)ClosureSet(w.name,w.slot,RValue(w.before));
-            throw;
-        }
-        observedAllocation.reset();swap.applied=true;swap.locked=false;
-        Set(Phase::Checkpoint);
-        Status("Stock swap completed.",true);
-    }
-    void TickSwap(){
-        namespace aj=gameplay::actionjson;
-        const auto now=GetTickCount64();
-        if(swap.request){
-            const auto result=session->TakeNativeActionResultFor(swap.request);
-            if(!result)return;
-            swap.request=0;swap.next=now+1000;
-            const auto data=aj::Parse(result->json);
-            const auto state=data?aj::String(*data,"state"):nullptr;
-            if(!state){
-                if(swap.locked||swap.applied)return; // Query again. Never repeat a local transfer.
-                if(swap.operation!="poll"){
-                    Status("Stock swap unavailable. Check the offer and try again.",true);
-                    Global("stonks_mp_swap_reply",RValue(R"({"state":"error"})"));
-                }
-                return;
-            }
-            if(*state=="idle"){
-                if(!swap.id.empty()&&!swap.applied)Status("Stock swap ended without a transfer.",true);
-                if(!swap.id.empty())Global("stonks_mp_swap_reply",RValue(result->json));
-                swap={};swap.next=now+2000;return;
-            }
-            const auto id=aj::String(*data,"id"),rows=aj::String(*data,"legs");
-            const auto peer=aj::Integer(*data,"peer");
-            ClosureNeed(id&&id->size()==32&&id->find_first_not_of("0123456789abcdef")==std::string::npos
-                &&rows&&!custody::ParseSwapRows(*rows).empty()&&peer&&*peer&&*peer<=custody::MaxPlayers);
-            if(*id!=swap.id){
-                ClosureNeed(!swap.locked);
-                swap.approved.clear();swap.applied=false;
-                if(*state=="incoming")Status("New stock swap offer in Contacts.",true);
-            }else ClosureNeed(*rows==swap.rows&&*peer==swap.peer);
-            if(swap.operation=="offer"&&*state=="outgoing"&&*rows==swap.rows&&swap.peer==*peer)swap.approved=*id;
-            const bool changed=*state!=swap.state||*id!=swap.id;
-            swap.state=*state;swap.id=*id;swap.rows=*rows;swap.peer=*peer;
-            if(*state=="done"&&!swap.applied)ApplySwap();
-            if(changed)Global("stonks_mp_swap_reply",RValue(result->json));
-            swap.next=now+(*state=="confirm"?150:900);
-        }
-        if(phase!=Phase::Idle||basket||order||pendingRequest||ClosureBusy()||AllocationBusy())return;
-        std::string op="poll",held;
-        const auto command=ReadGlobal("stonks_mp_swap_request");
-        const bool ui=!swap.locked&&!swap.applied&&command.m_Kind==VALUE_STRING&&!command.ToString().empty();
-        if(ui){
-            const auto data=aj::Parse(command.ToString());
-            const auto choice=data?aj::String(*data,"op"):nullptr;
-            const auto token=data?aj::String(*data,"id"):nullptr;
-            const auto rows=data?aj::String(*data,"legs"):nullptr;
-            const auto peer=data?aj::Integer(*data,"peer"):std::nullopt;
-            if(choice&&peer&&token&&rows&&*choice=="offer"&&swap.id.empty()&&!custody::ParseSwapRows(*rows).empty()){
-                swap.peer=*peer;swap.rows=*rows;op="offer";
-            }else if(choice&&token&&*token==swap.id&&!swap.id.empty()&&(*choice=="decline"||
-                (*choice=="accept"&&swap.state=="incoming"&&rows&&*rows==swap.rows))){
-                op=*choice;
-            }else{
-                Global("stonks_mp_swap_request",RValue(""));
-                Status("Offer changed. Review the swap in Contacts.",true);return;
-            }
-        }else if(swap.applied)op="ack";
-        else if(!swap.locked&&swap.state=="confirm"){
-            if(!TradeQuiet()||CheckpointBusy()||!AllocationReady())return;
-            if(swap.approved!=swap.id||!PrepareSwap(held))op="decline";
-            else op="ready";
-        }else if(now<swap.next)return;
-        else if(swap.id.empty()){
-            swap.next=now+1500;
-            const auto active=ReadGlobal("stonks_mp_swap_poll");
-            if(!Numeric(active)||active.ToDouble()!=1)return;
-        }
-        const auto body=R"({"kind":"stock_swap","op":")"+op+"\",\"id\":\""+swap.id
-            +"\",\"peer\":"+std::to_string(swap.peer)+",\"legs\":\""+swap.rows+"\",\"held\":\""+held
-            +"\",\"incarnation\":"+std::to_string(character->affinity.incarnation)+"}";
-        if(auto request=session->SubmitNativeAction(body)){
-            swap.request=*request;swap.operation=op;
-            if(ui)Global("stonks_mp_swap_request",RValue(""));
-            if(op=="accept")swap.approved=swap.id;
-            if(op=="ready")swap.locked=true;
-        }
-    }
+#include "native-client-swap.inc"
     void AdvanceBasket(){
         if(!basket||!WalletQuiet())return;
         if(basket->next==basket->rows.size()){FinishBasket();return;}
@@ -932,7 +793,7 @@ struct NativeClientTrades::Impl {
         }else if(current->affinity!=character->affinity||current->controller!=character->controller){if(wallet->BlocksNativeTrading())Recovery();return;}
         ObservePersonalShares("outer_tick");
         try{TickAllocation();}catch(...){allocationFault=true;Status("Stock synchronization needs recovery. Rejoin this world.",true);if(callbacks.log)callbacks.log(std::string("native_live_allocation_release failed=1 stage=")+(allocation?AllocationName(allocation->stage):"unprepared")+" native_financial_writes=0");}
-        try{TickSwap();}catch(...){if(swap.locked){allocationFault=true;Recovery();}else Status("Unable to prepare the stock swap.",true);}
+        try{TickSwap();}catch(...){if(swap.locked){allocationFault=true;Recovery();}else {swap.next=GetTickCount64()+3000;RejectSwap();}}
         AdvanceBasket();
         InputUi();
         if(!swap.locked)PollNewsOffer();

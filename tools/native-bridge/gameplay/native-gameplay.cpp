@@ -12,6 +12,7 @@
 #include "ordinary-long-eligibility.hpp"
 #include "../ledger/shared-stock-custody.hpp"
 #include "../ledger/stock-swap.hpp"
+#include "../client-character/trade-assets.hpp"
 #include "../day-transition/native-guest-company-delete.hpp"
 #include "native-company-closure.hpp"
 #include "native-company-merger.hpp"
@@ -641,38 +642,102 @@ struct NativeGameplay::Impl {
         custody::SwapParty party[2];
         unsigned slot[2]{};
         std::vector<custody::SwapLeg> legs;
+        std::string assets;
+        std::uint64_t revision=0;
         std::uint64_t expires=0;
         bool accepted=false,committed=false,ready[2]{},seen[2]{};
         int Side(const Key& k)const{return k==party[0].player?0:k==party[1].player?1:-1;}
     };
     std::vector<Swap> swaps;
     std::string SwapAction(const game::AuthenticatedActionContext& c,const aj::Object& o){
-        Need(aj::ExactKeys(o,{"kind","op","id","peer","legs","incarnation","held"}));
+        const bool extended=aj::ExactKeys(o,{"kind","op","id","peer","legs","incarnation","held","assets","assetRevision"});
+        Need(extended||aj::ExactKeys(o,{"kind","op","id","peer","legs","incarnation","held"}));
+        const auto& assets=extended?Str(o,"assets"):std::string{};
+        const auto assetRevision=extended?UInt(o,"assetRevision"):0;
         if(!CustodyIdentity(c)||failed||!frame)return Error("swap_unavailable");
         const auto& op=Str(o,"op");const auto& id=Str(o,"id");
         const auto now=GetTickCount64();
         std::erase_if(swaps,[&](const auto& s){return s.sessionId!=c.session||s.expires<=now;});
-        auto find=[&](const Key& key){
-            return std::find_if(swaps.begin(),swaps.end(),[&](const auto& s){return s.Side(key)>=0;});
+        auto openFor=[](const Swap& offer,const Key& key){
+            const int side=offer.Side(key);
+            return side>=0&&!offer.seen[side];
         };
         auto friends=[&](const Key& other){
             for(const auto& [a,b]:Store()->FriendPairs(c.session))
                 if((c.player==a&&other==b)||(c.player==b&&other==a))return true;
             return false;
         };
-        auto it=find(c.player);
-        const std::string empty=R"({"kind":"stock_swap","state":"idle"})";
+        auto it=swaps.end();
+        // An explicit review never opens an unrelated offer. General polling
+        // prioritizes settlement over other offers, then incoming over outgoing.
+        int priority=0;
+        for(auto pos=swaps.begin();pos!=swaps.end();++pos){
+            if(!openFor(*pos,c.player))continue;
+            const auto side=pos->Side(c.player);
+            int rank=pos->id==id?4:0;
+            if(op=="poll"){
+                if(pos->committed)rank=5;
+                else if(id.empty())rank=pos->accepted?3:side?2:1;
+            }
+            if(rank>priority){it=pos;priority=rank;}
+        }
+        const auto date=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
+        if(!(date>=1&&date<=4000000))return Error("swap_unavailable");
+        const auto day=static_cast<std::uint64_t>(date);
+        const auto incarnation=UInt(o,"incarnation");
+        auto balance=[&]()->std::string{
+            if(!extended)return {};
+            const auto amounts=custodyStore->SwapEffects(ticket->worldId,c.player,incarnation,day);
+            Need(amounts.has_value());
+            std::string pending;
+            for(const auto& offer:swaps){
+                if(!openFor(offer,c.player)||offer.committed)continue;
+                const auto side=offer.Side(c.player);
+                if(offer.party[side].incarnation!=incarnation)continue;
+                if(!pending.empty())pending+=';';
+                pending+=std::to_string(offer.slot[1-side])+"|"+offer.id+"|"
+                    +(offer.accepted?"confirm":side?"incoming":"outgoing");
+            }
+            return ",\"net\":"+Json(std::to_string(amounts->net))+",\"pending\":"+Json(pending);
+        };
+        auto idle=[&](std::string history=""){
+            return R"({"kind":"stock_swap","state":"idle")"+balance()+history+"}";
+        };
+        // Replay one bounded record at a time before allowing another offer.
+        // A reconnect can miss the entire original commit/ack exchange.
+        if(extended&&(it==swaps.end()||!it->committed)){
+            const auto pending=custodyStore->SwapAssetHistory(ticket->worldId,c.player,incarnation,assetRevision);
+            if(!pending)return Error("swap_unavailable");
+            if(!pending->empty()){
+                const auto& row=pending->front();
+                if(it!=swaps.end())swaps.erase(it);
+                return idle(",\"revision\":"+std::to_string(row.worldRevision)+",\"historyLegs\":"+Json(row.legs)
+                    +",\"historyAssets\":"+Json(row.assets));
+            }
+        }
         if(op=="offer"){
             const auto roster=session->GetHostBootstrap();Need(roster.has_value());
             const auto& list=roster->approvedActors;
             const auto peer=UInt(o,"peer");
             Need(peer&&peer<=list.size()&&id.empty());
             const auto other=list[peer-1];
-            if(it!=swaps.end()||other==c.player||find(other)!=swaps.end()||!friends(other))return Error("swap_busy");
+            if(other==c.player||!friends(other))return Error("swap_busy");
+            unsigned mine=0,theirs=0;
+            for(const auto& offer:swaps){
+                const bool a=openFor(offer,c.player),b=openFor(offer,other);
+                if((a&&b)||(a&&offer.committed))return Error("swap_busy");
+                mine+=a;theirs+=b;
+            }
+            if(mine>=20||theirs>=20||(!extended&&(mine||theirs)))return Error("swap_busy");
             Swap s;s.sessionId=c.session;s.id=Hex(NewKey());s.expires=now+90000;
             s.legs=custody::ParseSwapRows(Str(o,"legs"));
-            if(s.legs.empty())return Error("swap_invalid");
+            if(s.legs.empty()||!ValidTradeAssets(assets,s.legs))return Error("swap_invalid");
+            s.assets=assets;
             for(auto& l:s.legs){
+                if(l.slot>=custody::SwapCash){
+                    if(!extended)return Error("swap_invalid");
+                    continue;
+                }
                 if(l.slot>=frame->issuers.size())return Error("swap_invalid");
                 const auto& i=frame->issuers[l.slot];
                 if(!i.active||i.slot!=l.slot||i.generation!=l.generation)return Error("swap_stale");
@@ -687,27 +752,42 @@ struct NativeGameplay::Impl {
             }
             swaps.push_back(std::move(s));it=swaps.end()-1;
         }
-        if(it==swaps.end())return empty;
+        if(it==swaps.end())return idle();
         auto& s=*it;const int me=s.Side(c.player);
         if(s.party[me].incarnation!=UInt(o,"incarnation"))return Error("swap_stale");
-        auto cancel=[&](){swaps.erase(it);return empty;};
+        auto cancel=[&](){swaps.erase(it);return idle();};
+        if(!extended&&s.legs.back().slot>=custody::SwapCash)return Error("swap_update_required");
         if(op!="poll"&&op!="offer"&&s.id!=id)return Error("swap_stale");
         if(s.committed){
             if(op=="ack")s.seen[me]=true;
             if(s.seen[0]&&s.seen[1])return cancel();
-            if(s.seen[me])return empty;
+            if(s.seen[me])return idle();
         }else if(op=="decline")return cancel();
         else if(op=="accept"||op=="ready"){
-            if(!friends(s.party[1-me].player))return cancel();
+            if(assets!=s.assets||!friends(s.party[1-me].player))return cancel();
             if(op=="accept"){
                 Need(me==1&&Str(o,"legs")==custody::SwapRows(s.legs,true));
-                s.accepted=true;
+                // Queue offers with different friends, but never reserve
+                // either player's wallet twice. Recheck at acceptance since
+                // another offer may have settled since this one was drafted.
+                if(!s.accepted){
+                    for(auto& party:s.party){
+                        for(const auto& other:swaps)
+                            if(other.accepted&&openFor(other,party.player))return Error("swap_busy");
+                        const auto owner=custodyStore->ReadPlayer(ticket->worldId,party.player);
+                        if(!owner||owner->retired||owner->incarnation!=party.incarnation)return cancel();
+                        party.revision=owner->revision;
+                    }
+                    s.accepted=true;
+                    s.expires=std::min<std::uint64_t>(s.expires,now+15000);
+                }
             }else{
                 Need(s.accepted&&Str(o,"legs")==custody::SwapRows(s.legs,me==1));
                 const auto p=custodyStore->ReadPlayer(ticket->worldId,c.player);
                 if(!p||p->revision!=s.party[me].revision||p->retired)return cancel();
                 std::string held;
                 for(const auto& l:s.legs){
+                    if(l.slot>=custody::SwapCash)continue;
                     std::uint64_t count=0;
                     for(const auto& pos:p->positions)if(pos.issuer==l.issuer)count=pos.quantity;
                     if(l.give==(me==0)&&count<l.quantity)return cancel();
@@ -720,18 +800,19 @@ struct NativeGameplay::Impl {
                 if(!s.ready[me]&&!s.ready[1-me])s.expires=std::min<std::uint64_t>(s.expires,now+6000);
                 s.ready[me]=true;
                 if(s.ready[0]&&s.ready[1]){
-                    const auto date=engine->CallBuiltin("variable_global_get",{RValue("mydata")}).ToDouble();
-                    if(!(date>=1&&date<=4000000)||custodyStore->SwapShares(ticket->worldId,s.party[0],s.party[1],s.legs,
-                       static_cast<std::uint64_t>(date))!=custody::Code::Committed)return cancel();
+                    if(custodyStore->SwapShares(ticket->worldId,s.party[0],s.party[1],s.legs,
+                       day,ReadKey(s.id),s.assets)!=custody::Code::Committed)return cancel();
                     s.committed=true;s.expires=now+120000;
                     session->RequireStockCheckpoint(++playerChangeSerial);
                     const auto w=custodyStore->ReadWorld();Need(w.has_value());custodyWorldRevision=w->revision;
+                    s.revision=w->revision;
                 }
             }
         }else Need(op=="offer"||op=="poll");
         const auto state=s.committed?"done":s.accepted?"confirm":me?"incoming":"outgoing";
         return R"({"kind":"stock_swap","state":)"+Json(state)+",\"id\":"+Json(s.id)
-            +",\"peer\":"+std::to_string(s.slot[1-me])+",\"legs\":"+Json(custody::SwapRows(s.legs,me==1))+"}";
+            +",\"peer\":"+std::to_string(s.slot[1-me])+",\"legs\":"+Json(custody::SwapRows(s.legs,me==1))
+            +(extended?",\"assets\":"+Json(s.assets)+",\"revision\":"+std::to_string(s.revision)+balance():"")+"}";
     }
     std::string CustodyAction(const game::AuthenticatedActionContext& c,const aj::Object& o,const std::string& kind){
         if(kind=="custody_split"){
