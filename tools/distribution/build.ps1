@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$Version='proton-227.1',
+    [string]$Version='proton-227.2',
     [switch]$Release,
     [switch]$LauncherOnly
 )
@@ -17,6 +17,11 @@ New-Item -ItemType Directory -Path $output | Out-Null
 & $compiler /nologo /target:winexe "/win32icon:$(Join-Path $PSScriptRoot 'Multistonks.ico')" /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll "/out:$(Join-Path $output 'Multistonks.exe')" (Join-Path $PSScriptRoot 'Multistonks.cs') (Join-Path $PSScriptRoot 'GitHubUpdates.cs')
 if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed.'}
 if($LauncherOnly){Get-Item -LiteralPath (Join-Path $output 'Multistonks.exe');return}
+# Keep release links and the archive's own checksum outside the ZIP.
+$readme=Get-Content -Raw -LiteralPath (Join-Path $repo 'README.md')
+$instructions=[regex]::Match($readme,'(?ms)^# MultiStonks for Steam Proton.*?(?=^## Proton [0-9.]+ checksums|\z)')
+if(!$instructions.Success){throw 'Missing Proton instructions.'}
+[IO.File]::WriteAllText((Join-Path $output 'README.md'),$instructions.Value,[Text.UTF8Encoding]::new($false))
 # ZIPs built on Windows must still contain a Unix shell script.
 $script=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Multistonks.sh')
 [IO.File]::WriteAllText((Join-Path $output 'Multistonks.sh'),$script.Replace("`r`n","`n"),[Text.UTF8Encoding]::new($false))
@@ -75,7 +80,7 @@ New-Item -ItemType Directory -Path (Join-Path $output 'licenses') | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'tools\native-bridge\vendor\YYToolkit-LICENSE') -Destination (Join-Path $output 'licenses\Aurie-YYToolkit-AGPL-3.0.txt')
 Copy-Item -LiteralPath (Join-Path $native 'deps\mbedtls-4.1.2\LICENSE') -Destination (Join-Path $output 'licenses\MbedTLS.txt')
 [IO.File]::WriteAllText((Join-Path $output 'SOURCE.txt'),@'
-Multistonks for Windows
+Multistonks for Steam Proton
 Build instructions are in tools/distribution/README.md. For published
 builds, use the tag matching package.json and the dependency sources
 attached to that release.

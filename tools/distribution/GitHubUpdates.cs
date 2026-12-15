@@ -13,13 +13,22 @@ namespace Multistonks {
 public static partial class App {
  const string Api="https://api.github.com/repos/petervanderhook/multistonks/releases";
  const string PublicKey="<RSAKeyValue><Modulus>8adPM++5T5uLmpxrkm8TFrup3Gne3JSK8d/44VjWGmqJYsY1pyyduC670HOX/TyH2U2bvC9nYMbGSzl2Od1RbXajPfsk1Oli3gJaLbj5oNYn0Nvt8Q4CzIh8UOh6PzbTXJRbRA6SNF1Z35x+xzoJJU+IFiXojX1qIHFbVNypeDlbimdYrtRRYZRewxtXk7ubzZyj9DmATJ3kAdhArZD1vzxJjfsYXRiK9CB/jzhvY0vqF3sVSTwiTyj2X7wJrwQu+iSHtD5UtToixXrp6xQwUuJlTna42d1zitm+OJesaWEPuRK+eQemcO2KOg6WNuDdJj7W45W0Z4IfDF6NiNJ8NeO3QU0L/WqgMc9T/gxCAUxdslDVGiG130tM4G2L8DZYCsgUgVt9dERx4a+Y9l+2engH4ud4dzUFExzZTw6yDBbQJrEYdV3vICbYgvpuoEVNhqStoLYh5+xFedVYnND+kr6BG8SkFasRXitBXsP63NgSCLFys8KBRxklu//7rIJJ</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
- const string Prefix="friend-test-";
+ const string Prefix="proton-";
  public sealed class Asset { public long id; public string name; }
  public sealed class Release { public bool draft; public string tag_name; public Asset[] assets; }
- static int BuildNumber(string tag) {
-  int number;
-  return tag!=null&&tag.StartsWith(Prefix,StringComparison.Ordinal)&&Int32.TryParse(tag.Substring(Prefix.Length),out number)
-   &&number>0&&tag==Prefix+number ? number : 0;
+ static Version ProtonVersion(string tag) {
+  Version version;
+  if(tag==null||!tag.StartsWith(Prefix,StringComparison.Ordinal)
+      ||!Version.TryParse(tag.Substring(Prefix.Length),out version)
+      ||version.Major<1||version.Minor<1||version.Build!=-1||tag!=Prefix+version)return null;
+  return version;
+ }
+ static Release NextRelease(Release[] releases,Version current) {
+  Need(current!=null,"This installation needs a manual update.");
+  return releases.Where(r=>r!=null&&!r.draft)
+   .Select(r=>new {release=r,version=ProtonVersion(r.tag_name)})
+   .Where(r=>r.version!=null&&r.version>current)
+   .OrderByDescending(r=>r.version).Select(r=>r.release).FirstOrDefault();
  }
  static byte[] ReadBounded(Stream input,int limit) {
   using(var output=new MemoryStream()){
@@ -53,12 +62,13 @@ public static partial class App {
   throw new InvalidDataException();
  }
  static readonly string[] PackageNames={
-  "Multistonks.exe","package.json","SOURCE.txt","licenses/Aurie-YYToolkit-AGPL-3.0.txt",
+  "Multistonks.sh","README.md","Multistonks.exe","package.json","SOURCE.txt","licenses/Aurie-YYToolkit-AGPL-3.0.txt",
   "licenses/MbedTLS.txt","payload/AurieCore.dll","payload/AuriePatcher.exe","payload/YYToolkit.dll",
   "payload/StonksMultiplayer.dll","payload/stonks_multiplayer.meow"
  };
  static string Cache { get {return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-Updater");} }
  static string Stage(byte[] zip,byte[] signature,string tag){
+  Need(ProtonVersion(tag)!=null,"Unexpected Proton release.");
   using(var rsa=new RSACryptoServiceProvider(new CspParameters(24))){
    rsa.PersistKeyInCsp=false;rsa.FromXmlString(PublicKey);
    Need(rsa.VerifyData(zip,CryptoConfig.MapNameToOID("SHA256"),signature),"Invalid package signature.");
@@ -82,17 +92,17 @@ public static partial class App {
   return folder;
  }
  sealed class PrivateAccessRequired : Exception {}
- static string CheckRelease(string token,int current,Action authenticated) {
-  Need(current>0,"Local builds need manual updates.");
+ static string CheckRelease(string token,Version current,Action authenticated) {
+  Need(current!=null,"Local builds need manual updates.");
   var releases=Json.Deserialize<Release[]>(Utf8.GetString(Fetch(token,0,1048576)));
   // Cache only after GitHub accepts this login. A later asset download
   // failure should not force the player to re-enter a valid token.
   if(String.IsNullOrEmpty(token)){
-   if(!releases.Any(r=>!r.draft&&BuildNumber(r.tag_name)>0))throw new PrivateAccessRequired();
+   if(!releases.Any(r=>r!=null&&!r.draft&&ProtonVersion(r.tag_name)!=null))throw new PrivateAccessRequired();
   }else if(authenticated!=null)authenticated();
-  var next=releases.Where(r=>!r.draft&&BuildNumber(r.tag_name)>current).OrderByDescending(r=>BuildNumber(r.tag_name)).FirstOrDefault();
+  var next=NextRelease(releases,current);
   if(next==null)return null;
-  var name="MultiStonks-"+BuildNumber(next.tag_name)+".zip";
+  var name="MultiStonks-Proton-"+ProtonVersion(next.tag_name)+".zip";
   long zip=next.assets.Single(a=>a.name==name).id;
   long sig=next.assets.Single(a=>a.name==name+".sig").id;
   Need(zip>0&&sig>0,"Invalid release.");
@@ -103,7 +113,9 @@ public static partial class App {
   Process parent=null;
   try {parent=Process.GetProcessById(pid);}catch(ArgumentException){}
   if(parent!=null)using(parent)Need(parent.WaitForExit(15000),"Please close the installed launcher.");
-  Need(BuildNumber(Payload(PackageRoot).version)>BuildNumber(Payload(root).version),"Already updated.");
+  var installedVersion=ProtonVersion(Payload(root).version);
+  var incoming=ProtonVersion(Payload(PackageRoot).version);
+  Need(installedVersion!=null&&incoming!=null&&incoming>installedVersion,"Expected a newer Proton release.");
   Update(root);
   var installed=Path.Combine(root,"Multistonks.exe");
   Need(Hash(installed)==Hash(Image),"Launcher verification failed.");
@@ -127,16 +139,16 @@ public static partial class App {
   return Utf8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(file),null,DataProtectionScope.CurrentUser));
  }
  public sealed partial class Launcher {
-  int build;
+  Version build;
   void SetupUpdates(){
-   build=BuildNumber(Read<Package>(Path.Combine(root,"package.json")).version);
-   Text="MultiStonks • Build "+build;
-   status.Text="Build "+build;
+   build=ProtonVersion(Read<Package>(Path.Combine(root,"package.json")).version);
+   Text="MultiStonks • Proton "+build;
+   status.Text="Proton "+build;
    status.SetBounds(18,246,395,32);
    var check=ButtonAt("Check for updates",426,238,164,()=>CheckUpdates(null,true));
    var menu=new ContextMenuStrip();
    menu.Items.Add("Forget GitHub token",null,(s,e)=>{
-    try{ForgetAccess(root);status.Text="Build "+build;}
+    try{ForgetAccess(root);status.Text="Proton "+build;}
     catch(Exception){status.Text="Could not remove update settings";}
    });
    menu.Opening+=(s,e)=>e.Cancel=!File.Exists(AccessPath(root));
@@ -145,7 +157,7 @@ public static partial class App {
   }
   void ConfigureUpdates(){
    using(var form=new Form {Icon=Icon,Text="Check for updates",ClientSize=new System.Drawing.Size(410,146),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
-    var prompt=new Label {Left=16,Top=16,Width=378,Height=24,Text="Input GitHub Token for access to private build updates."};
+    var prompt=new Label {Left=16,Top=16,Width=378,Height=24,Text="Enter your GitHub token for private Proton updates."};
     var field=new TextBox {Left=16,Top=46,Width=378,MaxLength=300,UseSystemPasswordChar=true};
     var cancel=new Button {Left=124,Top=96,Width=104,Height=32,Text="Cancel",DialogResult=DialogResult.Cancel};
     var save=new Button {Left=236,Top=96,Width=158,Height=32,Text="Check for updates",DialogResult=DialogResult.OK,Enabled=false};
@@ -173,20 +185,20 @@ public static partial class App {
     }
     string folder=await Task.Run(()=>CheckRelease(token,build,cache));
     if(IsDisposed)return;
-    if(folder==null){status.Text="Build "+build+" • Up to date";return;}
+    if(folder==null){status.Text="Proton "+build+" • Up to date";return;}
     Idle(root);
     var args="--apply-auto "+Process.GetCurrentProcess().Id+" --root \""+root+"\"";
     Process.Start(new ProcessStartInfo(Path.Combine(folder,"Multistonks.exe"),args){WorkingDirectory=folder,UseShellExecute=false});
     Close();
    }catch(PrivateAccessRequired){
     prompt=manual;
-    status.Text=manual?"Build "+build:"Check for updates to refresh access";
+    status.Text=manual?"Proton "+build:"Check for updates to refresh access";
    }catch(CryptographicException){
     status.Text="Update check failed • Check token or signature";
    }catch(WebException error){
     using(var response=error.Response as HttpWebResponse){
      if(manual&&supplied==null&&response!=null&&(response.StatusCode==HttpStatusCode.NotFound||response.StatusCode==HttpStatusCode.Unauthorized)){
-      prompt=true;status.Text="Build "+build;
+      prompt=true;status.Text="Proton "+build;
      }else status.Text=response==null?"Offline • Update check skipped":"GitHub "+(int)response.StatusCode+" • Check repository access";
     }
    }catch(Exception){

@@ -26,7 +26,7 @@ cmake -S "$deps/mbedtls-4.1.2" -B "$deps/mbedtls-build" -G "Visual Studio 17 202
   -DMBEDTLS_FATAL_WARNINGS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
 cmake --build "$deps/mbedtls-build" --config Release --parallel 4
 ./tools/native-bridge/build.ps1
-./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-227 -Version proton-227.1 -Release
+./tools/distribution/build.ps1 -OutputDirectory tools/native-bridge/build/package-227 -Release
 ```
 
 ZIP the contents of `package-227` with the executable at the archive root.

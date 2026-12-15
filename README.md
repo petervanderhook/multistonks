@@ -14,7 +14,13 @@ Experimental Linux client for Windows hosts running MultiStonks 227. Live Proton
 
 4. Press **Play**, install, and enter your username. Choose **Launch → Multiplayer → Join** and enter the host IP and port.
 
-Keep the extracted folder and reuse the same Steam entry for your saves. Clear Launch Options to play singleplayer. Updates for this preview are manual.
+Keep the extracted folder and reuse the same Steam entry for your saves. Clear Launch Options to play singleplayer.
+
+## Automatic updates
+
+Proton 227.1 needs one manual upgrade to 227.2 or later. Extract the newer ZIP into the same folder, start the game through Steam and choose **Update multiplayer**.
+
+In the installed launcher, select **Check for updates** and enter your GitHub token for private builds. After the token is saved, the launcher checks for signed Proton releases at startup. Right-click **Check for updates** to forget the token.
 
 ## Proton 227.1 checksums
 

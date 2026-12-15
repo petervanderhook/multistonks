@@ -20,7 +20,7 @@ public sealed class OwnedFile { public string path; public string sha256; }
 public sealed class WorldSave { public string id; public string name; public string game; }
 public sealed class InstallState {
  public int schema=1; public string edition; public string originalDirectory; public string executableSha256;
- public string originalExecutableSha256; public string originalDataSha256;
+ public string launcherSha256; public string originalExecutableSha256; public string originalDataSha256;
  public string selectedProfile;
  public List<OwnedFile> files=new List<OwnedFile>(); public List<WorldSave> worlds=new List<WorldSave>();
 }
@@ -133,7 +133,7 @@ public static partial class App {
   Need(!File.Exists(StatePath(root)),"This destination already has a multiplayer installation. Launch it or choose a new folder."); Idle(root);
   Need(!File.Exists(Path.Combine(root,"incomplete-installation.json")),"An interrupted setup is preserved here. Remove that partial installation first, or choose a new folder.");
   var package=Payload(PackageRoot); var dll=Path.Combine(PackageRoot,"payload","StonksMultiplayer.dll"); Need(Probe(dll,Path.Combine(source,"STONKS-9800.exe"))==(edition=="Steam"?1:2),"Unsupported or changed game files. This build supports Steam 0.11.0.5 and GOG 0.11.0.5.");
-  var originalExe=Hash(Path.Combine(source,"STONKS-9800.exe")); var originalData=Hash(Path.Combine(source,"data.win")); var state=new InstallState {edition=edition,originalDirectory=source,originalExecutableSha256=originalExe,originalDataSha256=originalData};
+  var originalExe=Hash(Path.Combine(source,"STONKS-9800.exe")); var originalData=Hash(Path.Combine(source,"data.win")); var state=new InstallState {launcherSha256=Hash(Image),edition=edition,originalDirectory=source,originalExecutableSha256=originalExe,originalDataSha256=originalData};
   var archive=Directory.Exists(root)?Directory.GetFiles(root,"uninstalled-*.json").OrderByDescending(Path.GetFileName,StringComparer.Ordinal).FirstOrDefault():null;
   InstallState previous=null;
   if(archive!=null) { previous=State(root,archive); Need(previous.edition==edition&&previous.originalExecutableSha256==originalExe&&previous.originalDataSha256==originalData,"Preserved worlds belong to a different game build. Choose a new folder."); state.worlds=previous.worlds; state.selectedProfile=previous.selectedProfile; if(previous.executableSha256!=null) { var retained=RetainedImage(root,previous.executableSha256); OrdinaryAncestors(Path.GetDirectoryName(retained)); Need(Hash(retained)==previous.executableSha256,"The retained game image changed. Existing profiles were preserved; use a new folder."); } }
@@ -186,6 +186,11 @@ public static partial class App {
   var marker=PendingUpdate(root);
   var resume=File.Exists(marker);
   var installed=resume?null:Payload(root);
+  if(!resume) {
+   var previous=ProtonVersion(installed.version);
+   var next=ProtonVersion(incoming.version);
+   Need(previous!=null&&next!=null&&next>=previous,"Use the same or a newer Proton package.");
+  }
   var exe=Exe(root);
   OrdinaryAncestors(Game(root));
   Need(Hash(exe)==state.executableSha256&&Hash(Path.Combine(Game(root),"data.win"))==state.originalDataSha256,
@@ -224,6 +229,7 @@ public static partial class App {
   var destinations=targets.Select(t=>Path.Combine(root,Relative(t))).ToArray();
   var current=destinations.Select(Hash).ToArray();
   Need(System.Reflection.AssemblyName.GetAssemblyName(destinations[0]).Name=="Multistonks","The installed launcher is unrecognized.");
+  state.launcherSha256=Hash(Image);
   var metadata=Json.Serialize(state);
   var desired=sources.Select(Hash).ToList();
   using(var sha=SHA256.Create())desired.Add(Hex(sha.ComputeHash(Utf8.GetBytes(metadata))));
@@ -414,6 +420,17 @@ public static partial class App {
  }
  static Dictionary<string,string> Arguments(string[] args) { var result=new Dictionary<string,string>(); for(int i=0;i<args.Length;i++) { Need(args[i].StartsWith("--")&&!result.ContainsKey(args[i]),"Invalid command arguments."); var key=args[i]; result[key]=(i+1<args.Length&&!args[i+1].StartsWith("--"))?args[++i]:""; } return result; }
  static void Result(Dictionary<string,string> args,object value) { if(args.ContainsKey("--result")) WriteNew(Path.GetFullPath(args["--result"]),Json.Serialize(value)); }
+ // Steam always starts the extracted package. After a signed update the
+ // installed launcher can be newer than this permanent entry point.
+ static bool UseInstalledProton(string root,string installed) {
+  if(SamePath(PackageRoot,root)||!File.Exists(StatePath(root))||File.Exists(PendingUpdate(root))||!File.Exists(installed))return false;
+  var current=ProtonVersion(Payload(root).version);
+  var extracted=ProtonVersion(Payload(PackageRoot).version);
+  if(current==null||extracted==null||current<extracted)return false;
+  var expected=current==extracted?Hash(Image):State(root).launcherSha256;
+  Need(expected!=null&&Hash(installed)==expected,"Installed launcher changed. Extract the latest Proton package to repair it.");
+  return true;
+ }
  [STAThread] public static int Main(string[] argv) {
   Dictionary<string,string> args=null; try {
    args=Arguments(argv);
@@ -432,11 +449,8 @@ public static partial class App {
     Need(File.Exists(Path.Combine(steamFolder,"STONKS-9800.exe")),"Steam game folder unavailable.");
     OrdinaryAncestors(steamFolder,true);
     OrdinaryAncestors(root);
-    // Steam invokes the extracted launcher every time. Reopen the installed
-    // copy only for this exact build, or offer setup/update as usual.
     var installed=Path.Combine(root,"Multistonks.exe");
-    if(!SamePath(PackageRoot,root)&&File.Exists(StatePath(root))&&!File.Exists(PendingUpdate(root))
-        &&File.Exists(installed)&&Hash(installed)==Hash(Image)&&Payload(root).version==Payload(PackageRoot).version) {
+    if(UseInstalledProton(root,installed)) {
      using(var process=Process.Start(new ProcessStartInfo(installed){WorkingDirectory=root,UseShellExecute=false})) {
       process.WaitForExit();return process.ExitCode;
      }
@@ -571,7 +585,8 @@ public static partial class App {
     });
     ButtonAt("Uninstall",426,182,164,ConfirmUninstall);
    }
-   status.Text="Proton preview 227.1"; status.SetBounds(18,246,395,30); Controls.Add(status);
+   Controls.Add(status);
+   if(SamePath(root,PackageRoot))SetupUpdates();
   }
   bool PromptProfile(){
    using(var prompt=new Form {Icon=Icon,Text="Multiplayer profile",ClientSize=new System.Drawing.Size(370,144),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
