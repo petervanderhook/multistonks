@@ -1672,7 +1672,10 @@ void TickNativeGuestRetirement() noexcept {try{
                 stonks::creation::CreationStore creationJournal(multiplayerProfile->NativeGameRoot().parent_path().parent_path()/"character-state");
                 const auto& ticket=report.source->localCreation;
                 const auto retired=creationJournal.CancelFailure(ticket.worldId,ticket.context.session,ticket.context.host,stonks::creation::FailureKind::Failed);
-                if(retired.code!=stonks::creation::Code::Committed&&retired.code!=stonks::creation::Code::Duplicate)return;
+                const bool alreadyCancelled=retired.code==stonks::creation::Code::Conflict&&retired.record
+                    &&retired.record->phase==stonks::creation::Phase::Cancelled&&retired.record->nativeAssigned
+                    &&retired.record->worldId==ticket.worldId&&retired.record->context==ticket.context;
+                if(!alreadyCancelled&&retired.code!=stonks::creation::Code::Committed&&retired.code!=stonks::creation::Code::Duplicate)return;
                 if(!nativeClientTrades->ResetAfterRetirement())return;
                 // The old actor is durably fenced and all trade work resolved.
                 // Its queued days must not become the replacement's personal
@@ -4814,12 +4817,12 @@ bool BeginTitleRetirement(const stonks::clientcharacter::JoinWorld& joined){
     stonks::creation::CreationStore journal(multiplayerProfile->NativeGameRoot().parent_path().parent_path()/"character-state");
     std::optional<stonks::clientcharacter::LocalCharacter> retiring;
     for(unsigned slot=0;slot<16;++slot)if(slots&(1u<<slot)){
-        const auto saved=journal.LookupSlot("saveslot_"+std::to_string(slot));
+        auto saved=journal.LookupSlot("saveslot_"+std::to_string(slot));
         if(saved.code==stonks::creation::Code::Missing)continue;
         if(retiring||saved.code!=stonks::creation::Code::Committed||!saved.record
             ||(nativeTitleLoadSelection&&nativeTitleLoadSelection->slot!=slot)
             ||!multiplayerProfile->AllowsNativeLoad({a.remoteWorld,a.player},slot,a.incarnation)
-            ||!stonks::clientrejoin::detail::EligibleTicket(*saved.record,slot,joined))return false;
+            ||!stonks::clientrejoin::detail::RecoverTicket(*saved.record,slot,joined,multiplayerProfile->NativeGameRoot()))return false;
         retiring.emplace();retiring->affinity=a;retiring->localCreation=*saved.record;
     }
     if(!retiring)return false;

@@ -43,6 +43,7 @@ struct HostCreationBinding::Impl {
     std::filesystem::path clientJournalRoot;
     std::unique_ptr<creation::CreationStore> clientStore;
     std::optional<creation::Record> ticket;
+    std::optional<creation::Key> savedLocalTicket;
     // Independent scalar copy, never an alias of a runner array belonging to
     // the menu that native startup destroys. Cancellation may create a new
     // menu ID; its native preference/return-state array can be empty.
@@ -220,6 +221,10 @@ struct HostCreationBinding::Impl {
     }
     void PersistTerminal(){
         if(!ticket||!creation)return;
+        // Native creation owns the continuation until the title returns.
+        // Its cancellation at that point ends an already playable session,
+        // not the saved character. Retirement has its own host-confirmed path.
+        if(creation->AuthorityKind()==CreationAuthorityKind::ClientLocal&&savedLocalTicket==ticket->worldId)return;
         auto* activeStore=creation->AuthorityKind()==CreationAuthorityKind::ClientLocal?clientStore.get():store.get();if(!activeStore)return;
         if(creation->Phase()!=HostCreationPhase::Failed&&creation->Phase()!=HostCreationPhase::Cancelled)return;
         const auto result=activeStore->CancelFailure(ticket->worldId,ticket->context.session,ticket->context.host,
@@ -425,6 +430,12 @@ bool HostCreationBinding::BeginTrustedClient(DWORD thread,const HostCreationRequ
 }catch(...){s.error="Native multiplayer character could not start.";if(s.logger)s.logger(std::string("native_client_begin exception stage=")+s.clientBeginStage);return false;}}
 bool HostCreationBinding::BeginTrustedWorldWorker(DWORD thread,const HostCreationRequest& request,std::function<bool()> ready){try{return impl_->BeginWorldWorker(thread,request,std::move(ready));}catch(...){impl_->error="Dedicated world startup was not accepted.";return false;}}
 bool HostCreationBinding::ClearClientLocalAuthority(){auto& s=*impl_;if(s.creation&&!s.creation->ClearClientLocalCallbacks())return false;s.clientReader={};s.clientSlotPreparer={};return true;}
+bool HostCreationBinding::ConfirmLocalSave(const creation::Record& saved){
+    const auto pending=PendingLocalCharacter();
+    if(!pending||pending->worldId!=saved.worldId||pending->context!=saved.context)return false;
+    impl_->savedLocalTicket=pending->worldId;
+    return true;
+}
 std::optional<creation::Record> HostCreationBinding::PendingLocalCharacter()const{
     const auto& s=*impl_;if(!s.thread||GetCurrentThreadId()!=s.thread||!s.creation||!s.ticket||!s.clientReader
         ||s.creation->AuthorityKind()!=CreationAuthorityKind::ClientLocal||s.creation->Phase()!=HostCreationPhase::HostCharacter

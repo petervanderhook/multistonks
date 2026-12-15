@@ -203,7 +203,10 @@ struct NativeClientCharacter::Impl {
      if(OpeningComplete(*control)&&GetTickCount64()>=nextSaveCheck&&saveChecks<40){++saveChecks;nextSaveCheck=GetTickCount64()+250;
       At("savedb_get");const auto db=Script("savedb_get",0xcc0790,0xcc0410,{});
       At("savedb_slot_has_saves");const auto listed=Script("savedb_slot_has_saves",0xcd22c0,0xcd1f40,{db,RValue(ticket->context.slotKey)});
-      if((Numeric(listed)||listed.m_Kind==VALUE_BOOL)&&listed.ToDouble()==1&&OpeningComplete(*control)){character->nativeSaveListed=true;State(Phase::LocalCharacter,"Your multiplayer character is ready.");}
+      if((Numeric(listed)||listed.m_Kind==VALUE_BOOL)&&listed.ToDouble()==1&&OpeningComplete(*control)){
+       At("seal_local_creation");if(!binding->ConfirmLocalSave(*ticket))throw 1;
+       character->nativeSaveListed=true;State(Phase::LocalCharacter,"Your multiplayer character is ready.");
+      }
      }
     }
    }

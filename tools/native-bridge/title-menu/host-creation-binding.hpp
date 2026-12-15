@@ -46,6 +46,8 @@ public:
     // the non-player worker actor. Never used for a visible player's choices.
     bool BeginTrustedWorldWorker(DWORD engineThread,const HostCreationRequest&,std::function<bool()> captureReady);
     std::optional<creation::Record> PendingLocalCharacter()const;
+    // Only after the actual native save has been listed for this ticket.
+    bool ConfirmLocalSave(const creation::Record&);
     CreationAuthorityKind AuthorityKind()const noexcept;
     HostCreationPhase Phase()const noexcept;
     bool CanShutdown()const noexcept;

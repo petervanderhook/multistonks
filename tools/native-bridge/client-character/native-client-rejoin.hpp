@@ -63,6 +63,10 @@ struct Reconstruction {
  bool Ready()const noexcept{return complete&&stepReturned&&alarmReturned&&!failed&&!stepActive&&!childActive&&!alarmActive;}
 };
 bool EligibleTicket(const creation::Record&,unsigned slot,const clientcharacter::JoinWorld&) noexcept;
+bool CheckpointTicket(const creation::Record&,unsigned slot,const clientcharacter::JoinWorld&,
+                      const clientcharacter::LocalCharacter&) noexcept;
+bool RecoverTicket(creation::Record&,unsigned slot,const clientcharacter::JoinWorld&,
+                   const std::filesystem::path& nativeRoot) noexcept;
 bool NoTradeHostProof(const clientcharacter::JoinWorld&,const clientcustody::Registration&,const WorldView&) noexcept;
 bool SafeNativePath(std::string_view) noexcept;
 bool NoTradeJournals(const std::filesystem::path&) noexcept;

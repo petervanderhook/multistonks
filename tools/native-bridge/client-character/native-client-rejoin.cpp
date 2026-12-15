@@ -19,6 +19,23 @@
 #include <limits>
 
 namespace stonks::clientrejoin {
+// Older builds could mark a finished creation as cancelled when the player
+// returned to the title. Recover its original phase in memory only, using
+// the authenticated character's durable checkpoint as independent proof.
+bool detail::RecoverTicket(creation::Record& r,unsigned slot,const clientcharacter::JoinWorld& j,
+                           const std::filesystem::path& nativeRoot)noexcept{try{
+ if(EligibleTicket(r,slot,j))return true;
+ if(r.phase!=creation::Phase::Cancelled&&r.phase!=creation::Phase::Failed)return false;
+ const auto metadata=nativeRoot.parent_path().parent_path()/"client-checkpoints";
+ if(!std::filesystem::is_regular_file(metadata/"client-checkpoint.sqlite3"))return false;
+ clientcheckpointstore::Store store(metadata,nativeRoot);
+ const auto& a=j.authority;
+ const auto head=store.LookupResourceHead(a.remoteWorld,a.player,a.incarnation);
+ if(head.code!=clientcheckpointstore::Code::Stored||!head.record
+    ||!CheckpointTicket(r,slot,j,head.record->observation.frontier.character))return false;
+ r.phase=creation::Phase::CharacterSelecting;
+ return true;
+}catch(...){return false;}}
 namespace {
 using namespace YYTK;using namespace Aurie;
 void Need(bool b){if(!b)throw 1;}
@@ -126,7 +143,10 @@ struct NativeClientRejoin::Impl {
   At("catalog_selected_row_array");auto selected=engine->CallBuiltin("array_create",{RValue(1),RValue(0.0)});std::size_t selectedSize=0;RValue* selectedRow=nullptr;Need(selected.m_Kind==VALUE_ARRAY&&AurieSuccess(engine->GetArraySize(selected,selectedSize))&&selectedSize==1&&AurieSuccess(engine->GetArrayEntry(selected,0,selectedRow))&&selectedRow);*selectedRow=row;
   return Call(Target,{selected});
  }
- void Catalog(){At("profile_slot_affinity");const auto& a=owner->authority;Need(profile->AllowsNativeLoad({a.remoteWorld,a.player},slot,a.incarnation));if(!traded&&!callbacks.tradedCheckpointResumeEnabled)Need(detail::NoTradeJournals(JournalRoot()));creation::CreationStore journal(callbacks.creationJournalRoot);const auto saved=journal.LookupSlot("saveslot_"+std::to_string(slot));Need(saved.code==creation::Code::Committed&&saved.record&&detail::EligibleTicket(*saved.record,slot,*owner));local=saved.record;
+ void Catalog(){At("profile_slot_affinity");const auto& a=owner->authority;Need(profile->AllowsNativeLoad({a.remoteWorld,a.player},slot,a.incarnation));if(!traded&&!callbacks.tradedCheckpointResumeEnabled)Need(detail::NoTradeJournals(JournalRoot()));creation::CreationStore journal(callbacks.creationJournalRoot);
+  auto saved=journal.LookupSlot("saveslot_"+std::to_string(slot));
+  Need(saved.code==creation::Code::Committed&&saved.record&&detail::RecoverTicket(*saved.record,slot,*owner,profile->NativeGameRoot()));
+  local=saved.record;
   At("catalog_native_selection");const auto db=Call(Get,{});RValue row;
   const auto nativeSelection=callbacks.selectedNativeLoad?callbacks.selectedNativeLoad():std::nullopt;
   if(nativeSelection)Need(nativeSelection->slot==slot);
@@ -524,8 +544,14 @@ bool NativeClientRejoin::Begin(DWORD t,unsigned slot){auto& s=*impl_;try{
  // durable native assignment before sending any host registration request.
  s.At("local_creation_before_registration");
  creation::CreationStore creationJournal(s.callbacks.creationJournalRoot);
- const auto savedCreation=creationJournal.LookupSlot("saveslot_"+std::to_string(slot));
- Need(savedCreation.code==creation::Code::Committed&&savedCreation.record&&detail::EligibleTicket(*savedCreation.record,slot,*j));
+ auto savedCreation=creationJournal.LookupSlot("saveslot_"+std::to_string(slot));
+ Need(savedCreation.code==creation::Code::Committed&&savedCreation.record);
+ const auto phase=savedCreation.record->phase;
+ s.At(phase==creation::Phase::Cancelled?"cancelled_creation_checkpoint":
+      phase==creation::Phase::Failed?"failed_creation_checkpoint":"creation_ticket_identity");
+ Need(detail::RecoverTicket(*savedCreation.record,slot,*j,s.profile->NativeGameRoot()));
+ if(phase!=savedCreation.record->phase&&s.callbacks.log)s.callbacks.log("native_client_rejoin saved_ticket_verified_from_checkpoint=1 journal_modified=0");
+ s.At("trade_journal_preflight");
  const auto journal=clientjournal::RootForIncarnation(s.callbacks.tradeJournalRoot,j->authority.incarnation);Need(journal.has_value());
  const bool traded=!detail::NoTradeJournals(*journal);Need(!traded||s.callbacks.tradedCheckpointResumeEnabled);
  s.owner=j;s.slot=slot;s.traded=traded;s.registration.reset();s.local.reset();s.character.reset();s.resumedEpoch.reset();s.checkpoint.reset();s.ownerNativeSave.reset();s.checkpointHistory.reset();s.checkpointStore.reset();s.reconciliation.reset();s.loaded.reset();s.postWarmup.reset();s.inventory={};
