@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$Version='proton-227.2',
+    [string]$Version='proton-227.3',
     [switch]$Release,
     [switch]$LauncherOnly
 )

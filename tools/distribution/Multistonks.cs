@@ -51,15 +51,34 @@ public static partial class App {
   Need(result.Length>3 && result.Length<220 && result[1]==':',"Choose a normal local Windows folder."); return result;
  }
  static bool Under(string path,string parent) { return path.StartsWith(parent.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase); }
- static void OrdinaryAncestors(string path,bool readOnlyInput=false) {
-  // On Linux /home can be a symlink to /var/home. Only allow this one
-  // ancestor while reading installer inputs. Always check the leaf itself.
-  var leaf=new DirectoryInfo(path);
-  for(var item=leaf;item!=null;item=item.Parent) {
-   if(!item.Exists||(item.Attributes&FileAttributes.ReparsePoint)==0)continue;
-   if(readOnlyInput&&item!=leaf&&String.Equals(item.FullName,@"Z:\home",StringComparison.OrdinalIgnoreCase))continue;
-   throw new InvalidOperationException("Linked folders are not supported: "+item.FullName);
+ // A pasted Unix path is absolute on Proton's Z: drive, even if setup
+ // happens to be running on C:. Never use this conversion for destinations.
+ static string GameSource(string value) {
+  var path=(value??"").Trim();
+  if(path.Length>=2&&((path[0]=='"'&&path[path.Length-1]=='"')||(path[0]=='\''&&path[path.Length-1]=='\'')))
+   path=path.Substring(1,path.Length-2);
+  if(path.StartsWith("/",StringComparison.Ordinal)) {
+   Need(!path.StartsWith("//",StringComparison.Ordinal)&&!path.Contains('\\')&&!path.Contains(':'),
+        "Choose a local Linux game folder.");
+   path="Z:"+path.Replace('/','\\');
   }
+  var source=Full(path);
+  OrdinaryAncestors(source,source);
+  Need(File.Exists(Path.Combine(source,"STONKS-9800.exe"))&&File.Exists(Path.Combine(source,"data.win")),
+       "Could not find STONKS-9800.exe and data.win in "+source+". Select the game folder.");
+  return source;
+ }
+ static void OrdinaryAncestors(string path,string inputRoot=null) {
+  // Linux may mount the home directory or Steam library through links.
+  // For read-only Z: inputs, verify the selected root and everything below
+  // it. All destinations still require an ordinary path up to the drive.
+  bool linuxInput=inputRoot!=null&&inputRoot.StartsWith(@"Z:\",StringComparison.OrdinalIgnoreCase);
+  for(var item=new DirectoryInfo(path);item!=null;item=item.Parent) {
+   if(item.Exists&&(item.Attributes&FileAttributes.ReparsePoint)!=0)
+    throw new InvalidOperationException("Linked folders are not supported: "+item.FullName);
+   if(linuxInput&&String.Equals(item.FullName,inputRoot,StringComparison.OrdinalIgnoreCase))return;
+  }
+  Need(!linuxInput,"Input outside the selected game or package folder.");
  }
  static void OrdinaryFile(string path) { Need(File.Exists(path) && (File.GetAttributes(path)&(FileAttributes.Directory|FileAttributes.ReparsePoint))==0,"Expected an ordinary file: "+path); }
  static string Hash(string path) { OrdinaryFile(path); using(var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)) using(var sha=SHA256.Create()) return Hex(sha.ComputeHash(stream)); }
@@ -89,7 +108,7 @@ public static partial class App {
   return state;
  }
  static Package Payload(string folder) {
-  OrdinaryAncestors(Path.Combine(folder,"payload"),SamePath(folder,PackageRoot)); var package=Read<Package>(Path.Combine(folder,"package.json")); Need(package.schema==1&&package.files!=null&&package.files.Count>=5&&package.files.Count<=32,"Unsupported mod package.");
+  OrdinaryAncestors(Path.Combine(folder,"payload"),SamePath(folder,PackageRoot)?folder:null); var package=Read<Package>(Path.Combine(folder,"package.json")); Need(package.schema==1&&package.files!=null&&package.files.Count>=5&&package.files.Count<=32,"Unsupported mod package.");
   var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase); foreach(var file in package.files) {
    Need(!String.IsNullOrEmpty(file.name)&&file.name!="."&&file.name!=".."&&!file.name.Contains(':')&&file.name.IndexOfAny(Path.GetInvalidFileNameChars())<0&&Path.GetFileName(file.name)==file.name&&seen.Add(file.name),"Invalid package file name.");
    Need(Hash(Path.Combine(folder,"payload",file.name))==file.sha256,"Package file failed its checksum: "+file.name);
@@ -111,15 +130,15 @@ public static partial class App {
   Need(Under(destination,root),"Installation file escaped its folder."); state.files.Add(new OwnedFile {path=destination.Substring(root.Length+1).Replace('\\','/'),sha256=Hash(destination)});
  }
  static void CopyAsset(string source,string target,string root,InstallState state) {
-  OrdinaryFile(source); OrdinaryAncestors(Path.GetDirectoryName(source),true); Directory.CreateDirectory(Path.GetDirectoryName(target)); OrdinaryAncestors(Path.GetDirectoryName(target)); File.Copy(source,target,false); AddOwned(root,state,target);
+  OrdinaryFile(source);
+  OrdinaryAncestors(Path.GetDirectoryName(source),Under(source,state.originalDirectory)?state.originalDirectory:PackageRoot);
+  var destination=Path.GetDirectoryName(target);
+  OrdinaryAncestors(destination); Directory.CreateDirectory(destination); OrdinaryAncestors(destination);
+  File.Copy(source,target,false); AddOwned(root,state,target);
  }
- static void CopyTree(string source,string destination,string root,InstallState state) {
-  OrdinaryAncestors(source); foreach(var file in Directory.GetFiles(source)) CopyAsset(file,Path.Combine(destination,Path.GetFileName(file)),root,state);
-  foreach(var directory in Directory.GetDirectories(source)) CopyTree(directory,Path.Combine(destination,Path.GetFileName(directory)),root,state);
- }
- static void CollectAssets(string source,string destination,Dictionary<string,string> files) {
-  OrdinaryAncestors(source,true); foreach(var file in Directory.GetFiles(source)) { OrdinaryFile(file); files.Add(Path.Combine(destination,Path.GetFileName(file)),file); }
-  foreach(var directory in Directory.GetDirectories(source)) CollectAssets(directory,Path.Combine(destination,Path.GetFileName(directory)),files);
+ static void CollectAssets(string inputRoot,string source,string destination,Dictionary<string,string> files) {
+  OrdinaryAncestors(source,inputRoot); foreach(var file in Directory.GetFiles(source)) { OrdinaryFile(file); files.Add(Path.Combine(destination,Path.GetFileName(file)),file); }
+  foreach(var directory in Directory.GetDirectories(source)) CollectAssets(inputRoot,directory,Path.Combine(destination,Path.GetFileName(directory)),files);
  }
  static void KeepPackageFile(string source,string destination) {
   OrdinaryAncestors(Path.GetDirectoryName(destination)); if(File.Exists(destination)) Need(Hash(source)==Hash(destination),"A different setup package already exists in this folder. Use a new folder for this build."); else File.Copy(source,destination,false);
@@ -128,8 +147,8 @@ public static partial class App {
   Need(hash!=null&&hash.Length==64&&hash.All(Uri.IsHexDigit),"Invalid retained game hash."); return Path.Combine(root,"retained-runtime",hash.ToLowerInvariant()+".bin");
  }
  public static InstallState Install(string source,string root,string edition) {
-  source=Full(source); root=Full(root); Need(edition=="Steam"||edition=="GOG","Choose Steam or GOG."); Need(root.Length<=90,"Choose a shorter installation path (90 characters maximum).");
-  Need(!String.Equals(root,source,StringComparison.OrdinalIgnoreCase)&&!Under(root,source)&&!Under(source,root),"Keep the multiplayer installation separate from the original game."); OrdinaryAncestors(source,true); OrdinaryAncestors(root);
+  source=GameSource(source); root=Full(root); Need(edition=="Steam"||edition=="GOG","Choose Steam or GOG."); Need(root.Length<=90,"Choose a shorter installation path (90 characters maximum).");
+  Need(!String.Equals(root,source,StringComparison.OrdinalIgnoreCase)&&!Under(root,source)&&!Under(source,root),"Keep the multiplayer installation separate from the original game."); OrdinaryAncestors(root);
   Need(!File.Exists(StatePath(root)),"This destination already has a multiplayer installation. Launch it or choose a new folder."); Idle(root);
   Need(!File.Exists(Path.Combine(root,"incomplete-installation.json")),"An interrupted setup is preserved here. Remove that partial installation first, or choose a new folder.");
   var package=Payload(PackageRoot); var dll=Path.Combine(PackageRoot,"payload","StonksMultiplayer.dll"); Need(Probe(dll,Path.Combine(source,"STONKS-9800.exe"))==(edition=="Steam"?1:2),"Unsupported or changed game files. This build supports Steam 0.11.0.5 and GOG 0.11.0.5.");
@@ -140,7 +159,7 @@ public static partial class App {
   Need(!Directory.Exists(Game(root))||archive!=null,"This folder contains an unrecognized game copy. Choose a new folder.");
   var assets=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   foreach(var name in AssetFiles) if(File.Exists(Path.Combine(source,name))) assets.Add(Path.Combine(Game(root),name),Path.Combine(source,name));
-  foreach(var name in AssetDirectories) if(Directory.Exists(Path.Combine(source,name))) CollectAssets(Path.Combine(source,name),Path.Combine(Game(root),name),assets);
+  foreach(var name in AssetDirectories) if(Directory.Exists(Path.Combine(source,name))) CollectAssets(source,Path.Combine(source,name),Path.Combine(Game(root),name),assets);
   var mappings=new Dictionary<string,string> {{"AurieCore.dll","mods/Native/AurieCore.dll"},{"YYToolkit.dll","mods/Aurie/YYToolkit.dll"},{"StonksMultiplayer.dll","mods/Aurie/StonksMultiplayer.dll"},{"stonks_multiplayer.meow","mods/stonks_multiplayer.meow"}};
   foreach(var mapping in mappings) assets.Add(Path.Combine(Game(root),Relative(mapping.Value)),Path.Combine(PackageRoot,"payload",mapping.Key));
   foreach(var target in assets.Keys.Concat(RuntimeFlags.Select(flag=>Path.Combine(Game(root),flag))).Concat(new[]{Path.Combine(Game(root),"mods","mods_config.json")})) { OrdinaryAncestors(Path.GetDirectoryName(target)); Need(!File.Exists(target)&&!Directory.Exists(target),"A preserved or changed file would be overwritten: "+target+". Choose a new installation folder."); }
@@ -352,7 +371,21 @@ public static partial class App {
    return code;
   } finally { CloseHandle(child.process); }
  }
- static string DefaultRoot {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-01105");}}
+ static string LocalData {
+  get {
+   var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+   if(!String.IsNullOrEmpty(local)&&!local.StartsWith(@"Z:\",StringComparison.OrdinalIgnoreCase))return local;
+   // Some runtimes expose the Linux home as LocalAppData. New installs
+   // belong inside the prefix. Do not silently strand an existing profile.
+   if(!String.IsNullOrEmpty(local)&&Directory.Exists(Path.Combine(local,"MultiStonks-01105")))
+    throw new InvalidOperationException("Existing multiplayer data found in "+local+". Open its installed launcher to keep your profiles.");
+   var profile=Environment.GetEnvironmentVariable("USERPROFILE");
+   Need(!String.IsNullOrEmpty(profile)&&profile.StartsWith(@"C:\users\",StringComparison.OrdinalIgnoreCase),
+        "Proton's Windows user folder is unavailable. Start STONKS-9800 through Steam.");
+   return Path.Combine(profile,"AppData","Local");
+  }
+ }
+ static string DefaultRoot {get{return Path.Combine(LocalData,"MultiStonks-01105");}}
  static bool SamePath(string a,string b){return String.Equals(Full(a),Full(b),StringComparison.OrdinalIgnoreCase);}
  // The interactive purge is confined to the dedicated installation and updater
  // directories. Neither a manifest entry nor a command-line root can expand it.
@@ -445,9 +478,7 @@ public static partial class App {
    string steamFolder;
    if(args.TryGetValue("--proton-game",out steamFolder)) {
     Need(args.Count==1,"Use the Steam launch command from the Proton package.");
-    steamFolder=Full(steamFolder);
-    Need(File.Exists(Path.Combine(steamFolder,"STONKS-9800.exe")),"Steam game folder unavailable.");
-    OrdinaryAncestors(steamFolder,true);
+    steamFolder=GameSource(steamFolder);
     OrdinaryAncestors(root);
     var installed=Path.Combine(root,"Multistonks.exe");
     if(UseInstalledProton(root,installed)) {
@@ -542,7 +573,7 @@ public static partial class App {
      steamFolder??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam","steamapps","common","STONKS-9800"),
      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"GOG Galaxy","Games","STONKS-9800 Stock Market Simulator")
     };
-    Controls.Add(new Label {Text="Adjust the path to match your STONKS-9800 folder.",Left=18,Top=131,Width=570,Height=20});
+    Controls.Add(new Label {Text="Select your STONKS-9800 folder or paste its Linux path.",Left=18,Top=131,Width=570,Height=20});
     source.SetBounds(18,156,475,28);Controls.Add(source);
     int previous=-1;
     edition.SelectedIndexChanged+=(s,e)=>{

@@ -66,7 +66,7 @@ public static partial class App {
   "licenses/MbedTLS.txt","payload/AurieCore.dll","payload/AuriePatcher.exe","payload/YYToolkit.dll",
   "payload/StonksMultiplayer.dll","payload/stonks_multiplayer.meow"
  };
- static string Cache { get {return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MultiStonks-Updater");} }
+ static string Cache { get {return Path.Combine(LocalData,"MultiStonks-Updater");} }
  static string Stage(byte[] zip,byte[] signature,string tag){
   Need(ProtonVersion(tag)!=null,"Unexpected Proton release.");
   using(var rsa=new RSACryptoServiceProvider(new CspParameters(24))){

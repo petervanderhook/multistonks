@@ -12,13 +12,15 @@ Experimental Linux client for Windows hosts running MultiStonks 227. Live Proton
    bash "$HOME/MultiStonks/Multistonks.sh" %command%
    ```
 
-4. Press **Play**, install, and enter your username. Choose **Launch → Multiplayer → Join** and enter the host IP and port.
+4. Press **Play**. If setup asks for the game folder, paste the full Linux path to the directory containing `STONKS-9800.exe` and `data.win`. Install and enter your username. Choose **Launch → Multiplayer → Join** and enter the host IP and port.
 
 Keep the extracted folder and reuse the same Steam entry for your saves. Clear Launch Options to play singleplayer.
 
+If Steam opens nothing, open a terminal in the extracted folder and run `bash ./Multistonks.sh`. Copy the launch option it prints into Steam. If the script detects a launch failure, look for `MultiStonks-launch-*.log` in your home folder.
+
 ## Automatic updates
 
-Proton 227.1 needs one manual upgrade to 227.2 or later. Extract the newer ZIP into the same folder, start the game through Steam and choose **Update multiplayer**.
+For Linux path support and the new Steam launch script, update the extracted folder manually once. Extract the newer ZIP into the same folder, start the game through Steam and choose **Update multiplayer**.
 
 In the installed launcher, select **Check for updates** and enter your GitHub token for private builds. After the token is saved, the launcher checks for signed Proton releases at startup. Right-click **Check for updates** to forget the token.
 
