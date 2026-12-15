@@ -278,7 +278,276 @@ mp_setup_save_draft = fun () {
   variable_global_set("stonks_mp_setup_draft", multiplayer.setup_draft)
 }
 
+-- Server bookmarks contain no character or world credentials.
+mp_pref_int = fun (value, low, high) {
+  return !is_bool(value) and mp_setup_index_valid(value, high) and value >= low
+}
+
+mp_pref_json = fun (key) {
+  if (!variable_global_exists(key)) { return undefined }
+  let raw = variable_global_get(key)
+  if (raw == "") { return [] }
+  let data = undefined
+  do { data = json_parse(raw, undefined, true) } catch error { data = undefined }
+  return data
+}
+
+mp_address_valid = fun (address) {
+  if (!mp_setup_text_valid("address", address)) { return false }
+  let parts = string_split(address, ".")
+  if (array_length(parts) != 4 or string_count(".", address) != 3) { return false }
+  let i = 0
+  while (i < 4) {
+    let part = parts[i]
+    if (part == "" or string_length(part) > 3 or real(part) > 255 or string(real(part)) != part) { return false }
+    i += 1
+  }
+  return real(parts[0]) > 0 and real(parts[0]) < 224
+}
+
+mp_server_valid = fun (row) {
+  return is_struct(row) and array_length(variable_struct_get_names(row)) == 3
+      and variable_struct_exists(row, "name") and mp_setup_text_valid("server_name", row.name)
+      and string_trim(row.name) != "" and variable_struct_exists(row, "address")
+      and mp_address_valid(row.address) and variable_struct_exists(row, "port")
+      and mp_pref_int(row.port, 1, 65535)
+}
+
+mp_load_servers = fun (rows) {
+  if (!is_array(rows) or array_length(rows) > 100) { return false }
+  let i = 0
+  while (i < array_length(rows)) {
+    if (!mp_server_valid(rows[i])) { return false }
+    i += 1
+  }
+  multiplayer.servers = rows
+  return true
+}
+
+mp_write_preferences = fun (kind, data) {
+  let encoded = "import"
+  if (kind != "import") { encoded = json_stringify(data, true) }
+  if (!variable_global_exists("stonks_mp_preferences_write") or string_byte_length(encoded) > 32768) {
+    multiplayer.session_note = "Server storage unavailable."
+    return
+  }
+  multiplayer.pref_pending = kind
+  multiplayer.pref_started = get_timer()
+  variable_global_set("stonks_mp_preferences_result", 0)
+  variable_global_set("stonks_mp_preferences_write", encoded)
+}
+
+mp_server_select = fun (index) {
+  let count = array_length(multiplayer.servers)
+  multiplayer.server_index = min(count - 1, max(0, index))
+  multiplayer.server_first = max(0, min(count - 5, multiplayer.server_index,
+      max(multiplayer.server_first, multiplayer.server_index - 4)))
+  multiplayer.server_click = -1
+}
+
+mp_preferences_step = fun () {
+  let kind = multiplayer.pref_pending
+  if (kind == "") { return false }
+  let result = variable_global_get("stonks_mp_preferences_result")
+  if (result == 0) {
+    if (get_timer() - multiplayer.pref_started < 5000000) { return true }
+    multiplayer.pref_pending = ""
+    variable_global_set("stonks_mp_preferences_write", "")
+    multiplayer.session_note = "Server storage unavailable."
+    return true
+  }
+  multiplayer.pref_pending = ""
+  if (result == 2) { return true }
+  if (result < 0) {
+    multiplayer.session_note = "Check servers.json and restart."
+    if (kind == "import") { multiplayer.session_note = "Invalid server file." }
+    if (kind == "export") { multiplayer.session_note = "Could not export host.json." }
+  } else if (kind == "import") {
+    let row = mp_pref_json("stonks_mp_imported_server")
+    if (mp_server_valid(row)) {
+      mp_server_form("add", row)
+    } else { multiplayer.session_note = "Invalid name, IPv4 address or port." }
+  } else if (kind == "servers") {
+    if (mp_load_servers(mp_pref_json("stonks_mp_servers"))) {
+      mp_server_select(multiplayer.server_target)
+      multiplayer.server_dialog = ""
+      multiplayer.session_note = ""
+    } else { multiplayer.session_note = "Failed to read servers.json." }
+  } else {
+    multiplayer.server_dialog = ""
+    multiplayer.session_note = "Exported server details."
+  }
+  return true
+}
+
+mp_server_form = fun (mode, row) {
+  multiplayer.session_note = ""
+  multiplayer.server_dialog = mode
+  multiplayer.server_name = row.name
+  multiplayer.native_address = row.address
+  multiplayer.server_port = string(row.port)
+}
+
+mp_server_commit = fun () {
+  let mode = multiplayer.server_dialog
+  let target = multiplayer.server_index
+  let rows = multiplayer.servers
+  let count = array_length(rows)
+  let copy = array_create(count)
+  if (count > 0) { array_copy(copy, 0, rows, 0, count) }
+  if (mode == "delete") {
+    array_delete(copy, target, 1)
+  } else {
+    let port = multiplayer.server_port
+    if (port == "" or !mp_pref_int(real(port), 1, 65535)) {
+      multiplayer.session_note = "Choose port 1 to 65535."
+      return
+    }
+    let row = { name: string_trim(multiplayer.server_name), address: multiplayer.native_address, port: real(port) }
+    if (!mp_server_valid(row)) {
+      multiplayer.session_note = "Enter a name and a valid IPv4 address."
+      return
+    }
+    if (mode == "export") {
+      mp_write_preferences("export", row)
+      return
+    }
+    if (mode == "add") { target = count }
+    let i = 0
+    while (i < count) {
+      if (i != target and rows[i].address == row.address and rows[i].port == row.port) {
+        multiplayer.session_note = "Already saved as " + rows[i].name + "."
+        return
+      }
+      i += 1
+    }
+    if (mode == "add") { array_push(copy, row) } else { copy[target] = row }
+  }
+  multiplayer.server_target = target
+  mp_write_preferences("servers", copy)
+}
+
+mp_servers_draw = fun () {
+  let mode = multiplayer.server_dialog
+  if (mode != "") {
+    mp_title_panel(24, 57, 456, 188)
+    if (mode == "delete") {
+      mp_title_label(40, 87, "Remove this server from your list?")
+      mp_title_label(40, 116, short_title_note(multiplayer.server_name, 394))
+      mp_title_label(40, 137, multiplayer.native_address + ":" + multiplayer.server_port)
+      mp_title_button(24, 224, 129, "Remove", true, false)
+    } else {
+      mp_title_field(40, 81, 392, "Server name", "server_name")
+      mp_title_field(40, 129, 251, "Server address (IPv4)", "address")
+      mp_title_field(309, 129, 123, "Port", "server_port")
+      let label = "Save server"
+      if (mode == "export") { label = "Export host.json" }
+      mp_title_button(24, 224, 129, label, true, false)
+    }
+    mp_title_button(353, 224, 101, "Cancel", true, false)
+    return
+  }
+  let edit = multiplayer.session_role == "" and !multiplayer.servers_invalid
+  let count = array_length(multiplayer.servers)
+  let selected = multiplayer.server_index >= 0
+  mp_title_field(27, 43, 196, "Your name", "player_name")
+  mp_title_label(257, 57, string(count) + " saved")
+  if (count > 5) {
+    mp_title_button(336, 53, 54, "Up", edit and multiplayer.server_first > 0, false)
+    mp_title_button(395, 53, 58, "Down", edit and multiplayer.server_first + 5 < count, false)
+  }
+  mp_title_panel(24, 77, 456, 196)
+  if (count == 0) {
+    let label = "No saved servers."
+    if (multiplayer.servers_invalid) { label = "Check servers.json and restart." }
+    mp_title_label(40, 126, label)
+  }
+  let index = multiplayer.server_first
+  while (index < count and index < multiplayer.server_first + 5) {
+    let row = multiplayer.servers[index]
+    let y = 82 + (index - multiplayer.server_first) * 22
+    mp_title_button(30, y, 420, short_title_note(row.name, 204), edit, index == multiplayer.server_index)
+    draw_set_valign(fa_middle)
+    draw_text(256, y + 8.5, row.address + ":" + string(row.port))
+    draw_set_valign(fa_top)
+    index += 1
+  }
+  if (multiplayer.session_role == "guest") {
+    mp_title_button(24, 224, 106, "Leave server", true, false)
+    return
+  }
+  mp_title_button(24, 224, 106, "Join server", edit and selected and native_session_available(), false)
+  mp_title_button(136, 224, 90, "Add server", edit and count < 100, false)
+  mp_title_button(232, 224, 72, "Import", edit and count < 100, false)
+  mp_title_button(310, 224, 63, "Edit", edit and selected, false)
+  mp_title_button(379, 224, 75, "Delete", edit and selected, false)
+}
+
+mp_server_join = fun () {
+  if (multiplayer.server_index < 0 or multiplayer.session_role != "") { return }
+  let row = multiplayer.servers[multiplayer.server_index]
+  multiplayer.native_address = row.address
+  multiplayer.server_port = string(row.port)
+  mp_title_connect("guest")
+}
+
+mp_servers_input = fun (x, y) {
+  let mode = multiplayer.server_dialog
+  if (mode != "") {
+    if (y >= 224 and y <= 241) {
+      if (x >= 24 and x <= 153) { mp_server_commit() }
+      if (x >= 353 and x <= 454) { mp_title_close() }
+    } else if (mode != "delete") {
+      if (y >= 91 and y <= 109 and x >= 40 and x <= 432) { begin_native_edit("server_name") }
+      if (y >= 139 and y <= 157) {
+        if (x >= 40 and x <= 291) { begin_native_edit("address") }
+        if (x >= 309 and x <= 432) { begin_native_edit("server_port") }
+      }
+    }
+    return
+  }
+  let count = array_length(multiplayer.servers)
+  if (multiplayer.session_role != "") {
+    if (multiplayer.session_role == "guest" and y >= 224 and y <= 241 and x >= 24 and x <= 130) {
+      reject_session("Left the multiplayer session.")
+    }
+    return
+  }
+  if (multiplayer.servers_invalid) { return }
+  let selected = multiplayer.server_index
+  if (y >= 53 and y <= 71) {
+    if (x >= 27 and x <= 223) { begin_native_edit("player_name") }
+    if (count > 5 and x >= 336 and x <= 390 and multiplayer.server_first > 0) { mp_server_select(multiplayer.server_first - 1) }
+    if (count > 5 and x >= 395 and x <= 453 and multiplayer.server_first + 5 < count) { mp_server_select(multiplayer.server_first + 5) }
+  } else if (x >= 30 and x <= 450 and y >= 82 and y <= 187 and (y - 82) % 22 <= 17) {
+    let index = multiplayer.server_first + floor((y - 82) / 22)
+    if (index >= count) { return }
+    let stamp = get_timer()
+    if (multiplayer.server_click == index and stamp - multiplayer.server_time < 450000) {
+      multiplayer.server_click = -1
+      mp_server_join()
+    } else {
+      mp_server_select(index)
+      multiplayer.server_click = index
+      multiplayer.server_time = stamp
+    }
+  } else if (y >= 224 and y <= 241) {
+    if (x >= 24 and x <= 130) { mp_server_join() }
+    if (x >= 136 and x <= 226 and count < 100) { mp_server_form("add", {name: "", address: "", port: 49312}) }
+    if (x >= 232 and x <= 304 and count < 100) { mp_write_preferences("import", undefined) }
+    if (x >= 310 and x <= 373 and selected >= 0) { mp_server_form("edit", multiplayer.servers[selected]) }
+    if (x >= 379 and x <= 454 and selected >= 0) { mp_server_form("delete", multiplayer.servers[selected]) }
+  }
+}
+
 mp_title_open = fun (page) {
+  multiplayer.server_dialog = ""
+  if (page == "join" and multiplayer.session_role == "") {
+    multiplayer.servers = []
+    multiplayer.servers_invalid = !mp_load_servers(mp_pref_json("stonks_mp_servers"))
+    mp_server_select(multiplayer.server_index)
+    multiplayer.session_note = ""
+  }
   mp_setup_ensure()
   multiplayer.title_menu = true
   multiplayer.title_page = page
@@ -406,6 +675,11 @@ draw_native_save_marker = fun () {
 }
 
 mp_title_close = fun () {
+  if (multiplayer.server_dialog != "") {
+    multiplayer.server_dialog = ""
+    multiplayer.session_note = ""
+    return
+  }
   if (multiplayer.host_create_phase == "starting_worker" or multiplayer.host_create_phase == "connecting_player") {
     multiplayer.session_note = "Connecting..."
     return
@@ -1451,10 +1725,15 @@ draw_title_probe = fun () {
     draw_set_color(c_white)
     let page = multiplayer.title_page
     let heading = "Multiplayer"
-    if (page == "host" or page == "rules") {
+    if (multiplayer.server_dialog == "export") {
+      heading += " / Export server"
+    } else if (page == "host" or page == "rules") {
       heading += " / Host"
     } else if (page == "join") {
-      heading += " / Join"
+      heading += " / Servers"
+      if (multiplayer.server_dialog == "add") { heading = "Multiplayer / Add server" }
+      if (multiplayer.server_dialog == "edit") { heading = "Multiplayer / Edit server" }
+      if (multiplayer.server_dialog == "delete") { heading = "Multiplayer / Delete server" }
     } else if (page == "character") {
       heading += " / Character"
     } else if (page == "exchange") {
@@ -1462,7 +1741,9 @@ draw_title_probe = fun () {
     }
     mp_title_label(23, 22, heading)
     mp_title_button(378, 19, 76, "Back [Esc]", true, false)
-    if (page == "choose") {
+    if (page == "join" or multiplayer.server_dialog != "") {
+      mp_servers_draw()
+    } else if (page == "choose") {
       mp_title_panel(24, 52, 231, 190)
       mp_title_panel(245, 52, 456, 190)
       mp_title_label(35, 63, "Host a game")
@@ -1479,6 +1760,7 @@ draw_title_probe = fun () {
         let players = ["3 players", "4 players", "8 players", "200 players"]
         mp_title_label(251, 76, "Player limit")
         mp_title_button(251, 86, 200, players[multiplayer.setup_draft.players], multiplayer.session_role == "", false)
+        mp_title_button(251, 123, 200, "Export host.json", multiplayer.session_role == "", false)
         mp_title_label(251, 150, "Network access")
         let listen = ["This PC only", "Anyone with IP and port"]
         mp_title_button(251, 160, 200, listen[multiplayer.setup_draft.listen_scope], multiplayer.session_role == "", false)
@@ -1503,32 +1785,17 @@ draw_title_probe = fun () {
         mp_title_button(27, 178, 200, "King of Tokyo  (1 year)", multiplayer.session_role == "", !free_play)
         mp_title_button(251, 178, 200, "Open Market  (Free play)", multiplayer.session_role == "", free_play)
       }
-    } else if (page == "join") {
-      mp_title_field(27, 51, 200, "Your name", "player_name")
-      mp_title_field(251, 51, 200, "Server address (IPv4)", "address")
-      mp_title_field(27, 89, 92, "Port", "port")
-      if (!is_undefined(multiplayer.guest_world)) {
-        let world = multiplayer.guest_world
-        mp_title_label(27, 159, string(world.date.year) + "-" + string(world.date.month)
-            + "-" + string(world.date.day) + "    " + string(array_length(world.companies)) + " companies")
-      }
     } else if (page == "character" or page == "exchange") {
       mp_guest_draw(page)
     }
     let busy = multiplayer.session_role != ""
-    if (page == "host" or page == "rules") {
+    if ((page == "host" or page == "rules") and multiplayer.server_dialog == "") {
       if (multiplayer.session_role == "host" and multiplayer.session_ready) {
         mp_title_button(165, 224, 102, "Leave server", true, false)
       } else {
         mp_title_button(24, 224, 143, "Host game", !busy and native_session_available()
             and native_host_creation_available(), false)
       }
-    } else if (page == "join") {
-      let label = "Join game"
-      if (multiplayer.session_role == "guest") {
-        label = "Leave server"
-      }
-      mp_title_button(24, 224, 143, label, multiplayer.session_role == "guest" or (!busy and native_session_available()), false)
     }
     let note = multiplayer.session_note
     if (!native_session_available()) {
@@ -7791,6 +8058,7 @@ start_native_session = fun (role) {
     return
   }
   let port_text = multiplayer.native_port
+  if (role == "guest") { port_text = multiplayer.server_port }
   let index = 1
   while (index <= string_length(port_text)) {
     if (string_pos(string_char_at(port_text, index), "0123456789") == 0) {
@@ -8120,6 +8388,8 @@ step_session = fun () {
 }
 
 mp_setup_get_text = fun (field) {
+  if (field == "server_name") { return multiplayer.server_name }
+  if (field == "server_port") { return multiplayer.server_port }
   if (field == "actor_name") {
     return multiplayer.guest_character_name
   }
@@ -8144,7 +8414,7 @@ mp_setup_text_valid = fun (field, text) {
   if (field == "address") {
     maximum = 15
     allowed = "0123456789."
-  } else if (field == "port") {
+  } else if (field == "port" or field == "server_port") {
     maximum = 5
     allowed = "0123456789"
   } else if (field == "actor_name") {
@@ -8155,7 +8425,7 @@ mp_setup_text_valid = fun (field, text) {
   } else if (field == "starting_cash" or field == "trade_quantity") {
     maximum = 15
     allowed = "0123456789"
-  } else if (field != "player_name" and field != "game_name") {
+  } else if (field != "player_name" and field != "game_name" and field != "server_name") {
     return false
   }
   if (string_length(text) > maximum) {
@@ -8180,7 +8450,11 @@ mp_setup_set_text = fun (field, value) {
   if (!mp_setup_text_valid(field, value)) {
     return
   }
-  if (field == "address") {
+  if (field == "server_name") {
+    multiplayer.server_name = value
+  } else if (field == "server_port") {
+    multiplayer.server_port = value
+  } else if (field == "address") {
     multiplayer.native_address = value
   } else if (field == "port") {
     multiplayer.native_port = value
@@ -8210,6 +8484,8 @@ begin_native_edit = fun (field) {
 }
 
 mp_title_fields = fun () {
+  if (multiplayer.server_dialog == "delete") { return [] }
+  if (multiplayer.server_dialog != "") { return ["server_name", "address", "server_port"] }
   if (multiplayer.title_page == "character") {
     if (!mp_guest_financial()) {
       return ["actor_name"]
@@ -8220,7 +8496,7 @@ mp_title_fields = fun () {
     return ["trade_quantity"]
   }
   if (multiplayer.title_page == "join") {
-    return ["player_name", "address", "port"]
+    return ["player_name"]
   }
   if (multiplayer.title_page == "rules") {
     return ["starting_cash"]
@@ -8678,7 +8954,7 @@ input_title_menu = fun () {
     return
   }
   variable_global_set("stonks_mp_custom_title_open", 1)
-  if (input_native_edit()) {
+  if (mp_preferences_step() or input_native_edit()) {
     return
   }
   let page = multiplayer.title_page
@@ -8695,6 +8971,15 @@ input_title_menu = fun () {
       begin_native_edit(fields[0])
     }
     return
+  }
+  if (page == "join" and multiplayer.server_dialog == "" and multiplayer.session_role == "") {
+    if (keyboard_check_pressed(vk_up)) { mp_server_select(multiplayer.server_index - 1) }
+    if (keyboard_check_pressed(vk_down)) { mp_server_select(multiplayer.server_index + 1) }
+    if (mouse_wheel_up() and multiplayer.server_first > 0) { mp_server_select(multiplayer.server_first - 1) }
+    if (mouse_wheel_down() and multiplayer.server_first + 5 < array_length(multiplayer.servers)) {
+      mp_server_select(multiplayer.server_first + 5)
+    }
+    if (keyboard_check_pressed(vk_enter)) { mp_server_join() }
   }
   if (keyboard_check_pressed(ord("H")) and page == "choose") {
     keyboard_clear(ord("H"))
@@ -8717,6 +9002,10 @@ input_title_menu = fun () {
     let editable = multiplayer.session_role == ""
     if (x >= 378 and x <= 454 and y >= 19 and y <= 36) {
       mp_title_close()
+      return
+    }
+    if (page == "join" or multiplayer.server_dialog != "") {
+      mp_servers_input(x, y)
       return
     }
     if (page == "character" or page == "exchange") {
@@ -8745,6 +9034,8 @@ input_title_menu = fun () {
       } else if (x >= 251 and x <= 451 and y >= 86 and y <= 103) {
         multiplayer.setup_draft.players = (multiplayer.setup_draft.players + 1) % 4
         mp_setup_save_draft()
+      } else if (x >= 251 and x <= 451 and y >= 123 and y <= 140) {
+        mp_server_form("export", {name: multiplayer.setup_draft.game_name, address: "", port: multiplayer.native_port})
       } else if (x >= 251 and x <= 451 and y >= 160 and y <= 177) {
         multiplayer.setup_draft.listen_scope = 1 - multiplayer.setup_draft.listen_scope
         mp_setup_save_draft()
@@ -8780,18 +9071,6 @@ input_title_menu = fun () {
         }
         mp_setup_save_draft()
       }
-    } else if (page == "join" and editable) {
-      if (y >= 61 and y <= 79) {
-        if (x >= 27 and x <= 227) {
-          begin_native_edit("player_name")
-        } else if (x >= 251 and x <= 451) {
-          begin_native_edit("address")
-        }
-      } else if (y >= 99 and y <= 117) {
-        if (x >= 27 and x <= 119) {
-          begin_native_edit("port")
-        }
-      }
     }
     if (y >= 224 and y <= 241) {
       if (page == "host" or page == "rules") {
@@ -8801,12 +9080,6 @@ input_title_menu = fun () {
           }
         } else if (editable and x >= 24 and x <= 167) {
           mp_title_connect("host")
-        }
-      } else if (page == "join" and x >= 24 and x <= 167) {
-        if (multiplayer.session_role == "guest") {
-          reject_session("Left the multiplayer session.")
-        } else if (editable) {
-          mp_title_connect("guest")
         }
       }
     }
@@ -8975,6 +9248,8 @@ multiplayer = {
   native_last_probe_id: 0,
   native_session_id: "",
   native_last_probe_session: "",
+  servers: [], servers_invalid: false, server_first: 0, server_index: -1, server_click: -1, server_time: 0,
+  server_target: 0, server_dialog: "", server_name: "", server_port: "49312", pref_pending: "", pref_started: 0,
   native_address: "127.0.0.1",
   native_port: "49312",
   native_status_seen: "",

@@ -5,6 +5,7 @@
 #include "native-day-history.hpp"
 #include "host-session-store.hpp"
 #include "player-connection-store.hpp"
+#include "server-preferences.hpp"
 #include "actor-bootstrap-protocol.hpp"
 #include "world-owner-control.hpp"
 #include "player-friends.hpp"
@@ -175,6 +176,8 @@ struct NativeSessionBridge::Impl {
     std::uint64_t replacementBaselineIncarnation=0;
     bool firstNativeWorldReported=false;
     bool profileNamePublished=false;
+    ServerPreferences savedServers;
+    bool pickingFile = false;
     // Declared before worker so its destructor joins before the lease releases.
     std::optional<hostsession::Record> hostSession;
     std::unique_ptr<hostsession::Lease> hostSessionLease;
@@ -206,7 +209,7 @@ struct NativeSessionBridge::Impl {
     std::deque<PendingReply> replies;
     std::vector<net::Credential> invites;
     CInstance* global = nullptr;
-    std::string role, state = "idle", note = "Direct IP market preview.", previousStatus;
+    std::string role, state = "idle", note, previousStatus;
     bool ready = false, closing = false,worldPublicationAllowed=false;
     bool inviteExportClearPending = false;
     DWORD pumpThread = 0;
@@ -814,6 +817,7 @@ struct NativeSessionBridge::Impl {
         // The bridge establishes this at its first trusted engine callback;
         // transport workers and trusted Stop never call GameMaker routines.
         const auto currentThread=GetCurrentThreadId();
+        if (pickingFile) return;
         if (!pumpThread) pumpThread=currentThread;
         if (currentThread!=pumpThread) return;
         if (!AurieSuccess(engine->GetGlobalInstance(&global)) || !global) return;
@@ -833,6 +837,32 @@ struct NativeSessionBridge::Impl {
                     Set("stonks_mp_profile_name",RValue(utf8));
             }
             profileNamePublished=true;
+            if (!playerConnectionRoot.empty()) {
+                const auto profile = playerConnectionRoot.parent_path();
+                Set("stonks_mp_servers", RValue(savedServers.Load(profile).c_str()));
+                Set("stonks_mp_preferences_write", RValue(""));
+            }
+        }
+        if (!playerConnectionRoot.empty() && !ready) {
+            auto data = Take("stonks_mp_preferences_write", ServerPreferences::Limit);
+            if (!data.empty()) {
+                int result = -1;
+                try {
+                    if (data.front() == '[') {
+                        if (savedServers.Save(data)) {
+                            Set("stonks_mp_servers", RValue(data.c_str()));
+                            result = 1;
+                        }
+                    } else if (data == "import" || data.front() == '{') {
+                        const bool exporting = data.front() == '{';
+                        pickingFile = true;
+                        result = ServerPreferences::Share(exporting, data);
+                        if (!exporting && result == 1) Set("stonks_mp_imported_server", RValue(data.c_str()));
+                    }
+                } catch (...) { result = -1; }
+                pickingFile = false;
+                Set("stonks_mp_preferences_result", RValue(static_cast<double>(result)));
+            }
         }
         Set("stonks_mp_native_available", RValue(1.0));
         Set("stonks_mp_native_api_version", RValue(3.0));
