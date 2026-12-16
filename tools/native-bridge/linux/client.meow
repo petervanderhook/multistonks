@@ -7,6 +7,7 @@ linux_api = {
   reconnect: external_define(linux_lib, "mp_reconnect", dll_cdecl, ty_real, 2, ty_string, ty_real),
   stop: external_define(linux_lib, "mp_stop", dll_cdecl, ty_real, 0),
   poll: external_define(linux_lib, "mp_poll", dll_cdecl, ty_string, 0),
+  friends: external_define(linux_lib, "mp_friends", dll_cdecl, ty_real, 1, ty_string),
   data: external_define(linux_lib, "mp_data", dll_cdecl, ty_string, 0),
   session: external_define(linux_lib, "mp_session", dll_cdecl, ty_string, 0),
   scope: external_define(linux_lib, "mp_save_scope", dll_cdecl, ty_string, 0),
@@ -80,7 +81,18 @@ linux_title_visibility = fun (show) {
   }
 }
 
+linux_clear_contacts = fun () {
+  variable_global_set("stonks_mp_friends_request", "")
+  variable_global_set("stonks_mp_friends_reply", "")
+  multiplayer.player_busy = false
+  multiplayer.dial_pending = false
+  multiplayer.irc_sending = false
+  multiplayer.player_next = 0
+  player_directory_reset()
+}
+
 linux_clear_character = fun () {
+  linux_clear_contacts()
   linux_restore_stop()
   linux_map_clock = undefined
   linux_api.map_days = []
@@ -1342,6 +1354,7 @@ linux_retry_link = fun () {
       or linux_api.fetching or !is_undefined(linux_api.pending)
       or linux_api.slot != global.current_save_slot or global.mydata != linux_api.last_day) { return false }
   linux_link_notice = "Reconnecting..."
+  linux_clear_contacts()
   linux_api.stock_busy = false
   -- Recovery fetches every missing date from the last settled checkpoint.
   linux_api.map_days = []
@@ -1455,6 +1468,21 @@ linux_map_step = fun (on_map) {
   return true
 }
 
+linux_friends_step = fun () {
+  if (!linux_api.authorized or !linux_api.registered or linux_api.last_seq == 0
+      or linux_registration or linux_api.loading or linux_api.fetching or linux_api.replaying
+      or linux_loss != "" or linux_link_notice != ""
+      or !variable_global_exists("stonks_mp_friends_request")) { return }
+  let request = variable_global_get("stonks_mp_friends_request")
+  if (!is_string(request) or request == "") { return }
+  let sent = external_call(linux_api.friends, request)
+  if (sent == 0) { return }
+  variable_global_set("stonks_mp_friends_request", "")
+  if (sent < 0) {
+    variable_global_set("stonks_mp_friends_reply", json_stringify({code:"unavailable", you:0, rows:[]}))
+  }
+}
+
 linux_session_step = fun () {
   if (linux_api.toolbar_key != 0) {
     keyboard_key_release(linux_api.toolbar_key)
@@ -1498,6 +1526,7 @@ linux_session_step = fun () {
   let city = asset_get_index("o_city_control")
   let on_map = city >= 0 and instance_number(city) > 0
   let draining = !on_map and array_length(linux_api.map_days) > 0
+  linux_friends_step()
   let n = 0
   -- Character setup can start at the newest quote. Once playing, never
   -- overwrite a held day with a later one while draining the worker queue.
@@ -1515,6 +1544,12 @@ linux_session_step = fun () {
         if (external_call(linux_api.action, 1, 0) != "Queued") {
           linux_cancel("Could not request your character.")
           return
+        }
+      } else if (event_name == "Friends" or event_name == "FriendsUnavailable") {
+        if (linux_loss == "" and linux_link_notice == "") {
+          let reply = json_stringify({code:"unavailable", you:0, rows:[]})
+          if (event_name == "Friends") { reply = external_call(linux_api.data) }
+          variable_global_set("stonks_mp_friends_reply", reply)
         }
       } else if (string_pos("Stock", event_name) == 1) {
         let handled = false

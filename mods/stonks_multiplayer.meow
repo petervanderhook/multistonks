@@ -6146,6 +6146,15 @@ forum_click = fun (x, y) {
   if (!multiplayer.player_busy) { multiplayer.player_next = 0 }
 }
 
+-- GOG decodes large balances as int64. Normalize only numeric values
+-- within the exact yen range so a single friend cannot blank the roster.
+player_balance = fun (value) {
+  if (typeof(value) == "int64" and value >= -1000000000000000 and value <= 1000000000000000) {
+    return real(string(value))
+  }
+  return value
+}
+
 -- Store by absolute day so a rollover while paging never shifts an old
 -- quote into a new day. Non-reporting days are gaps, never zero balances.
 forum_history = fun (reply) {
@@ -6173,7 +6182,7 @@ forum_history = fun (reply) {
   series.day = reply.day
   i = 0
   while (i < array_length(reply.history)) {
-    let value = reply.history[i]
+    let value = player_balance(reply.history[i])
     let day = reply.day - reply.age - i
     if (day >= 0 and journey_number(value)) { series.data[day % 365] = { day: day, amount: value } }
     i += 1
@@ -6893,11 +6902,13 @@ influence_update = fun (reply) {
 
 player_report = fun () {
   let report = {kind: "friends", op: "list"}
-  if (!variable_global_exists("stonks_mp_client_character_present")
+  if (!is_undefined(linux_character_live)) {
+    if (!linux_character_live()) { return report }
+  } else if (!variable_global_exists("stonks_mp_client_character_present")
       or variable_global_get("stonks_mp_client_character_present") != 1
       or !variable_global_exists("stonks_mp_guest_world_applied")
-      or variable_global_get("stonks_mp_guest_world_applied") != 1
-      or !variable_global_exists("myname") or !is_string(global.myname)
+      or variable_global_get("stonks_mp_guest_world_applied") != 1) { return report }
+  if (!variable_global_exists("myname") or !is_string(global.myname)
       or global.myname == "" or journey_pending()) { return report }
   report.name = multiplayer_username()
   if (multiplayer.directory) {
@@ -7395,7 +7406,10 @@ players_refresh = fun () {
             if (!is_struct(item) or !is_string(item.state) or !is_real(item.token) or item.token < 1
                 or !is_real(item.seconds) or item.seconds < 0 or item.seconds > 604800) { return }
             if (variable_struct_exists(item, "name") and (!is_string(item.name) or string_byte_length(item.name) > 96)) { return }
-            if (variable_struct_exists(item, "assets") and (item.state != "friend" or !journey_number(item.assets))) { return }
+            if (variable_struct_exists(item, "assets")) {
+              item.assets = player_balance(item.assets)
+              if (item.state != "friend" or !journey_number(item.assets)) { return }
+            }
             if (variable_struct_exists(item, "phone")) {
               if (!variable_struct_exists(item, "name") or !is_string(item.phone)
                   or !variable_struct_exists(item, "ticket") or !is_real(item.ticket) or item.ticket < 1 or floor(item.ticket) != item.ticket
@@ -7441,7 +7455,9 @@ players_refresh = fun () {
             i = 0
             while (i < array_length(reply.leaders)) {
               let leader = reply.leaders[i]
-              if (!is_struct(leader) or !mp_setup_index_valid(leader.slot, 200) or leader.slot == 0
+              if (!is_struct(leader) or !variable_struct_exists(leader, "count")) { return }
+              leader.count = player_balance(leader.count)
+              if (!mp_setup_index_valid(leader.slot, 200) or leader.slot == 0
                   or !is_string(leader.name) or string_byte_length(leader.name) > 96
                   or !journey_number(leader.count) or floor(leader.count) != leader.count
                   or ((reply.board == 2 or reply.board == 3 or reply.board == 7) and !mp_setup_index_valid(leader.count, 10000))) { return }

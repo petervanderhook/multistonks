@@ -5,6 +5,8 @@
 #include "replay.hpp"
 #include "exchange.hpp"
 #include "../gameplay/bar-visit.hpp"
+#include "../gameplay/friend-request.hpp"
+#include "../src/actor-bootstrap-protocol.hpp"
 #include "../gameplay/action-json.hpp"
 #include "../client-character/native-client-cash-grant.hpp"
 #include <psa/crypto.h>
@@ -63,6 +65,7 @@ struct Client {
     std::string market;
     std::uint64_t sequence = 0;
     std::uint64_t revision = 0, lastId = 0;
+    std::uint64_t connection = 0, friendRequest = 0;
     stonks::clientworld::Clock live{};
     stonks::linuxclient::Replay replay;
     stonks::linuxclient::Exchange exchange;
@@ -187,6 +190,7 @@ static double JoinClient(const char* address, double port, bool resume) noexcept
     c.market.clear();
     c.sequence=0;
     c.lastId=c.revision=0;
+    c.connection=c.friendRequest=0;
     c.replay={};
     c.exchange={};
     c.deferredMarkets.clear();
@@ -331,6 +335,23 @@ GM_API double mp_stock_order(double slot,double gen,double delta,double held,dou
     return c.exchange.Order(slot,gen,delta,held,cash,retained) ? 1 : 0;
 } catch (...) { return 0; }
 
+// Keep a separate slot for the directory, chat and phone controls. A slow
+// list poll must not hold up a stock order or a new daily settlement.
+GM_API double mp_friends(const char* data) noexcept try {
+    auto& c=State();
+    if (!c.permitted || c.failed || !c.connection || c.friendRequest ||
+        c.pending!=Client::Pending::None || c.exchange.Busy() || c.replay.Active()) return 0;
+    if (!data || c.lastId>=MaxExactRequestId) return -1;
+    const std::string_view payload(data,strnlen(data,stonks::friends::RequestBytes+1));
+    if (!stonks::friends::Parse(payload)) return -1;
+    const auto result=c.worker.SubmitGuestAction(c.session,c.lastId+1,std::string(payload));
+    if (result==ActionResult::Queued) {
+        c.friendRequest=++c.lastId;
+        return 1;
+    }
+    return result==ActionResult::QueueFull || result==ActionResult::RateLimited ? 0 : -1;
+} catch (...) { return -1; }
+
 // Character actions share the worker's monotonically increasing request
 // sequence with market history. A failed restore may already have used it.
 static ActionResult CharacterAction(Client& c,Client::Pending kind,std::string_view payload) {
@@ -385,6 +406,7 @@ GM_API const char* mp_poll() noexcept try {
     };
     if (c.event.type==EventType::Connected) {
         c.session=c.event.sessionId;
+        c.connection=c.event.connectionGeneration;
         if (auto paired=c.worker.TakePairedCredential()) {
             if (c.identity.credential) return fail("IdentityMismatch");
             c.identity.credential=*paired;
@@ -393,6 +415,14 @@ GM_API const char* mp_poll() noexcept try {
         }
         if (!c.identity.credential || c.identity.session!=c.session) return fail("IdentityMismatch");
         c.sessionText=Hex(c.session);
+    } else if (c.friendRequest && c.event.requestId==c.friendRequest &&
+               (c.event.type==EventType::ActionReceipt || c.event.type==EventType::ActionFailed)) {
+        if (c.event.sessionId!=c.session || c.event.connectionGeneration!=c.connection)
+            return fail("UnexpectedReceipt");
+        c.friendRequest=0;
+        if (c.event.type!=EventType::ActionReceipt ||
+            !stonks::game::actorprotocol::BoundedObject(c.event.actionJson)) return "FriendsUnavailable";
+        return "Friends";
     } else if (c.event.type==EventType::ActionFailed && c.exchange.Busy()) {
         return "StockInterrupted";
     } else if (c.event.type==EventType::ActionReceipt && c.exchange.Busy()) {
