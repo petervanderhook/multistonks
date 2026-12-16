@@ -13,6 +13,8 @@ linux_api = {
   history_begin: external_define(linux_lib, "mp_history_begin", dll_cdecl, ty_real, 1, ty_real),
   history_take: external_define(linux_lib, "mp_history_take", dll_cdecl, ty_string, 0),
   stock_day: external_define(linux_lib, "mp_stock_day", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
+  day_expense: external_define(linux_lib, "mp_day_expense", dll_cdecl, ty_real, 7, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real),
+  before_day: undefined, settled: undefined, save_change: false,
   bar_step: external_define(linux_lib, "mp_bar_step", dll_cdecl, ty_string, 5, ty_real, ty_real, ty_real, ty_real, ty_real),
   bar_seconds: external_define(linux_lib, "mp_bar_seconds", dll_cdecl, ty_real, 0),
   bar_frame: external_define(linux_lib, "mp_bar_frame", dll_cdecl, ty_real, 0),
@@ -98,6 +100,9 @@ linux_cancel = fun (note) {
   linux_api.replaying = false
   linux_api.history_days = 0
   linux_api.save_after_replay = false
+  linux_api.before_day = undefined
+  linux_api.settled = undefined
+  linux_api.save_change = false
   linux_api.recovered_day = 0
   linux_api.restore_path = ""
   linux_api.exchange = noone
@@ -684,6 +689,35 @@ linux_stock_input = fun () {
   linux_next_order()
 }
 
+-- Keep the native wallet and monthly statement together. Only substitute
+-- a prior expense when it accounts for the entire debit on both ledgers.
+-- A repayment, dividend, changed input, or missing record on disk must
+-- never turn into a second payment or an invented credit.
+linux_settle_expense = fun (midnight) {
+  let prior = linux_api.before_day
+  linux_api.before_day = undefined
+  let cost = global.trata
+  if (is_undefined(prior) or global.totalbankrupt != 0 or !journey_number(cost)
+      or cost <= 0 or global.money <= 0 or global.dohod != prior.income
+      or abs(prior.cash - global.money - cost) >= 0.0001
+      or abs(global.rashod - prior.expenses - cost) >= 0.0001) { return false }
+  let original = external_call(linux_api.day_expense, floor(midnight), linux_api.stock_revision,
+      prior.cash, prior.expenses, prior.income, global.dolg, cost)
+  if (!journey_number(original) or original <= 0 or original >= prior.cash) { return false }
+  if (original != cost) {
+    global.money = prior.cash - original
+    global.rashod = prior.expenses + original
+    global.trata = original
+  }
+  return true
+}
+
+linux_decision_taken = fun () {
+  if (linux_api.authorized and linux_api.registered and !linux_registration) {
+    linux_api.save_change = true
+  }
+}
+
 linux_apply_market = fun (frame) {
   let control = instance_find(asset_get_index("o_control"), 0)
   if (!instance_exists(control) or frame.seq < linux_api.last_seq) { return false }
@@ -710,6 +744,7 @@ linux_apply_market = fun (frame) {
           or variable_instance_get(control, "newday") != 0) { return undefined }
       if (global.mydata != linux_api.last_day) { return false }
       multiplayer.mp_before_day_rollover()
+      linux_api.before_day = {cash:global.money, expenses:global.rashod, income:global.dohod}
       linux_api.advancing = true
       variable_instance_set(control, "timer", 100.1)
       return undefined
@@ -828,6 +863,10 @@ linux_apply_market = fun (frame) {
     if (pending_stock < 0) { return false }
     linux_api.stock_busy = pending_stock == 1
   }
+  if (changed_day and linux_api.last_seq > 0) {
+    if (!linux_settle_expense(midnight)) { linux_api.save_change = true }
+  }
+  linux_api.settled = {cash:global.money, debt:global.dolg}
   linux_api.last_day = midnight
   linux_api.last_seq = frame.seq
   -- Subsequent dates always run mp_before_day_rollover on the old day.
@@ -840,6 +879,8 @@ linux_apply_market = fun (frame) {
 -- savegame during newday can record the old wallet with tomorrow's clock.
 linux_finish_replay = fun () {
   if (!linux_api.authorized or !linux_api.registered or linux_registration or linux_api.loading
+      or linux_link_notice != "" or linux_api.resume_market or linux_api.resume_stock
+      or array_length(linux_api.map_days) > 0
       or linux_api.fetching or linux_api.replaying or linux_api.advancing or linux_api.stock_busy
       or linux_api.last_seq == 0 or !is_undefined(linux_api.pending)
       or global.current_save_slot != linux_api.slot or global.mydata != linux_api.last_day
@@ -857,11 +898,12 @@ linux_finish_replay = fun () {
         0, 0, asset_get_index("Pusto"), true, -1)
     return
   }
-  if (!linux_api.save_after_replay or global.vybrano != 1 or global.savedb_saveid != -1
+  if ((!linux_api.save_after_replay and !linux_api.save_change) or global.vybrano != 1 or global.savedb_saveid != -1
       or global.savedb_save_pending or global.savedb_switch_commit_pending) { return }
   -- An exception may come after the asynchronous write has started.
   -- Never blindly resubmit it, and leave normal monthly saves alone.
   linux_api.save_after_replay = false
+  linux_api.save_change = false
   let save = method(control, asset_get_index("savegame"))
   save(linux_api.slot, "auto", undefined)
 }
@@ -1156,9 +1198,19 @@ linux_session_step = fun () {
       linux_api.orders = []
     }
   }
-  if (linux_api.save_after_replay or linux_api.recovered_day > 0) {
+  -- A purchase, bank action or other change between dates also needs a
+  -- full character save. Wait for the same safe Home boundary as rejoin.
+  let settled = linux_api.settled
+  if (!is_undefined(settled) and !linux_api.advancing and global.mydata == linux_api.last_day
+      and (global.money != settled.cash or global.dolg != settled.debt)) {
+    linux_api.save_change = true
+    settled.cash = global.money
+    settled.debt = global.dolg
+  }
+  if (linux_api.save_after_replay or linux_api.save_change or linux_api.recovered_day > 0) {
     do { linux_finish_replay() } catch error {
       linux_api.save_after_replay = false
+      linux_api.save_change = false
       linux_api.recovered_day = 0
       write_probe("Linux catch-up save interrupted")
     }

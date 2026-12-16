@@ -258,6 +258,51 @@ GM_API const char* mp_bar_step(double first,double command,double pending,double
 GM_API double mp_bar_seconds() noexcept { return bar.seconds; }
 GM_API double mp_bar_frame() noexcept { return bar.frame; }
 
+// The native runner rerolls personal spending even for the same saved seed.
+// Keep one bounded ring per character. This records only the cost of a
+// plain day, never a balance to overwrite a later purchase or loan with.
+GM_API double mp_day_expense(double day,double revision,double cash,double expenses,
+                             double income,double debt,double cost) noexcept try {
+    const auto& c=State();
+    if (!c.permitted || c.failed || !c.grantContext || c.scope.size()!=64 ||
+        !Whole(day,4000000) || day==0 || !Whole(revision,MaxExactRequestId) ||
+        !(cost>0 && cash>cost)) return -1;
+    using Values=std::array<double,7>;
+    const Values values{day,revision,cash,expenses,income,debt,cost};
+    for (auto v:values) if (!std::isfinite(v) || std::abs(v)>1e15) return -1;
+    struct Entry { Values values; stonks::ledger::Digest checksum; };
+    static_assert(sizeof(Entry)==sizeof(Values)+32);
+    constexpr auto slots=stonks::dayhistory::MaxDays+1;
+    const auto name=c.scope+"-"+std::to_string(c.grantContext->incarnation)+".expenses-v1";
+    auto checksum=[&](const Values& v) {
+        return stonks::ledger::Fingerprint(name+std::string(reinterpret_cast<const char*>(v.data()),sizeof(v)));
+    };
+    const int dir=c.identity.ProfileDirectory();
+    Descriptor fd(openat(dir,name.c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600));
+    struct stat info{};
+    if (fd.get()<0 || fstat(fd.get(),&info) || !S_ISREG(info.st_mode) ||
+        info.st_uid!=geteuid() || (info.st_mode&0077) || info.st_nlink!=1 ||
+        info.st_size>static_cast<off_t>(slots*sizeof(Entry))) return -1;
+    const off_t offset=(static_cast<unsigned>(day)%slots)*sizeof(Entry);
+    Entry old{};
+    const auto size=pread(fd.get(),&old,sizeof(old),offset);
+    if (size<0) return -1;
+    if (size==sizeof(old) && old.values[0]!=0) {
+        if (old.checksum!=checksum(old.values) || old.values[0]>day) return -1;
+        if (old.values[0]==day) {
+            if (old.values[1]!=revision) return -1;
+            for (unsigned i=2;i<6;++i)
+                if (!(std::abs(values[i]-old.values[i])<0.0001)) return -1;
+            const auto original=old.values.back();
+            return original>0 && original<cash ? original : -1;
+        }
+    }
+    const Entry entry{values,checksum(values)};
+    if (pwrite(fd.get(),&entry,sizeof(entry),offset)!=sizeof(entry) || fdatasync(fd.get()) ||
+        (!info.st_size && fsync(dir))) return -1;
+    return cost;
+} catch (...) { return -1; }
+
 GM_API double mp_stock_day(double revision,double day,double start) noexcept try {
     auto& c=State();
     if (!c.permitted || c.failed || !c.grantContext || c.replay.Active() ||

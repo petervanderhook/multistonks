@@ -11,6 +11,7 @@ linux_end_draw = undefined
 linux_draw_stock = undefined
 linux_registration = false
 linux_save_identity = undefined
+linux_decision_taken = undefined
 linux_after_load = undefined
 linux_day_step = undefined
 linux_bar_step = undefined
@@ -4129,6 +4130,7 @@ resolve_news_choice = fun (notice, answer) {
     }
     write_probe("news choice declined")
   }
+  if (!is_undefined(linux_decision_taken) and notice.state != "failed") { linux_decision_taken() }
 }
 
 valid_yakuza_payment = fun (payment) {
