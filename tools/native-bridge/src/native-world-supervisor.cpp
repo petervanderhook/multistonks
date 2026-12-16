@@ -210,8 +210,7 @@ struct NativeWorldSupervisor::Impl {
             recoveryReceipt=personal.record->receiptId;
         }else Need(personal.code==clientcheckpointstore::Code::Stored||personal.code==clientcheckpointstore::Code::Missing);
         Configuration config;config.request=handled+1;config.playerName="World worker";config.gameName="Restored world";config.players=players;config.port=connection.record->port;
-        resumeStage="worker_restore";
-        owner=Owner::Resume(config,edition,container,selectedProfile,expected.world,selected->generation,expected.player);
+        owner=Owner::Resume(config,edition,container,selectedProfile,expected.world,selected->generation,expected.player,resumeStage);
         if(!owner){phase="failed";note="Could not load the game. Your save is intact.";return SavedWorldStart::Rejected;}
         resumeStage="personal_recovery_parent";
         if(recoveryReceipt){Need(checkpoints.SelectRecoveryParent(*recoveryReceipt,selected->generation,recoveryInventory.fingerprints)==clientcheckpointstore::Code::Stored);if(log)log("local_world_owner personal_recovery_parent_selected=1 later_observations_preserved=1 trade_frontier_unchanged=1");}
@@ -404,6 +403,16 @@ NativeWorldSupervisor::~NativeWorldSupervisor(){
     if(!impl_->child&&impl_->enabled)impl_->session.SetLocalOwnerInvitationHandler({});
 }
 bool NativeWorldSupervisor::SaveCurrentWorld()noexcept{auto& s=*impl_;try{return !s.child&&s.thread&&GetCurrentThreadId()==s.thread&&s.QueueSave();}catch(...){return false;}}
+const char* NativeWorldSupervisor::ResumeFailureMessage()const noexcept{
+    const std::string_view stage=impl_->resumeStage;
+    if(stage=="player_records_differ_from_cut")return "Cannot verify player records for this world save.";
+    if(stage=="personal_calendar_not_after_world")return "Check the dates. Try an earlier character save.";
+    if(stage=="personal_journal_history"||stage=="personal_file_generation")
+        return "Trade history or save changed. Try the latest save.";
+    if(stage=="profile_is_active"||stage=="host_session_is_active")
+        return "Server already active. Close it before rehosting.";
+    return "Could not rehost this save. Check the host log.";
+}
 SavedWorldStart NativeWorldSupervisor::ResumeForCharacter(const game::SavedPlayerContext& expected,const clientcharacter::NativeLoadSelection& selection)noexcept{try{const auto result=impl_->Resume(expected,selection);if(result==SavedWorldStart::Rejected&&impl_->log)impl_->log(std::string("local_world_owner resume_rejected=1 stage=")+impl_->resumeStage);return result;}catch(...){if(impl_->log)impl_->log(std::string("local_world_owner resume_rejected=1 stage=")+impl_->resumeStage);return SavedWorldStart::Rejected;}}
 void NativeWorldSupervisor::SyncWindow(DWORD thread)noexcept{
     try{impl_->SyncWindow(thread);}catch(...){}

@@ -4452,7 +4452,8 @@ void OnCodeDispatch(EngineCodeEvent& event) {
                             local==stonks::worldprocess::SavedWorldStart::Rejected?stonks::game::SavedPlayerJoin::Rejected:nativeSession->ResumeSavedPlayer(expected);
                         if(local==stonks::worldprocess::SavedWorldStart::Starting)routeStatus="Restoring your hosted world before reconnecting...";
                         if(resumed==stonks::game::SavedPlayerJoin::Started)routeStatus="Reconnecting to this character's saved host...";
-                        else if(resumed==stonks::game::SavedPlayerJoin::Rejected)routeStatus="Saved connection unavailable. Use this character's original private invite.";
+                        else if(local==stonks::worldprocess::SavedWorldStart::Rejected)routeStatus=nativeWorldSupervisor->ResumeFailureMessage();
+                        else if(resumed==stonks::game::SavedPlayerJoin::Rejected)routeStatus="Connection unavailable. Check the saved server.";
                     }
                 }
                 if(nativeTitleLoadSequence<9007199254740000ULL)++nativeTitleLoadSequence;

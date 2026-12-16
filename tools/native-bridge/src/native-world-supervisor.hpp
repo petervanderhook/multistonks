@@ -18,6 +18,7 @@ public:
     void Tick(DWORD engineThread)noexcept;
     bool SaveCurrentWorld()noexcept;
     SavedWorldStart ResumeForCharacter(const game::SavedPlayerContext&,const clientcharacter::NativeLoadSelection&)noexcept;
+    const char* ResumeFailureMessage()const noexcept;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;
 };

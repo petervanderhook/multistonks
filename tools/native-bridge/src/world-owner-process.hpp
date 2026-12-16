@@ -38,7 +38,7 @@ public:
     // then launch this executable against that same private world profile.
     static std::unique_ptr<Owner> Resume(const Configuration&,unsigned edition,
         const std::filesystem::path& validatedProfilesContainer,const std::filesystem::path& profile,
-        const Key& world,const Key& generation,const Key& creator)noexcept;
+        const Key& world,const Key& generation,const Key& creator,const char*& stage)noexcept;
     ~Owner();
     State Poll()noexcept;
     std::optional<Invitation> TakeInvitation()noexcept;

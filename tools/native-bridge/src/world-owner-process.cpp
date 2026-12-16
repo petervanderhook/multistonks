@@ -209,22 +209,30 @@ std::unique_ptr<Owner> Owner::LaunchAt(const Configuration& config,unsigned edit
     suspended.resumed=true;
     return owner;
 }catch(...){return {};}}
-std::unique_ptr<Owner> Owner::Resume(const Configuration& config,unsigned edition,const std::filesystem::path& container,const std::filesystem::path& profile,const Key& world,const Key& generation,const Key& creator)noexcept{try{
+std::unique_ptr<Owner> Owner::Resume(const Configuration& config,unsigned edition,const std::filesystem::path& container,const std::filesystem::path& profile,const Key& world,const Key& generation,const Key& creator,const char*& stage)noexcept{try{
+    stage="worker_profile";
     Need(Valid(config)&&profile.parent_path()==container&&profile.filename().native().size()==18&&profile.filename().native().starts_with(L"w-"));
     OrdinaryAncestors(profile);const auto name=Hex(generation);const auto checked=worldbundle::Read(profile/L"world-checkpoints"/std::filesystem::path(name),world);
+    stage=checked.stage;
     Need(checked.code==worldbundle::ReadCode::Verified&&checked.bundle&&static_cast<unsigned>(checked.bundle->anchor.source.edition)==edition);
+    stage="worker_executable";
     const auto manifest=gameplay::actionjson::Parse(ReadSmall(profile/L"mp-profile.json",4096));Need(manifest.has_value());
     const auto registered=gameplay::actionjson::String(*manifest,"executable"),registeredHash=gameplay::actionjson::String(*manifest,"executableSha256");
     Need(registered&&registeredHash&&*registered==Utf8(Image().native())&&*registeredHash==Hex(HashFile(Image())));
+    stage="worker_creator";
     auto identity=hostsession::Load(checked.bundle->directory/L"identity",checked.bundle->anchor.source.session);
     Need(identity.code==hostsession::Code::Loaded&&identity.record&&!identity.record->guests.empty()&&identity.record->guests.front().identity==creator&&identity.record->guests.size()==config.players);
     for(auto& guest:identity.record->guests)SecureZeroMemory(guest.key.data(),guest.key.size());
-    const auto restored=worldbundle::Restore(profile,Image().parent_path(),world,generation);Need(restored.code==worldbundle::ReadCode::Restored);
+    const auto restored=worldbundle::Restore(profile,Image().parent_path(),world,generation);
+    stage=restored.stage;
+    Need(restored.code==worldbundle::ReadCode::Restored);
+    stage="worker_rules";
     auto resumed=config;
     if(std::filesystem::exists(profile/L"world-owner.rules")){
         const auto bytes=ReadSmall(profile/L"world-owner.rules",1024);resumed=DecodeConfiguration(std::span(reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()));
         Need(resumed.players==config.players);resumed.request=config.request;resumed.port=config.port;
     }
+    stage="worker_launch";
     return LaunchAt(resumed,edition,container,profile);
 }catch(...){return {};}}
 State Owner::Poll()noexcept{auto& s=*impl_;try{
