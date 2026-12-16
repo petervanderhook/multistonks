@@ -3976,16 +3976,24 @@ struct LiveRecovery {
         }
     }
     unsigned deferredAlarms=0;
-    void Reload(const char* reason){
+    void Reload(const char* reason,const char* message="Offline - restart and load"){
         if(phase==Phase::Reload)return;
         phase=Phase::Reload;
         Log(std::string("live_reconnect reload_required stage=")+reason);
-        rejoinDays.Status("Offline - restart and load");
+        rejoinDays.Status(message);
         nativeSession->Stop();
     }
     bool Tick(){
         using stonks::game::SavedPlayerJoin;
         const auto now=GetTickCount64();
+        // Allocation faults permanently fence personal days. Do not leave
+        // a connected player on a stale calendar or allow another autosave
+        // to overwrite the last confirmed portfolio while it is fenced.
+        if(nativeClientTrades&&nativeClientTrades->AllocationRecoveryRequired()
+            &&nativeSession&&!nativeSession->Hosting()&&nativeWorldBinding&&lastGuestWorldSnapshot){
+            Reload("stock_ownership","Sync failed - reload");
+            return true;
+        }
         if(!Active()){
             if(!lastGuestWorldSnapshot||!nativeWorldBinding||!latestAuthenticatedGuestWorldSource
                 ||!nativeClientDay.enabled||!nativeSession->GuestLinkInterrupted())return false;

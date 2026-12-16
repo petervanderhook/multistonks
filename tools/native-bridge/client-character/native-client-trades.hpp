@@ -62,6 +62,7 @@ public:
     // continue so old-date offers can expire and closed markets can reopen;
     // the root still separately holds the actual async save boundary.
     bool PersonalDayReserved()const noexcept;
+    bool AllocationRecoveryRequired()const noexcept;
     // Engine-thread lifecycle gate: no in-flight order, quote, receipt or
     // unresolved wallet transaction may be abandoned by character retirement.
     bool QuiescentForRetirement()const noexcept;

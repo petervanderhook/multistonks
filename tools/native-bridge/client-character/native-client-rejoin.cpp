@@ -152,9 +152,18 @@ struct NativeClientRejoin::Impl {
   const auto nativeSelection=callbacks.selectedNativeLoad?callbacks.selectedNativeLoad():std::nullopt;
   if(nativeSelection)Need(nativeSelection->slot==slot);
   const auto selection=traded&&callbacks.selectedCheckpoint?callbacks.selectedCheckpoint():std::nullopt;
-  if(selection){
-   At("catalog_explicit_checkpoint_receipt");checkpointStore=std::make_unique<clientcheckpointstore::Store>(profile->NativeGameRoot().parent_path().parent_path()/"client-checkpoints",profile->NativeGameRoot());
-   const auto selected=checkpointStore->LookupReceipt(*selection);Need(selected.code==clientcheckpointstore::Code::Stored&&selected.record);
+  // Join has no explicit row. An autosave can reach the game's catalog
+  // before its transaction checkpoint commits. Resume the active committed
+  // generation in that case, never promote the unconfirmed row or move the
+  // recovery head. Explicit Load Game choices still require an exact match.
+  const bool resumeHead=traded&&!nativeSelection&&!selection;
+  auto requiredReceipt=selection;
+  if(selection||resumeHead){
+   At(resumeHead?"catalog_committed_checkpoint":"catalog_explicit_checkpoint_receipt");
+   checkpointStore=std::make_unique<clientcheckpointstore::Store>(profile->NativeGameRoot().parent_path().parent_path()/"client-checkpoints",profile->NativeGameRoot());
+   const auto selected=resumeHead?checkpointStore->LookupResourceHead(a.remoteWorld,a.player,a.incarnation):checkpointStore->LookupReceipt(*selection);
+   Need(selected.code==clientcheckpointstore::Code::Stored&&selected.record);
+   if(resumeHead)requiredReceipt=selected.record->receiptId;
    const auto& expected=selected.record->observation.pendingRow;Need(expected.slot==local->context.slotKey);
    auto rows=Call(GetAll,{db,RValue(local->context.slotKey)});std::size_t count=0;Need(rows.m_Kind==VALUE_ARRAY&&AurieSuccess(engine->GetArraySize(rows,count))&&count<=4096);
    unsigned matches=0;for(std::size_t i=0;i<count;++i){RValue* candidate=nullptr;Need(AurieSuccess(engine->GetArrayEntry(rows,i,candidate))&&candidate&&candidate->m_Kind==VALUE_OBJECT&&Flag(engine->CallBuiltin("is_struct",{*candidate})));
@@ -199,7 +208,7 @@ struct NativeClientRejoin::Impl {
     At("owner_native_save_resource_ancestry");const auto head=checkpointStore->LookupResourceHead(a.remoteWorld,a.player,a.incarnation);Need(head.code==clientcheckpointstore::Code::Stored&&head.record);checkpoint=head.record;
     At("owner_native_save_generation");const auto bytes=detail::ReadNativeFileGeneration(profile->NativeGameRoot(),path);Need(bytes.has_value());
     ownerNativeSave=clientwallet::OwnerNativeSave{selected,bytes->byteCount,bytes->sha256};Need(clientwallet::ValidOwnerNativeSave(*ownerNativeSave,checkpoint->observation.pendingRow));
-   }else{Need(found.code==clientcheckpointstore::Code::Stored&&found.record);if(selection)Need(found.record->receiptId==*selection);checkpoint=found.record;}
+   }else{Need(found.code==clientcheckpointstore::Code::Stored&&found.record);if(requiredReceipt)Need(found.record->receiptId==*requiredReceipt);checkpoint=found.record;}
    At("checkpoint_selected_native_generation");Need(GenerationMatches());
    At("checkpoint_all_journal_inventory");inventory=clientreconcile::CopyJournalInventory(JournalRoot());Need(inventory.code==clientreconcile::InventoryCode::Copied);
    At("checkpoint_current_native_save");auto parentStatus=checkpointStore->CheckResumeParent(checkpoint->receiptId);
@@ -215,6 +224,7 @@ struct NativeClientRejoin::Impl {
    }
    if(parentStatus==clientcheckpointstore::Code::Conflict)At("checkpoint_superseded_native_save");
    Need(parentStatus==clientcheckpointstore::Code::Stored);
+   if(resumeHead&&callbacks.log)callbacks.log("native_client_rejoin committed_checkpoint_selected=1 explicit_selection=0");
    At("checkpoint_immutable_ancestry");const auto ancestry=checkpointStore->ResolveHistory(checkpoint->receiptId);
    Need(ancestry.code==clientcheckpointstore::Code::Stored&&ancestry.history&&!ancestry.history->records.empty()
     &&ancestry.history->records.back().receiptId==checkpoint->receiptId&&ancestry.history->records.back().fingerprint==checkpoint->fingerprint);

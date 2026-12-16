@@ -74,6 +74,7 @@ struct NativeClientTrades::Impl {
     };
     std::optional<Allocation> allocation;std::optional<std::array<std::uint64_t,30>> observedAllocation;
     bool allocationFault=false;
+    const char* allocationCheck="state";
     bool allocationProbeDone=false;std::optional<double> allocationProbeDate;std::uint64_t allocationProbeStarted=0;
     bool AllocationBusy()const noexcept{return allocation.has_value()||allocationFault;}
     bool AllocationReady()const{return !callbacks.allocationReady||callbacks.allocationReady();}
@@ -102,6 +103,7 @@ struct NativeClientTrades::Impl {
     }
     void TickAllocation(){
         if(allocationFault||!WalletQuiet()||ClosureBusy())return;
+        allocationCheck="state";
         if(!allocation&&!AllocationReady())return;
         const auto frame=callbacks.allocationWorld?callbacks.allocationWorld():std::nullopt;
         const auto applied=callbacks.currentWorld?callbacks.currentWorld():std::nullopt;
@@ -150,9 +152,14 @@ struct NativeClientTrades::Impl {
             }
         }
         if(a.stage==AllocationStage::Plan){ClosureNeed(a.status.has_value());if(frame->economicRevision<a.status->revisions.marketRevision)return;
-            a.observed=NativeHoldings();const auto reductions=NativeOwnerReductions(Context(),character->affinity.incarnation,*a.status,*frame,a.observed);ClosureNeed(reductions.has_value());
+            allocationCheck="native_holdings";
+            a.observed=NativeHoldings();
+            allocationCheck="owner_registry";
+            const auto reductions=NativeOwnerReductions(Context(),character->affinity.incarnation,*a.status,*frame,a.observed);ClosureNeed(reductions.has_value());
             if(reductions->empty()){if(registration){registration->playerRevision=a.status->revisions.playerRevision;registration->worldRevision=a.status->revisions.worldRevision;registration->marketRevision=a.status->revisions.marketRevision;}
+                allocationCheck="exchange_cache";
                 RefreshAllocationUi(a.observed);observedAllocation=a.observed;allocation.reset();return;}
+            allocationCheck="release";
             a.reduction=reductions->front();a.checkpoint.reset();a.generation.reset();a.stage=AllocationStage::Save;
         }
         if(a.stage==AllocationStage::Save){ClosureNeed(callbacks.beginAllocationCheckpoint&&callbacks.allocationCheckpoint);if(CheckpointBusy())return;
@@ -800,7 +807,12 @@ struct NativeClientTrades::Impl {
             if(epoch&&callbacks.pendingTransfers)pendingTransfers=callbacks.pendingTransfers(*character);
         }else if(current->affinity!=character->affinity||current->controller!=character->controller){if(wallet->BlocksNativeTrading())Recovery();return;}
         ObservePersonalShares("outer_tick");
-        try{if(pendingTransfers.empty())TickAllocation();}catch(...){allocationFault=true;Status("Stock synchronization needs recovery. Rejoin this world.",true);if(callbacks.log)callbacks.log(std::string("native_live_allocation_release failed=1 stage=")+(allocation?AllocationName(allocation->stage):"unprepared")+" native_financial_writes=0");}
+        try{if(pendingTransfers.empty())TickAllocation();}catch(...){
+            allocationFault=true;
+            if(callbacks.log)callbacks.log(std::string("native_live_allocation_release failed=1 stage=")
+                +(allocation?AllocationName(allocation->stage):"unprepared")+" check="+allocationCheck+" native_financial_writes=0");
+            return;
+        }
         // A restored checkpoint can precede the transfer by many days.
         // Keep the old inventory through earlier settlements, including rent
         // and monthly car expenses. Use the replayed frame, not the live host.
@@ -987,6 +999,7 @@ bool NativeClientTrades::HandleStock(CodeEvent& event,DWORD thread,const char* n
 bool NativeClientTrades::PrepareCompanyClosures(const clientworld::Snapshot& frame)noexcept{try{return impl_->PrepareClosures(frame);}catch(...){impl_->closureFault=true;return false;}}
 void NativeClientTrades::RunCompanyClosures(CInstance* actual,DWORD thread)noexcept{try{impl_->ApplyClosure(actual,thread);}catch(...){impl_->closureFault=true;try{impl_->Status("Company settlement needs recovery.",true);impl_->LogClosureFailure();}catch(...){}}}
 bool NativeClientTrades::PortfolioReserved()const noexcept{return !impl_->pendingTransfers.empty()||impl_->swap.locked||impl_->phase==Phase::Checkpoint||impl_->order.has_value()||impl_->wallet->BlocksNativeTrading()||impl_->ClosureBusy()||impl_->AllocationBusy();}
+bool NativeClientTrades::AllocationRecoveryRequired()const noexcept{return impl_->allocationFault;}
 bool NativeClientTrades::PersonalDayReserved()const noexcept{const auto& s=*impl_;
     return s.swap.locked||s.phase==Phase::Checkpoint||s.order.has_value()||s.wallet->BlocksNativeTrading()||s.ClosureBusy()||s.allocationFault
         ||(s.allocation&&s.allocation->record.has_value());
