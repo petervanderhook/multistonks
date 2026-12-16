@@ -12,6 +12,7 @@ linux_draw_stock = undefined
 linux_registration = false
 linux_save_identity = undefined
 linux_decision_taken = undefined
+linux_dividend_letter = undefined
 linux_after_load = undefined
 linux_day_step = undefined
 linux_bar_step = undefined
@@ -3766,6 +3767,11 @@ replace_host_information_notices = fun () {
       if (variable_instance_exists(popup, "vidmova")) {
         decline = variable_instance_get(popup, "vidmova")
       }
+      if (!is_undefined(linux_dividend_letter) and title == txt(94) and !choice_offer
+          and linux_dividend_letter.date == global.mydata) {
+        variable_instance_set(popup, "text", linux_dividend_letter.text)
+        linux_dividend_letter = undefined
+      }
       let annual_review = variable_struct_exists(candidate, "annual_review") and candidate.annual_review
       let action = variable_instance_get(popup, "deistvie")
       let yes_label = ""
@@ -4500,6 +4506,10 @@ news_ticker_enqueue = fun (notice) {
     multiplayer.news_ticker_overflow = true
     return
   }
+  array_push(multiplayer.news_ticker_queue, news_ticker_item(notice))
+}
+
+news_ticker_item = fun (notice) {
   let text = string_copy(news_plain_text(notice.title) + ": "
       + news_ticker_excerpt(news_plain_text(notice.text)), 1, 1024)
   let previous_font = draw_get_font()
@@ -4514,7 +4524,7 @@ news_ticker_enqueue = fun (notice) {
   }
   let gap = max(24, string_width("        "))
   draw_set_font(previous_font)
-  array_push(multiplayer.news_ticker_queue, { id: notice.id, text: text, width: width, advance: width + gap })
+  return { id: notice.id, text: text, width: width, advance: width + gap }
 }
 
 news_ticker_step = fun (left, right, time) {

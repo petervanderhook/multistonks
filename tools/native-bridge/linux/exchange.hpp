@@ -14,7 +14,7 @@ namespace stonks::linuxclient {
 // receipt or fences a request it never executed. Never submit Execute twice.
 class Exchange {
     using Time=std::chrono::steady_clock;
-    enum class Phase {Idle, Register, Status, Quote, Execute, Recover};
+    enum class Phase {Idle, Register, Status, Quote, Execute, Recover, Inspect, Closure};
     Phase phase=Phase::Idle;
     custody::Context context{};
     std::uint64_t incarnation=0,revision=0,day=0,request=0;
@@ -29,6 +29,9 @@ class Exchange {
     custody::Quote quote{};
     bool initialized=false,ordering=false;
     unsigned retries=0;
+    struct Holding {std::uint64_t generation=0,quantity=0;};
+    std::array<Holding,custody::MaxIssuers> local{};
+    std::optional<clientcustody::Status> inspection;
 
     static custody::Key Issuer(const custody::Key& world,unsigned index,std::uint64_t gen) {
         const auto bytes=gameplay::FreshIssuerInput(world,index,gen);
@@ -59,9 +62,20 @@ class Exchange {
     }
     // Recover only on the day the local player placed the order. Applying all
     // later buys to an older save before daily expenses would change dividends.
-    bool Recover(std::uint64_t through) {
+    bool Recover(const clientcustody::Status& status) {
         Descriptor fd(openat(directory,File().c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK));
-        if(fd.get()<0 && errno==ENOENT && revision==through) return false;
+        if(fd.get()<0 && errno==ENOENT) {
+            if(revision==status.revisions.playerRevision) return false;
+            // An issuer can disappear while the player is offline. There is
+            // no local order to replay in that case. A missing file by itself
+            // never authorizes a revision advance.
+            if(status.revisions.playerRevision==revision+1 && !status.hasSplits) {
+                inspection=status;
+                local={};
+                phase=Phase::Inspect;
+                return true;
+            }
+        }
         struct stat info{};
         std::array<char,transport::MaxActionBytes+128> buf{};
         if(fd.get()<0 || fstat(fd.get(),&info) || !S_ISREG(info.st_mode) || info.st_uid!=geteuid() ||
@@ -93,7 +107,78 @@ class Exchange {
         return event;
     }
     std::uint64_t nextDay=0;
+    std::uint64_t Quantity(const custody::Key& key,std::uint64_t gen) const {
+        for(const auto& p:inspection->positions)
+            if(p.issuer==key && p.generation==gen) return p.quantity;
+        return 0;
+    }
+    const char* Closure(transport::Event& event) {
+        const auto c=clientcustody::ReadCompanyClosure(event.actionJson,context,incarnation,issuer,generation);
+        if(!c || !inspection || c->fact.slot!=slot || c->quantity!=local[slot].quantity ||
+           c->worldRevision>inspection->revisions.worldRevision || c->marketRevision>inspection->revisions.marketRevision ||
+           c->fact.date>4000000 || std::floor(c->fact.date)<day) return Finish("StockFault");
+        auto expected=local;
+        expected[slot]={};
+        auto facts=[](const companyclosure::Bankruptcy& f) {
+            auto number=[](double value) {
+                char buf[64];
+                auto [end,ec]=std::to_chars(buf,buf+sizeof(buf),value);
+                if(ec!=std::errc{}) throw std::runtime_error("invalid closure number");
+                return std::string(buf,end);
+            };
+            return "["+std::to_string(f.slot)+","+std::to_string(f.generation)+","+std::to_string(f.issued)+","+
+                number(f.capitalization)+","+number(f.stockValue)+","+std::to_string(f.field)+","+
+                number(f.profit)+","+number(f.hype)+"]";
+        };
+        std::string data="["+std::to_string(std::uint64_t(c->fact.date))+","+std::to_string(revision+1)+","+
+            std::to_string(c->quantity)+","+facts(c->fact)+","+std::to_string(c->fact.delisted?1:0);
+        if(c->merger) {
+            const auto& m=*c->merger;
+            auto& a=expected[m.acquirer.slot];
+            if(a.quantity!=m.beforeQuantity || (a.quantity && a.generation!=m.acquirer.generation)) return Finish("StockFault");
+            a={m.acquirer.generation,m.afterQuantity};
+            data+=","+facts(m.acquirer)+","+std::to_string(m.issuedAfter)+","+
+                std::to_string(m.beforeQuantity)+","+std::to_string(m.afterQuantity);
+        }
+        // A valid closure must explain the complete difference, including
+        // any shares received from the acquiring company.
+        unsigned found=0;
+        for(unsigned i=0;i<expected.size();++i) if(expected[i].quantity) {
+            const auto& h=expected[i];
+            if(Quantity(Issuer(context.world,i,h.generation),h.generation)!=h.quantity) return Finish("StockFault");
+            ++found;
+        }
+        if(found!=inspection->positions.size()) return Finish("StockFault");
+        inspection.reset();
+        ++revision;
+        event.actionJson=data+"]";
+        return Finish("StockClosure");
+    }
 public:
+    bool Check() {
+        if(!initialized || Busy() || nextDay) return false;
+        Queue(Phase::Status,clientcustody::StatusRequest(incarnation));
+        return true;
+    }
+    bool Inspect(unsigned index,std::uint64_t gen,std::uint64_t count) {
+        if(phase!=Phase::Inspect || !inspection) return false;
+        if(index<local.size()) {
+            if(!gen || !count || local[index].quantity) return false;
+            local[index]={gen,count};
+            return true;
+        }
+        bool missing=false;
+        for(unsigned i=0;i<local.size();++i) if(local[i].quantity) {
+            const auto key=Issuer(context.world,i,local[i].generation);
+            if(Quantity(key,local[i].generation)) continue;
+            if(missing) return false;
+            missing=true;
+            issuer=key; generation=local[i].generation; slot=i;
+        }
+        if(!missing) return false;
+        Queue(Phase::Closure,clientcustody::CompanyClosureRequest(incarnation,issuer,generation));
+        return true;
+    }
     bool Busy() const { return phase!=Phase::Idle; }
     bool Start(const cashgrant::Context& grant,int dir,const std::string& scope,
                std::uint64_t saved,std::uint64_t date) {
@@ -154,7 +239,9 @@ public:
             if(!status || status->revisions.playerRevision<revision) return Finish("StockFault");
             if(!ordering) {
                 initialized=true;
-                if(Recover(status->revisions.playerRevision)) return "StockWait";
+                try {
+                    if(Recover(*status)) return phase==Phase::Inspect ? "StockInspect" : "StockWait";
+                } catch(const std::runtime_error&) { return Finish("StockFault"); }
                 return Finish("StockReady");
             }
             if(status->revisions.playerRevision!=revision) return Finish("StockChanged");
@@ -164,6 +251,7 @@ public:
             Queue(Phase::Quote,clientcustody::QuoteRequest(issuer,side,quantity,incarnation,revision,status->revisions.marketRevision));
             return "StockWait";
         }
+        if(phase==Phase::Closure) return Closure(event);
         if(phase==Phase::Quote) {
             auto q=clientcustody::ReadQuote(raw,context);
             if(!q) {

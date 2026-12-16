@@ -13,6 +13,8 @@ linux_api = {
   history_begin: external_define(linux_lib, "mp_history_begin", dll_cdecl, ty_real, 1, ty_real),
   history_take: external_define(linux_lib, "mp_history_take", dll_cdecl, ty_string, 0),
   stock_day: external_define(linux_lib, "mp_stock_day", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
+  stock_inspect: external_define(linux_lib, "mp_stock_inspect", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
+  closure: undefined, checking_closure: false,
   day_expense: external_define(linux_lib, "mp_day_expense", dll_cdecl, ty_real, 7, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real),
   before_day: undefined, settled: undefined, save_change: false,
   bar_step: external_define(linux_lib, "mp_bar_step", dll_cdecl, ty_string, 5, ty_real, ty_real, ty_real, ty_real, ty_real),
@@ -101,6 +103,7 @@ linux_cancel = fun (note) {
   linux_api.history_days = 0
   linux_api.save_after_replay = false
   linux_api.before_day = undefined
+  linux_dividend_letter = undefined
   linux_api.settled = undefined
   linux_api.save_change = false
   linux_api.recovered_day = 0
@@ -108,6 +111,8 @@ linux_cancel = fun (note) {
   linux_api.exchange = noone
   linux_api.stock_busy = false
   linux_api.stock_revision = 0
+  linux_api.closure = undefined
+  linux_api.checking_closure = false
   linux_api.stock_until = 0
   linux_api.orders = []
   linux_api.loading = false
@@ -625,9 +630,89 @@ linux_next_order = fun () {
   linux_api.orders = []
 }
 
+-- A closure is a dated host event, not a player sell. Keep the previous
+-- position through all earlier settlements. Native scripts are chosen
+-- locally and receive only the verified issuer's numeric public inputs.
+linux_seed_issuer = fun (fact, issued) {
+  let keys = ["company_number_a","company_price","company_stockprice","company_field","company_profit","company_hype"]
+  let i = 0
+  while (i < array_length(keys)) {
+    let values = variable_global_get(keys[i])
+    values[fact[0]] = fact[i+2]
+    if (i == 0) { values[fact[0]] = issued }
+    variable_global_set(keys[i], values)
+    i += 1
+  }
+}
+
+linux_apply_closure = fun (control, day) {
+  let data = linux_api.closure
+  if (is_undefined(data) or day < data[0]) { return true }
+  let target = data[3]
+  let slot = target[0]
+  if (day != data[0] or linux_api.stock_revision + 1 != data[1]
+      or multiplayer.company_generations[slot] != target[1] or global.company_ac[slot] != data[2]
+      or global.company_short[slot] != 0 or !instance_exists(control)) { return false }
+  if (array_length(data) == 9) {
+    let buyer = data[5]
+    let buyer_slot = buyer[0]
+    if (multiplayer.company_generations[buyer_slot] != buyer[1] or global.company_ac[buyer_slot] != data[7]) { return false }
+    let add = method(control, asset_get_index("player_shares_add"))
+    let remove = method(control, asset_get_index("delete_company"))
+    linux_seed_issuer(target, target[2])
+    linux_seed_issuer(buyer, data[6])
+    let grant = data[8] - data[7]
+    if (grant > 0 and add(buyer_slot, grant, buyer[4] / buyer[2]) != grant) { return false }
+    remove(slot, 0, 1, 0, true)
+    if (global.company_ac[buyer_slot] != data[8]) { return false }
+  } else if (data[4] == 1) {
+    let notify = method(control, asset_get_index("company_delist_burn_notify"))
+    let burn = method(control, asset_get_index("invest_burn_on_company_gone"))
+    let name = global.company_name[slot]
+    notify(slot, name)
+    let holdings = global.company_ac
+    let average = global.company_ac_average
+    let liquid = global.company_liq
+    holdings[slot] = 0
+    average[slot] = 0
+    liquid[slot] = 1
+    global.company_ac = holdings
+    global.company_ac_average = average
+    global.company_liq = liquid
+    burn(slot, name)
+  } else {
+    let bankrupt = method(control, asset_get_index("company_banrupt"))
+    linux_seed_issuer(target, target[2])
+    global.bankrupt_dali = slot
+    bankrupt(1)
+  }
+  if (global.company_ac[slot] != 0 or global.company_liq[slot] != 1) { return false }
+  linux_api.stock_revision = data[1]
+  linux_api.closure = undefined
+  linux_api.save_change = true
+  return true
+}
+
 linux_stock_receive = fun (event_name) {
   if (event_name == "StockWait") { return true }
+  if (event_name == "StockInspect") {
+    let i = 0
+    while (i < global.numberofcompany) {
+      if (global.company_ac[i] != 0 and external_call(linux_api.stock_inspect,
+          i, multiplayer.company_generations[i], global.company_ac[i]) != 1) { return false }
+      i += 1
+    }
+    return external_call(linux_api.stock_inspect, 30, 0, 0) == 1
+  }
+  if (event_name == "StockClosure") {
+    linux_api.closure = json_parse(external_call(linux_api.data), undefined, true)
+    linux_api.checking_closure = false
+    linux_api.stock_busy = false
+    linux_api.resume_stock = false
+    return linux_apply_closure(instance_find(asset_get_index("o_control"),0), floor(linux_api.last_day))
+  }
   if (event_name == "StockReady") {
+    if (linux_api.checking_closure) { return false }
     linux_api.stock_busy = false
     linux_api.resume_stock = false
     return true
@@ -670,7 +755,7 @@ linux_stock_input = fun () {
   if (!click and !enter) { return }
   if (click) { mouse_clear(mb_left) }
   if (enter) { keyboard_clear(vk_enter) }
-  if (linux_api.stock_busy or linux_api.advancing or linux_api.replaying or array_length(linux_api.map_days) > 0 or linux_api.last_seq == 0
+  if (linux_api.stock_busy or !is_undefined(linux_api.closure) or linux_api.advancing or linux_api.replaying or array_length(linux_api.map_days) > 0 or linux_api.last_seq == 0
       or variable_instance_get(panel, "holyday") == 1 or variable_instance_get(panel, "timeout") > 0) { return }
   let basket = variable_instance_get(panel, "comp_ac_buy")
   let orders = []
@@ -689,23 +774,146 @@ linux_stock_input = fun () {
   linux_next_order()
 }
 
--- Keep the native wallet and monthly statement together. Only substitute
--- a prior expense when it accounts for the entire debit on both ledgers.
--- A repayment, dividend, changed input, or missing record on disk must
--- never turn into a second payment or an invented credit.
+linux_report_dividend = fun (frame, body, previous) {
+  if (previous == 0) { multiplayer_message(txt(94), body) return }
+  -- A native popup can reach Mail either side of the market callback.
+  let i = array_length(multiplayer.notices) - 1
+  while (i >= 0) {
+    let item = multiplayer.notices[i]
+    if (item.title == txt(94) and item.calendar.year == frame.year and item.calendar.month == frame.month
+        and item.calendar.day == frame.day) {
+      item.text = body
+      multiplayer.news_dirty = true
+      let j = array_length(multiplayer.news_ticker_queue) - 1
+      while (j >= 0) {
+        if (multiplayer.news_ticker_queue[j].id == item.id) {
+          multiplayer.news_ticker_queue[j] = news_ticker_item(item)
+          return
+        }
+        j -= 1
+      }
+      return
+    }
+    i -= 1
+  }
+  linux_dividend_letter = {date:global.mydata, text:body}
+}
+
+-- Even with identical starting quotes, the runner computes its own
+-- earnings during Step. Only reconcile a newly published monthly report.
+linux_monthly_result = fun (control, frame, prior) {
+  if (is_undefined(prior) or is_undefined(prior.paid) or !variable_struct_exists(frame,"monthly")
+      or global.totalbankrupt != 0 or global.diff_divident != 0
+      or array_length(prior.paid) != array_length(frame.monthly)) { return }
+  let profits = variable_instance_get(control, "lastdohod_all")
+  let pools = variable_instance_get(control, "lastdohod")
+  let profit_history = variable_instance_get(control, "dohodmesyac_all")
+  let pool_history = variable_instance_get(control, "dohodmesyac")
+  let month = frame.month - 1
+  let payouts = global.company_dohod2
+  let rows = []
+  let previous = 0
+  let total = 0
+  let body = ""
+  let i = 0
+  while (i < array_length(prior.paid)) {
+    let host = frame.monthly[i]
+    let shares = global.company_ac[i]
+    let earned = payouts[i] - prior.paid[i]
+    if (earned < 0 or shares != prior.shares[i]) { return }
+    -- An empty slot can retain an earlier issuer's private report after a
+    -- merger. It cannot contribute to this player's dividend or veto one.
+    if (shares > 0) {
+      if (prior.generation[i] != frame.companies[i][9] or array_length(host) != 6
+          or host[0] != frame.year or host[1] != frame.month) { return }
+      let history = global.company_info[i].monthly_history
+      if (array_length(history) == 0) { return }
+      let report = history[array_length(history)-1]
+      if (report.year != host[0] or report.month != host[1] or report.net_profit != profits[i]
+          or !is_array(profit_history[i]) or !is_array(pool_history[i])
+          or array_length(profit_history[i]) <= month or array_length(pool_history[i]) <= month
+          or profit_history[i][month] != profits[i] or pool_history[i][month] != pools[i]) { return }
+      -- Retain the issuer's native distribution percentage, never a
+      -- guessed flat rate. The old payout must independently reconcile.
+      if (profits[i] == 0) {
+        if (earned != 0 or host[5] > 0) { return }
+      } else {
+        let rate = pools[i] / profits[i]
+        if (!journey_number(rate) or rate < 0 or rate > 1) { return }
+        let pool = host[5] * rate
+        if (host[4] != global.company_number_a[i] or host[4] < shares
+            or round(max(0,pools[i]) * shares / host[4]) != earned) { return }
+        let amount = round(max(0,pool) * shares / host[4])
+        if (!journey_number(amount)) { return }
+        if (amount > 0) { body += global.company_name[i] + " : " + player_yen(amount) + chr(10) }
+        array_push(rows, {slot:i, report:report, pool:pool, amount:amount})
+        total += amount
+      }
+    } else if (earned != 0) { return }
+    previous += earned
+    i += 1
+  }
+  if (array_length(rows) == 0 or !journey_number(total) or global.dohod - prior.income != previous
+      or abs(global.money - prior.cash + global.trata - previous) >= 0.0001
+      or abs(global.rashod - prior.expenses - global.trata) >= 0.0001
+      or global.money + total - previous <= 0) { return }
+  let changed = false
+  i = 0
+  while (i < array_length(rows)) {
+    let item = rows[i]
+    let slot = item.slot
+    let host = frame.monthly[slot]
+    let report = item.report
+    report.price = host[2]
+    report.stock_value = host[3]
+    report.share_count = host[4]
+    report.net_profit = host[5]
+    let gross_row = profit_history[slot]
+    let pool_row = pool_history[slot]
+    gross_row[month] = host[5]
+    pool_row[month] = item.pool
+    profit_history[slot] = gross_row
+    pool_history[slot] = pool_row
+    pools[slot] = item.pool
+    profits[slot] = host[5]
+    if (payouts[slot] != prior.paid[slot] + item.amount) { changed = true }
+    payouts[slot] = prior.paid[slot] + item.amount
+    i += 1
+  }
+  variable_instance_set(control, "lastdohod", pools)
+  variable_instance_set(control, "lastdohod_all", profits)
+  variable_instance_set(control, "dohodmesyac_all", profit_history)
+  variable_instance_set(control, "dohodmesyac", pool_history)
+  prior.credit = total
+  if (!changed) { return }
+  global.company_dohod2 = payouts
+  global.money += total - previous
+  global.dohod += total - previous
+  linux_api.save_change = true
+  linux_report_dividend(frame, body + txt(93) + " " + player_yen(total), previous)
+}
+
+-- Match both ledgers. Include a native dividend only if the issuer totals
+-- independently confirm the credit. Never replay the payment itself.
 linux_settle_expense = fun (midnight) {
   let prior = linux_api.before_day
   linux_api.before_day = undefined
   let cost = global.trata
   if (is_undefined(prior) or global.totalbankrupt != 0 or !journey_number(cost)
-      or cost <= 0 or global.money <= 0 or global.dohod != prior.income
-      or abs(prior.cash - global.money - cost) >= 0.0001
+      or cost <= 0 or global.money <= 0
       or abs(global.rashod - prior.expenses - cost) >= 0.0001) { return false }
+  let credit = global.dohod - prior.income
+  if (credit != 0) {
+    linux_api.save_change = true
+    if (credit != prior.credit) { return false }
+  }
+  let available = prior.cash + credit
+  if (abs(available - global.money - cost) >= 0.0001) { return false }
   let original = external_call(linux_api.day_expense, floor(midnight), linux_api.stock_revision,
-      prior.cash, prior.expenses, prior.income, global.dolg, cost)
-  if (!journey_number(original) or original <= 0 or original >= prior.cash) { return false }
+      available, prior.expenses, global.dohod, global.dolg, cost)
+  if (!journey_number(original) or original <= 0 or original >= available) { return false }
   if (original != cost) {
-    global.money = prior.cash - original
+    global.money = available - original
     global.rashod = prior.expenses + original
     global.trata = original
   }
@@ -728,6 +936,19 @@ linux_apply_market = fun (frame) {
   let changed_day = midnight != linux_api.last_day
   -- Reconnecting on the same quote still needs to rebind the stock ledger.
   if (frame.seq == linux_api.last_seq and (!linux_api.resume_stock or changed_day)) { return false }
+  if (linux_api.last_seq > 0 and !linux_api.advancing and !linux_api.resume_stock and is_undefined(linux_api.closure)) {
+    let s = 0
+    while (s < global.numberofcompany) {
+      if (global.company_ac[s] > 0 and (s >= count or multiplayer.company_generations[s] != frame.companies[s][9]
+          or (global.company_liq[s] != 1 and frame.companies[s][4] == 1))) {
+        if (external_call(linux_api.stock_day, linux_api.stock_revision, floor(linux_api.last_day), 2) != 1) { return false }
+        linux_api.checking_closure = true
+        linux_api.stock_busy = true
+        return undefined
+      }
+      s += 1
+    }
+  }
   if (linux_api.last_seq > 0 and changed_day) {
     -- Let the original controller run the personal day on the prior market.
     -- Keep this host frame pending until the native routine has finished.
@@ -744,7 +965,15 @@ linux_apply_market = fun (frame) {
           or variable_instance_get(control, "newday") != 0) { return undefined }
       if (global.mydata != linux_api.last_day) { return false }
       multiplayer.mp_before_day_rollover()
-      linux_api.before_day = {cash:global.money, expenses:global.rashod, income:global.dohod}
+      let opening = {cash:global.money, expenses:global.rashod, income:global.dohod, paid:undefined, credit:0}
+      if (frame.day == 20 and global.diff_divident == 0 and global.numberofcompany == count) {
+        opening.paid = array_create(count)
+        opening.shares = array_create(count)
+        opening.generation = multiplayer.company_generations
+        array_copy(opening.paid, 0, global.company_dohod2, 0, count)
+        array_copy(opening.shares, 0, global.company_ac, 0, count)
+      }
+      linux_api.before_day = opening
       linux_api.advancing = true
       variable_instance_set(control, "timer", 100.1)
       return undefined
@@ -754,9 +983,14 @@ linux_apply_market = fun (frame) {
     if (global.mydata == linux_api.last_day or variable_instance_get(control, "newday") != 0) { return undefined }
     if (!linux_same_date(global.mydata, frame)) { return false }
   }
+  if (!linux_apply_closure(control, floor(midnight))) { return false }
   let columns = ["company_name","company_number_a","company_stockprice","company_price",
       "company_liq","company_limit_kil","company_rezerv","company_points","company_char",
       "stonks_mp_native_company_generations","company_field","company_since"]
+  if (array_length(frame.companies[0]) == 17) {
+    array_push(columns, "company_profit", "company_profit_effect", "company_hype",
+        "company_hype_effect", "company_daily_dohod")
+  }
   let capacity = ["company_day_sold","company_day_sold_fca","company_daily_dohod","company_daily_history",
       "company_limit_kil_perk","company_days_after_yakuza","company_days_without_buy",
       "company_predupr_bankrupt","company_days_without","company_oldnumber_a","company_oldstockprice",
@@ -805,6 +1039,30 @@ linux_apply_market = fun (frame) {
   variable_global_set("cpi_rate", frame.cpi)
   variable_global_set("nalog", frame.tax)
   variable_global_set("kurs", frame.yen)
+  -- Match Windows' public terms. Never change the APR or yield already
+  -- locked into a character's loan or deposit.
+  let terms = ["bank_rate_base","bankprocent","bonds_mkt_ema","bank_rate_days_counter","bank_rate_next_review"]
+  i = 0
+  while (i < array_length(terms)) {
+    variable_global_set(terms[i], frame.bank[i])
+    i += 1
+  }
+  i = 0
+  while (i < 3) {
+    variable_instance_set(control, "procent_deposit_" + string(i), frame.bank[5+i])
+    i += 1
+  }
+  -- In the same fixed order as VisitMarketColumns and VisitCpi.
+  if (variable_struct_exists(frame, "inputs")) {
+    let names = ["commodity_start_price","commodity_koef","commodity_koef_target",
+        "commodity_koef_ema1","commodity_koef_ema2","commodity_fear","commodity_fear_target",
+        "sector_commodity_koef","field_profit","field_hype","cpi","cpi_year_start","cpi_month","cpi_year_month"]
+    i = 0
+    while (i < array_length(names)) {
+      variable_global_set(names[i], frame.inputs[i])
+      i += 1
+    }
+  }
   variable_global_set("nikkei", frame.nikkei)
   variable_global_set("nikkei_price", frame.average)
   variable_global_set("nikkei_number", frame.members)
@@ -864,6 +1122,7 @@ linux_apply_market = fun (frame) {
     linux_api.stock_busy = pending_stock == 1
   }
   if (changed_day and linux_api.last_seq > 0) {
+    linux_monthly_result(control, frame, linux_api.before_day)
     if (!linux_settle_expense(midnight)) { linux_api.save_change = true }
   }
   linux_api.settled = {cash:global.money, debt:global.dolg}

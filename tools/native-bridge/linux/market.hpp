@@ -42,8 +42,34 @@ inline std::string MarketData(const companycharts::Frame& source) {
     out+=",\"cpi\":"; number(frame.cpiRate);
     out+=",\"tax\":"; number(frame.incomeTax);
     out+=",\"yen\":"; number(source.yenPerDollar);
+    const auto& bank=source.bank;
+    out+=",\"bank\":["; number(bank.base);
+    out+=','; number(bank.rate);
+    out+=','; number(bank.bondIndex);
+    out+=','; number(bank.days);
+    out+=','; number(bank.nextReview);
+    for (auto factor:bank.depositFactors) { out+=','; number(factor); }
+    out+=']';
     if (source.market) {
         const auto& m=*source.market;
+        if (m.inputs) {
+            out+=",\"inputs\":[";
+            bool first=true;
+            companycharts::VisitMarketColumns(*m.inputs,[&](const char*,const auto& values) {
+                if (!first) out+=',';
+                first=false;
+                out+='[';
+                for (std::size_t i=0;i<values.size();++i) {
+                    if (i) out+=',';
+                    number(values[i]);
+                }
+                out+=']';
+            });
+            companycharts::VisitCpi(*m.inputs,[&](const char*,double value) {
+                out+=','; number(value);
+            });
+            out+=']';
+        }
         out+=",\"nikkei\":"; number(m.nikkei);
         out+=",\"average\":"; number(m.averagePrice);
         out+=",\"members\":"; number(m.members);
@@ -81,9 +107,35 @@ inline std::string MarketData(const companycharts::Frame& source) {
         const auto& profile=source.market.value().profiles.at(company.slot);
         out+=','; number(profile.sector);
         out+=','; number(profile.founded);
+        if (source.market->results) {
+            const auto& result=source.market->results->at(company.slot);
+            out+=','; number(result.profit);
+            out+=','; number(result.profitEffect);
+            out+=','; number(result.hype);
+            out+=','; number(result.hypeEffect);
+            out+=','; number(result.dailyEarnings);
+        }
         out+=']';
     }
-    out+="]}";
+    out+=']';
+    if (source.market->reports) {
+        out+=",\"monthly\":[";
+        bool first=true;
+        for (const auto& reports:source.market->reports->issuers) {
+            if (!first) out+=',';
+            first=false;
+            out+='[';
+            if (!reports.months.rows.empty()) {
+                const auto& m=reports.months.rows.back();
+                number(m.year); out+=','; number(m.month);
+                out+=','; number(m.price); out+=','; number(m.stockValue);
+                out+=','; number(m.shareCount); out+=','; number(m.netProfit);
+            }
+            out+=']';
+        }
+        out+=']';
+    }
+    out+='}';
     return out;
 }
 }

@@ -308,8 +308,16 @@ GM_API double mp_stock_day(double revision,double day,double start) noexcept try
     if (!c.permitted || c.failed || !c.grantContext || c.replay.Active() ||
         !Whole(revision,MaxExactRequestId) || !Whole(day,4000000) || !day) return -1;
     if (start==1) return c.exchange.Start(*c.grantContext,c.identity.ProfileDirectory(),c.scope,revision,day) ? 1 : -1;
+    if (start==2) return c.exchange.Check() ? 1 : -1;
     return c.exchange.Advance(day) ? 1 : 0;
 } catch (...) { return -1; }
+
+GM_API double mp_stock_inspect(double slot,double gen,double held) noexcept try {
+    auto& c=State();
+    if (!c.permitted || c.failed || !Whole(slot,stonks::custody::MaxIssuers) ||
+        !Whole(gen,MaxExactRequestId) || !Whole(held,MaxExactRequestId)) return 0;
+    return c.exchange.Inspect(slot,gen,held) ? 1 : 0;
+} catch (...) { return 0; }
 
 GM_API double mp_stock_order(double slot,double gen,double delta,double held,double cash,double retained) noexcept try {
     auto& c=State();
