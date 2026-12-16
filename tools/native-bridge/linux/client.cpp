@@ -127,6 +127,11 @@ GM_API double mp_store_servers(const char* json) noexcept {
     return fsync(root)==0;
 }
 
+GM_API const char* mp_profile_name() noexcept {
+    const auto profile=stonks::linuxclient::IdentityStore::ProfileName();
+    return profile && std::strcmp(profile,"default")!=0 ? profile : "";
+}
+
 GM_API const char* mp_save_root_path() noexcept try {
     static const std::string directory=[]() -> std::string {
         const auto config=getenv("XDG_CONFIG_HOME");

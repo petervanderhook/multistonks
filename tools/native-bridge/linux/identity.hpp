@@ -46,6 +46,15 @@ class IdentityStore {
         ~Record() { explicit_bzero(data.data(),data.size()); }
     };
 public:
+    static const char* ProfileName() noexcept {
+        const char* profile=getenv("MULTISTONKS_PROFILE");
+        if (!profile) return "default";
+        const auto length=strnlen(profile,65);
+        if (!length || length>64 ||
+            std::strspn(profile,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=length)
+            return nullptr;
+        return profile;
+    }
     SessionId session{};
     int ProfileDirectory() const { return dir.get(); }
     Identity world{}, host{};
@@ -60,10 +69,9 @@ public:
         if (inet_pton(AF_INET,address,&ip)!=1) return false;
         const auto home=getenv("HOME");
         if (!home || *home!='/') return false;
-        const auto profile=getenv("MULTISTONKS_PROFILE");
-        std::string id=profile ? profile : "default";
-        if (id.empty() || id.size()>64 ||
-            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos) return false;
+        const auto profile=ProfileName();
+        if (!profile) return false;
+        const std::string id(profile);
         Descriptor base(open(home,O_RDONLY|O_CLOEXEC|O_DIRECTORY)), root;
         if (!Child(root,base.get(),".multistonks") || !Child(dir,root.get(),id.c_str())) return false;
         name=std::string(address)+"-"+std::to_string(port)+".identity";

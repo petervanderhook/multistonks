@@ -38,6 +38,7 @@ variable_global_set("stonks_mp_native_available", real(mp_save_root != ""))
 variable_global_set("stonks_mp_client_character_available", 0)
 
 -- Use the same row validation, editor and result handling as Windows.
+variable_global_set("stonks_mp_profile_name", external_call(external_define(linux_lib, "mp_profile_name", dll_cdecl, ty_string, 0)))
 variable_global_set("stonks_mp_servers", external_call(linux_api.servers, 0))
 variable_global_set("stonks_mp_preferences_write", "")
 linux_write_preferences = fun (kind, encoded) {
