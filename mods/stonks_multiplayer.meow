@@ -3799,7 +3799,7 @@ replace_host_information_notices = fun () {
       }
       let bar_question = variable_instance_exists(popup, "mp_bar_owner")
       if (!phone_offer and !outing_confirmation and (bar_question
-          or (!is_undefined(multiplayer.bar_visit) and (private_listing or investor_offer or title == txt(198))))) {
+          or (!is_undefined(multiplayer.bar_visit) and (private_listing or investor_offer or title == txt(198) or title == txt(590))))) {
         let bar_owner = undefined
         if (bar_question) { bar_owner = variable_instance_get(popup, "mp_bar_owner") }
         if (acknowledgement) { variable_instance_set(popup, "deistvie", asset_get_index("Pusto")) }
@@ -4113,6 +4113,9 @@ valid_news_share = fun (arguments) {
 }
 
 news_now = fun (notice) {
+  -- A bar decision has no real-time deadline. Quote, calendar and
+  -- ownership checks still run before any action can be committed.
+  if (variable_struct_exists(notice, "bar_local") and notice.bar_local) { return 0 }
   return get_timer()
 }
 
@@ -7855,11 +7858,43 @@ draw_exchange_weekend = fun (ink) {
   draw_text(round(x - string_width("this weekend") / 2), y + 13, "this weekend")
 }
 
--- The visit owns these offers. Keep them out of mail and only start the
--- response clock when an offer actually reaches the front of the queue.
+-- The visit owns these offers. Keep them out of mail and stop new
+-- encounters while a player considers a choice.
 bar_count = fun () {
   if (!is_undefined(multiplayer.bar_visit) and instance_exists(multiplayer.bar_visit)) {
-    variable_instance_set(multiplayer.bar_visit, "mp_bar_pending", array_length(multiplayer.bar_queue))
+    let pending = array_length(multiplayer.bar_queue)
+    if (!is_undefined(multiplayer.bar_bartender)) { pending += 1 }
+    variable_instance_set(multiplayer.bar_visit, "mp_bar_pending", pending)
+  }
+}
+
+-- Sae's own menu offers Another round, conversation, games and Home.
+-- Leave its actions to the game. Only resume if the same visit survives.
+bar_native_menu = fun (bar) {
+  if (!is_undefined(multiplayer.bar_bartender)) {
+    if (instance_exists(multiplayer.bar_bartender)) { return }
+    multiplayer.bar_bartender = undefined
+    bar_count()
+    if (!multiplayer.bar_leaving) {
+      variable_instance_set(bar, "mp_bar_command", 3)
+      write_probe("bar resumed after bartender menu")
+    }
+  }
+  let questions = asset_get_index("o_window_q")
+  let i = instance_number(questions) - 1
+  while (i >= 0) {
+    let popup = instance_find(questions, i)
+    if (variable_instance_exists(popup, "typenow") and variable_instance_get(popup, "typenow") == 10
+        and variable_instance_exists(popup, "text")) {
+      let text = variable_instance_get(popup, "text")
+      if (is_string(text) and (text == txt("bar_11") or text == txt("bar_12")
+          or text == txt("bar_13") or text == txt("bar_14"))) {
+        multiplayer.bar_bartender = popup
+        bar_count()
+        return
+      }
+    }
+    i -= 1
   }
 }
 
@@ -7880,10 +7915,6 @@ bar_advance = fun () {
     if (news_pending(front)) { return }
     array_delete(multiplayer.bar_queue, 0, 1)
     expire_news_notice(front)
-    if (array_length(multiplayer.bar_queue) > 0) {
-      let next_offer = multiplayer.bar_queue[0]
-      next_offer.expires = get_timer() + next_offer.duration
-    }
     bar_count()
   }
 }
@@ -7893,6 +7924,7 @@ bar_enqueue = fun (notice) {
     expire_news_notice(notice)
     return
   }
+  notice.bar_local = true
   array_push(multiplayer.bar_queue, notice)
   bar_count()
 }
@@ -7906,11 +7938,21 @@ bar_sync = fun (playing) {
     bar = instance_find(asset_get_index("o_bar"), 0)
   }
   if (multiplayer.bar_visit != bar) {
+    multiplayer.bar_bartender = undefined
     bar_cancel()
     multiplayer.bar_visit = bar
     multiplayer.bar_leaving = false
   }
   if (is_undefined(bar)) { return }
+  bar_native_menu(bar)
+  -- Do not let Home, Exchange or Facilities shortcuts reach the dashboard
+  -- behind the bar. Keep the normal controller step for daily settlement.
+  variable_global_set("stonks_mp_toolbar_command", 0)
+  let shortcut = ord("1")
+  while (shortcut <= ord("6")) {
+    if (keyboard_check_pressed(shortcut)) { keyboard_clear(shortcut) }
+    shortcut += 1
+  }
   multiplayer.events_open = false
   multiplayer.events_selected = undefined
   multiplayer.call_follow = undefined
@@ -7918,6 +7960,9 @@ bar_sync = fun (playing) {
 }
 
 bar_layout = fun () {
+  let asking = array_length(multiplayer.bar_queue) == 0
+      and variable_instance_exists(multiplayer.bar_visit, "mp_bar_asking")
+      and variable_instance_get(multiplayer.bar_visit, "mp_bar_asking") == 1
   let camera = view_get_camera(0)
   let w = camera_get_view_width(camera)
   let h = camera_get_view_height(camera)
@@ -7927,7 +7972,7 @@ bar_layout = fun () {
   let y = device_mouse_y_to_gui(0) * h / display_get_gui_height()
   let hit = 0
   if (x >= w - 164 and x <= w - 40) {
-    if (y >= 80 and y <= 102) { hit = 1 }
+    if (asking and y >= 80 and y <= 102) { hit = 1 }
     if (y >= 110 and y <= 132) { hit = 2 }
   }
   if (array_length(multiplayer.bar_queue) > 0 and y >= top + 104 and y <= top + 124) {
@@ -7937,13 +7982,17 @@ bar_layout = fun () {
     } else if (x >= left + 63 and x <= left + 187) { hit = 5 }
   }
   return {left: camera_get_view_x(camera) + left, top: camera_get_view_y(camera) + top,
-    right: camera_get_view_x(camera) + w, origin: camera_get_view_y(camera), hit: hit}
+    right: camera_get_view_x(camera) + w, origin: camera_get_view_y(camera), hit: hit, asking: asking}
 }
 
 bar_input = fun () {
   if (multiplayer.bar_leaving or !mouse_check_button_pressed(mb_left)) { return }
-  let hit = bar_layout().hit
-  if (hit == 0) { return }
+  let layout = bar_layout()
+  let hit = layout.hit
+  if (hit == 0) {
+    if (layout.asking or array_length(multiplayer.bar_queue) > 0) { mouse_clear(mb_left) }
+    return
+  }
   mouse_clear(mb_left)
   if (hit <= 2) {
     variable_instance_set(multiplayer.bar_visit, "mp_bar_command", hit)
@@ -7966,7 +8015,7 @@ draw_bar_visit = fun () {
   let y = box.top
   let ink = news_color("color2", make_color_rgb(0, 48, 59))
   let accent = news_color("color4", make_color_rgb(255, 119, 119))
-  let left = 15
+  let left = 10
   if (variable_instance_exists(multiplayer.bar_visit, "mp_bar_seconds")) {
     left = variable_instance_get(multiplayer.bar_visit, "mp_bar_seconds")
   }
@@ -7977,10 +8026,15 @@ draw_bar_visit = fun () {
   draw_set_color(accent)
   draw_rectangle(panel + 2, row + 2, panel + 166, row + 20, false)
   draw_set_color(ink)
-  draw_text(panel + 10, row + 5, "Bar")
-  draw_text(panel + 115, row + 5, string(left) + "s")
-  draw_text(panel + 22, row + 29, "Offers  " + string(count) + " / 5")
-  mail_button(panel + 22, row + 54, panel + 146, row + 76, "Stay +10s", box.hit == 1, accent, ink)
+  if (box.asking) {
+    draw_text(panel + 10, row + 5, "Bartender")
+    draw_text(panel + 12, row + 29, "Stay a bit longer?")
+    mail_button(panel + 22, row + 54, panel + 146, row + 76, "Stay 15s", box.hit == 1, accent, ink)
+  } else {
+    draw_text(panel + 10, row + 5, "Bar")
+    if (count == 0) { draw_text(panel + 115, row + 5, string(left) + "s") }
+    draw_text(panel + 22, row + 29, "Offers  " + string(count) + " / 5")
+  }
   mail_button(panel + 22, row + 84, panel + 146, row + 106, "Leave", box.hit == 2, accent, ink)
   if (count == 0) { return }
   let offer = multiplayer.bar_queue[0]
@@ -7989,7 +8043,6 @@ draw_bar_visit = fun () {
   draw_rectangle(x + 2, y + 2, x + 248, y + 19, false)
   draw_set_color(ink)
   draw_text(x + 8, y + 4, mail_fit(offer.title, 192))
-  draw_text(x + 208, y + 4, string(news_seconds_left(offer)) + "s")
   scribble(offer.text).starting_format(font_get_name(draw_get_font()), ink).wrap(228, 78, false)
       .align(fa_left, fa_top).draw(x + 11, y + 22)
   if (offer.choice) {
@@ -10041,7 +10094,7 @@ multiplayer = {
   news_pruned_day: -1,
   news_capacity_warning: false,
   outing_prompt: undefined,
-  bar_visit: undefined, bar_queue: [], bar_leaving: false,
+  bar_visit: undefined, bar_bartender: undefined, bar_queue: [], bar_leaving: false,
   events_open: false,
   reload_dismissed: "",
   mail_layout: undefined,

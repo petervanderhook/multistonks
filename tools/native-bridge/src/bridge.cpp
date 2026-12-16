@@ -28,6 +28,7 @@
 #include "../actor-initialization/native-generation-store.hpp"
 #include "../actor-initialization/native-snapshot-stager.hpp"
 #include "../gameplay/native-gameplay.hpp"
+#include "../gameplay/bar-visit.hpp"
 #include "../gameplay/native-host-stock-guard.hpp"
 #include "../gameplay/native-client-world.hpp"
 #include "../gameplay/native-company-charts.hpp"
@@ -405,9 +406,9 @@ uint64_t worldSteps = 0;
 uint64_t settlementEvents = 0;
 std::string lastWorldDate;
 int64_t activeBarId = -1;
-constexpr uint64_t BarVisitDurationMs = 15'000;
+stonks::BarVisit barVisit;
 uint64_t barEnteredAtMs = 0;
-uint64_t barClearSinceMs = 0, barDeadlineMs = 0;
+uint64_t barClearSinceMs = 0;
 stonks::timing::Profiler transitionTiming;
 std::unique_ptr<stonks::timing::NativeDailyStages> dailyStages;
 std::unique_ptr<stonks::timing::NativeDimPolicy> nativeDimPolicy;
@@ -3094,6 +3095,22 @@ bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
     auto* bar = std::get<0>(event.Arguments());
     RValue id;
     if (!bar || !AurieSuccess(engine->GetBuiltin("id", bar, NULL_INDEX, id))) return false;
+    auto visitValue = [&](const char* field) -> int {
+        if (!engine->CallBuiltin("variable_instance_exists", {id, RValue(field)}).ToBoolean()) return 0;
+        const auto value = engine->CallBuiltin("variable_instance_get", {id, RValue(field)});
+        return value.IsNumberConvertible() ? static_cast<int>(value.ToInt64()) : 0;
+    };
+    const auto now = GetTickCount64();
+    const bool pending = visitValue("mp_bar_pending") > 0;
+    if (eventName == "gml_Object_o_bar_Alarm_0" && activeBarId == id.ToInt64()
+        && (barVisit.HoldAlarm(now, pending) || visitValue("mp_bar_command") == 2)) {
+        // Alarm 0 can fire even when Step is held. Keep one encounter due,
+        // never a burst of missed events when the player answers.
+        RValue next(1.0);
+        engine->SetBuiltin("alarm", bar, 0, next);
+        event.Override(true);
+        return true;
+    }
     if (eventName != "gml_Object_o_bar_Step_0") {
         StepBarAndMarkQuestions(event, id);
         return true;
@@ -3109,34 +3126,27 @@ bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
     const auto previousTimer = read("timer");
     if (!date.IsNumberConvertible() || !previousTimer.IsNumberConvertible()) return false;
     // The server calendar keeps running, even across multiple midnights.
-    const auto now = GetTickCount64();
     if (activeBarId != id.ToInt64()) {
         activeBarId = id.ToInt64();
         barEnteredAtMs = now;
-        barDeadlineMs = now + BarVisitDurationMs;
+        barVisit.Start(now);
         barClearSinceMs = now;
-        Log("bar_visit started; 15 real seconds");
+        Log("bar_visit started");
     }
-    auto visitValue = [&](const char* field) -> int {
-        if (!engine->CallBuiltin("variable_instance_exists", {id, RValue(field)}).ToBoolean()) return 0;
-        const auto value = engine->CallBuiltin("variable_instance_get", {id, RValue(field)});
-        return value.IsNumberConvertible() ? static_cast<int>(value.ToInt64()) : 0;
-    };
     auto setVisit = [&](const char* field, double value) {
         engine->CallBuiltin("variable_instance_set", {id, RValue(field), RValue(value)});
     };
     const int command = visitValue("mp_bar_command");
     if (command) setVisit("mp_bar_command", 0);
-    if (command == 1) barDeadlineMs = (std::max)(now, barDeadlineMs) + 10000;
-    if (command == 2) barDeadlineMs = now;
-    const int pending = visitValue("mp_bar_pending");
-    setVisit("mp_bar_seconds", now < barDeadlineMs ? static_cast<double>((barDeadlineMs-now+999)/1000) : 0.0);
-    if (now >= barDeadlineMs) {
-        if (pending > 0 && command != 2) {
-            barClearSinceMs = now;
-            event.Override(true);
-            return true;
-        }
+    using Phase = stonks::BarVisit::Phase;
+    const auto phase = barVisit.Step(now, command, pending);
+    setVisit("mp_bar_asking", phase == Phase::Bartender ? 1.0 : 0.0);
+    setVisit("mp_bar_seconds", static_cast<double>(barVisit.Seconds(now)));
+    if (phase == Phase::Offer || phase == Phase::Bartender) {
+        event.Override(true);
+        return true;
+    }
+    if (phase == Phase::Leaving) {
         // A choice can outlive the visit. Returning Home underneath it
         // would put the Home panels over a subsequent Blackjack hand.
         // Keep the scene alive without stepping another bar encounter.
@@ -3163,6 +3173,13 @@ bool RunBarVisit(EngineCodeEvent& event, const std::string& eventName) {
         Log("bar_visit ended elapsed_ms=" + std::to_string(now - barEnteredAtMs) + "; returning Home");
         return true;
     }
+    const int frame = visitValue("timer");
+    int nextFrame = frame;
+    if (!barVisit.SceneStep(now, nextFrame)) {
+        event.Override(true);
+        return true;
+    }
+    if (frame != nextFrame) setVisit("timer", nextFrame);
     const double previousDate = date.ToDouble();
     StepBarAndMarkQuestions(event, id);
     if (!engine->CallBuiltin("instance_exists", {control}).ToBoolean()) return true;
@@ -3708,6 +3725,13 @@ bool HandleToolbarCommandEvent(EngineCodeEvent& event,const char* name) {
     return true;
 }
 bool HandleNativeHostStockEvent(EngineCodeEvent& event,const char* name) {
+    // A hidden exchange window can still receive its native Deal hotkey.
+    // Block new orders only. Already submitted trades must still settle.
+    if(activeBarId >= 0 && clockProbeActive && name && !event.CalledOriginal()
+        && std::strcmp(name,stonks::gameplay::HostStockEventName)==0){
+        event.Override(true);
+        return true;
+    }
     if(name&&std::strcmp(name,stonks::gameplay::HostStockEventName)==0&&nativeSession&&nativeSession->Hosting()
         &&nativeHostOrigin&&nativeHostRetirement){
         const auto binding=nativeHostOrigin->CurrentBinding();
