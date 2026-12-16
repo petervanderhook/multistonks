@@ -4,6 +4,9 @@ native_session_requested = file_exists("native-session-probe.enabled")
 linux_session_step = undefined
 linux_title_visibility = undefined
 linux_write_preferences = undefined
+linux_toolbar_step = undefined
+linux_begin_draw = undefined
+linux_end_draw = undefined
 linux_draw_stock = undefined
 linux_registration = false
 linux_save_identity = undefined
@@ -4639,6 +4642,8 @@ news_ticker_geometry = fun (width, text_height) {
   -- Native cash shadow begins at width/2-52 after its verified 18px shift.
   -- Leave two pixels before it and keep complete ticker glyphs inside paper.
   let right = min(190, width / 2 - 54)
+  -- The Linux runner retains the original cash position.
+  if (!is_undefined(linux_session_step)) { right -= 18 }
   return { left: 6, right: right, top: 0, bottom: 12, text_left: 8,
       text_right: right - 2, text_y: 1, text_scale_y: min(1, 10 / max(1, text_height)) }
 }
@@ -4821,7 +4826,7 @@ draw_activity_status = fun (x, y, width, layout) {
 }
 
 draw_news_ticker = fun (activity) {
-  if (!host_world_active() or (!activity and (!variable_global_exists("stonks_mp_native_topbar_ready")
+  if (!host_world_active() or (!activity and is_undefined(linux_session_step) and (!variable_global_exists("stonks_mp_native_topbar_ready")
       or variable_global_get("stonks_mp_native_topbar_ready") != 1))) {
     return
   }
@@ -7873,6 +7878,14 @@ incoming_phone_layout = fun (tab, reader) {
       and variable_global_get("stonks_mp_native_room_name") == "rm_poker_game") {
     return { left: 20, controls: 20, top: 1, bottom: 23, buttons: 11, title: 1 }
   }
+  -- Keep the loan and deposit terms readable beside a ringing call.
+  if (tab == 5) {
+    let control = instance_find(asset_get_index("o_control"), 0)
+    if (instance_exists(control) and variable_instance_get(control, "vybor_market") == 3) {
+      let side = camera_get_view_width(view_get_camera(0)) - 136
+      return { left: side, controls: side, top: 45, bottom: 74, buttons: 60, title: 48 }
+    }
+  }
   -- Exchange has one free row above the tabs. Charts and Facilities put controls
   -- directly under the date, so use the space below those instead.
   if (!reader and (tab == 2 or tab == 3 or tab == 5)) {
@@ -10262,6 +10275,7 @@ multiplayer = {
   bank_landing_day: undefined,
   bank_landing_reason: undefined,
   input_capture: fun () {
+    if (!is_undefined(linux_end_draw)) { linux_end_draw() }
     if (linux_registration) {
       step_session()
       return
@@ -10399,6 +10413,7 @@ multiplayer = {
       }
     }
     if (!is_undefined(linux_bank_step)) { linux_bank_step() }
+    if (!is_undefined(linux_toolbar_step)) { linux_toolbar_step() }
     if (!is_undefined(linux_day_step)) { linux_day_step() }
     prepare_host_world_tab()
   },
@@ -10728,8 +10743,10 @@ multiplayer = {
   },
   draw: fun () {
     restore_host_world_tab()
+    if (!is_undefined(linux_begin_draw)) { linux_begin_draw() }
   },
   draw_end: fun () {
+    if (!is_undefined(linux_end_draw)) { linux_end_draw() }
     if (linux_registration) { return }
     mail_restore_pointer()
     multiplayer.mail_layout = undefined
@@ -10752,6 +10769,7 @@ multiplayer = {
           and variable_global_exists("my_pal_sprite") and variable_global_exists("theme")
       do {
         if (!is_undefined(multiplayer.activity_camera)) { draw_news_ticker(true) }
+        else if (!is_undefined(linux_session_step) and multiplayer_toolbar_visible()) { draw_news_ticker(false) }
         if (palette) {
           pal_swap_set(global.my_pal_sprite, global.theme, false)
         }

@@ -16,6 +16,7 @@ linux_api = {
   stock_order: external_define(linux_lib, "mp_stock_order", dll_cdecl, ty_real, 6, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real),
   stock_revision: 0, stock_busy: false, stock_until: 0, stock_note: "", orders: [], order_index: 0, filled: 0,
   held_panel: undefined, bank_control: noone, hidden_menu: noone,
+  toolbar_key: 0, draw_guard: undefined, notice_tail: 0, notice_panel: noone, notice_day: -1, notice_tab: 0,
   action: external_define(linux_lib, "mp_action", dll_cdecl, ty_string, 2, ty_real, ty_string),
   joining: false, authorized: false, latest: "", started: 0, opening: false,
   last_day: -1, last_seq: 0, registered: false, exchange: noone,
@@ -308,6 +309,65 @@ linux_exchange = fun () {
   return panel
 }
 
+-- GameMaker's virtual keys are local to the runner. Let the controller
+-- do the same cleanup, tab cycling and eligibility checks as a digit press.
+linux_toolbar_step = fun () {
+  let command = variable_global_get("stonks_mp_toolbar_command")
+  if (command == 0) { return }
+  variable_global_set("stonks_mp_toolbar_command", 0)
+  if (!mp_pref_int(command, 1, 7) or !linux_api.authorized or !linux_api.registered
+      or linux_registration or linux_link_notice != "" or !multiplayer_toolbar_visible()) { return }
+  let key = ord("0") + command
+  if (!keyboard_check(key) and !keyboard_check_pressed(key)) {
+    keyboard_key_press(key)
+    linux_api.toolbar_key = key
+  }
+}
+
+-- Native tabs dim and Exchange draws a blank table while windowopen is set.
+-- Apply the same allowlist as the Windows renderer. Never dismiss a
+-- question or let a click pass through the temporary draw state.
+linux_begin_draw = fun () {
+  let app = linux_api
+  if (!app.authorized or !app.registered or linux_registration or app.last_seq == 0
+      or !is_undefined(app.draw_guard) or global.windowopen != 1
+      or !variable_global_exists("window_mouse_suppress") or !multiplayer_toolbar_visible()
+      or global.vybrano < 1 or global.vybrano > 6) {
+    app.notice_tail = 0
+    return
+  }
+  let panel = instance_find(asset_get_index("o_control"), 0)
+  if (global.vybrano == 3) { panel = linux_exchange() }
+  if (!instance_exists(panel)) { app.notice_tail = 0 return }
+  if (instance_number(asset_get_index("o_window")) > 0) {
+    app.notice_tail = 0
+    update_legacy_news_dim_policy()
+    if (variable_global_get("stonks_mp_hide_legacy_dim") != 1) { return }
+    app.notice_panel = panel
+    app.notice_tab = global.vybrano
+    app.notice_day = app.last_day
+    app.notice_tail = 4
+  } else {
+    -- The controller sometimes clears windowopen after the notice is gone.
+    if (app.notice_tail <= 0 or app.notice_panel != panel or app.notice_day != app.last_day
+        or app.notice_tab != global.vybrano
+        or !variable_global_exists("window_stack") or !is_array(global.window_stack)
+        or array_length(global.window_stack) != 0) { app.notice_tail = 0 return }
+    app.notice_tail -= 1
+  }
+  app.draw_guard = {mouse:global.window_mouse_suppress}
+  global.window_mouse_suppress = 1
+  global.windowopen = 0
+}
+
+linux_end_draw = fun () {
+  let saved = linux_api.draw_guard
+  if (is_undefined(saved)) { return }
+  linux_api.draw_guard = undefined
+  if (global.windowopen == 0) { global.windowopen = 1 }
+  if (global.window_mouse_suppress == 1) { global.window_mouse_suppress = saved.mouse }
+}
+
 -- Keep the instance ID across callbacks. Looking up a deactivated window
 -- by object type won't find it, and the next frame still needs the basket.
 linux_restore_stop = fun () {
@@ -530,6 +590,7 @@ linux_stock_receive = fun (event_name) {
 linux_stock_input = fun () {
   let panel = linux_exchange()
   if (!instance_exists(panel) or multiplayer.events_open or native_options_screen_active()
+      or global.windowopen != 0 or !multiplayer_toolbar_visible()
       or variable_instance_get(panel, "vkladka") != 0) { return }
   let camera = view_get_camera(0)
   let mx = camera_get_view_x(camera) + device_mouse_x_to_gui(0) * camera_get_view_width(camera) / display_get_gui_width()
@@ -795,6 +856,10 @@ linux_wait_link = fun () {
 }
 
 linux_session_step = fun () {
+  if (linux_api.toolbar_key != 0) {
+    keyboard_key_release(linux_api.toolbar_key)
+    linux_api.toolbar_key = 0
+  }
   if (linux_link_notice != "" and linux_wait_link()) { return }
   -- The Linux build currently joins Windows hosts. The shared menu handles
   -- field editing and the existing native Multiplayer row handles selection.
