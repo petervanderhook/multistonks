@@ -13,6 +13,10 @@ linux_api = {
   history_begin: external_define(linux_lib, "mp_history_begin", dll_cdecl, ty_real, 1, ty_real),
   history_take: external_define(linux_lib, "mp_history_take", dll_cdecl, ty_string, 0),
   stock_day: external_define(linux_lib, "mp_stock_day", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
+  bar_step: external_define(linux_lib, "mp_bar_step", dll_cdecl, ty_string, 5, ty_real, ty_real, ty_real, ty_real, ty_real),
+  bar_seconds: external_define(linux_lib, "mp_bar_seconds", dll_cdecl, ty_real, 0),
+  bar_frame: external_define(linux_lib, "mp_bar_frame", dll_cdecl, ty_real, 0),
+  held_bar: noone,
   stock_order: external_define(linux_lib, "mp_stock_order", dll_cdecl, ty_real, 6, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real),
   stock_revision: 0, stock_busy: false, stock_until: 0, stock_note: "", orders: [], order_index: 0, filled: 0,
   held_panel: undefined, bank_control: noone, hidden_menu: noone,
@@ -375,6 +379,10 @@ linux_end_draw = fun () {
 -- Keep the instance ID across callbacks. Looking up a deactivated window
 -- by object type won't find it, and the next frame still needs the basket.
 linux_restore_stop = fun () {
+  if (linux_api.held_bar != noone) {
+    instance_activate_object(linux_api.held_bar)
+    linux_api.held_bar = noone
+  }
   let saved = linux_api.held_panel
   if (is_undefined(saved)) { return }
   linux_api.held_panel = undefined
@@ -478,6 +486,40 @@ linux_day_step = fun () {
     i += 1
   }
   if (was_open == 1 and count == 0) { global.windowopen = 0 }
+}
+
+-- Run after linux_day_step. When settlement already hid the bar, leave
+-- its command intact until the next visible Step. Otherwise suspend just
+-- this scene's Step and alarms while an offer or the bartender owns input.
+linux_bar_step = fun () {
+  let bar = multiplayer.bar_visit
+  if (is_undefined(bar) or !instance_exists(bar) or !linux_api.authorized
+      or !linux_api.registered or linux_registration or linux_api.held_bar != noone) { return }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control)) { return }
+  let first = !variable_instance_exists(bar, "mp_bar_seconds")
+  let command = 0
+  if (variable_instance_exists(bar, "mp_bar_command")) { command = variable_instance_get(bar, "mp_bar_command") }
+  let pending = array_length(multiplayer.bar_queue) > 0 or !is_undefined(multiplayer.bar_bartender)
+  let blocked = instance_number(asset_get_index("o_window_q")) > 0
+  let frame = variable_instance_get(bar, "timer")
+  if (!is_real(frame)) { return }
+  let phase = external_call(linux_api.bar_step, real(first), command, real(pending), real(blocked), frame)
+  if (phase == "Invalid") { return }
+  if (command != 0) { variable_instance_set(bar, "mp_bar_command", 0) }
+  variable_instance_set(bar, "mp_bar_seconds", external_call(linux_api.bar_seconds))
+  variable_instance_set(bar, "mp_bar_asking", real(phase == "Ask"))
+  if (phase == "Play") {
+    let next = external_call(linux_api.bar_frame)
+    if (frame != next) { variable_instance_set(bar, "timer", next) }
+  } else if (phase == "Leave") {
+    -- Use native Destroy for the bill and reservation cleanup.
+    instance_destroy(bar)
+    variable_instance_set(control, "vybr", 1)
+  } else {
+    linux_api.held_bar = variable_instance_get(bar, "id")
+    instance_deactivate_object(linux_api.held_bar)
+  }
 }
 
 -- Keep the native basket and controls. The client only changes the wallet

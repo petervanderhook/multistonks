@@ -13,6 +13,7 @@ linux_registration = false
 linux_save_identity = undefined
 linux_after_load = undefined
 linux_day_step = undefined
+linux_bar_step = undefined
 linux_restore_stop = undefined
 linux_bank_step = undefined
 linux_link_notice = ""
@@ -10419,6 +10420,7 @@ multiplayer = {
     if (!is_undefined(linux_bank_step)) { linux_bank_step() }
     if (!is_undefined(linux_toolbar_step)) { linux_toolbar_step() }
     if (!is_undefined(linux_day_step)) { linux_day_step() }
+    if (!is_undefined(linux_bar_step)) { linux_bar_step() }
     prepare_host_world_tab()
   },
   start_game_before: fun () {

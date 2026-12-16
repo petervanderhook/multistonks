@@ -4,8 +4,10 @@
 #include "identity.hpp"
 #include "replay.hpp"
 #include "exchange.hpp"
+#include "../gameplay/bar-visit.hpp"
 #include "../client-character/native-client-cash-grant.hpp"
 #include <psa/crypto.h>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -213,6 +215,39 @@ GM_API const char* mp_history_take() noexcept try {
 static bool Whole(double value,double maximum) {
     return value>=0 && value<=maximum && value==std::floor(value);
 }
+
+namespace {
+// Only the game thread touches this visit. The network worker never waits
+// for a bar decision and a reconnect doesn't restart the player's round.
+struct {
+    stonks::BarVisit visit;
+    std::uint64_t clearSince=0;
+    int frame=0;
+    double seconds=0;
+} bar;
+}
+
+GM_API const char* mp_bar_step(double first,double command,double pending,double blocked,double frame) noexcept {
+    using Phase=stonks::BarVisit::Phase;
+    if (!Whole(command,3) || !Whole(frame,1000000)) return "Invalid";
+    const auto now=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (first) {
+        bar.visit.Start(now);
+        bar.clearSince=now;
+    }
+    if (blocked) bar.clearSince=now;
+    const auto phase=bar.visit.Step(now,static_cast<int>(command),pending!=0);
+    bar.seconds=static_cast<double>(bar.visit.Seconds(now));
+    if (phase==Phase::Leaving) return now-bar.clearSince>=750 ? "Leave" : "Hold";
+    if (phase==Phase::Bartender) return "Ask";
+    if (phase==Phase::Offer) return "Hold";
+    bar.frame=static_cast<int>(frame);
+    return bar.visit.SceneStep(now,bar.frame) ? "Play" : "Hold";
+}
+
+GM_API double mp_bar_seconds() noexcept { return bar.seconds; }
+GM_API double mp_bar_frame() noexcept { return bar.frame; }
 
 GM_API double mp_stock_day(double revision,double day,double start) noexcept try {
     auto& c=State();
