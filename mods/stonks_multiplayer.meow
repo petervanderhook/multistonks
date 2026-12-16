@@ -6901,7 +6901,7 @@ trade_assets = fun (offer, assets) {
 }
 
 trade_new = fun (peer, state) {
-  let offer = { peer: peer, state: state, id: "", terms: [], rows: [], start: 0, step: 1,
+  let offer = { peer: peer, state: state, id: "", terms: [], rows: [], start: 0, steps: [1, 1],
       tab: 4, field: -1, note: "", waiting: false, replace: false, loaded: false, name: "#" + string(peer) }
   let n = 0
   while (n < array_length(multiplayer.player_rows)) {
@@ -7017,10 +7017,24 @@ trade_refresh = fun () {
   multiplayer.swap = offer
 }
 
+-- Incoming cash cannot fund the outgoing side. The host holds every
+-- installment at acceptance, even though the recipient gets paid later.
+trade_debit = fun (offer) {
+  let total = 0
+  let i = 0
+  while (i < array_length(offer.terms)) {
+    let row = offer.terms[i]
+    if ((row.slot == 30 or row.slot == 31) and row.amount > 0) {
+      total += row.amount * row.generation
+    }
+    i += 1
+  }
+  return total
+}
+
 trade_send = fun (offer, op) {
   let give = false
   let receive = false
-  let reserve = 0
   let assets = 0
   let legs = ""
   let i = 0
@@ -7042,7 +7056,6 @@ trade_send = fun (offer, op) {
             offer.note = "Payment too large."
             return
           }
-          if (row.amount > 0) { reserve += row.amount * row.generation }
         }
       }
       let side = "0"
@@ -7059,7 +7072,8 @@ trade_send = fun (offer, op) {
     offer.note = "Choose something to give and something to receive."
     return
   }
-  if (reserve > 0 and (reserve > 9007199254740991 or reserve > global.money)) {
+  let reserve = trade_debit(offer)
+  if (op != "decline" and reserve > 0 and (reserve > 9007199254740991 or reserve > global.money)) {
     offer.note = "Insufficient cash to cover the full trade."
     return
   }
@@ -7119,8 +7133,10 @@ trade_click = fun (x, y) {
       return
     }
     if (draft and offer.tab <= 1 and x >= 100 and x <= 190) {
-      offer.step = offer.step * 10
-      if (offer.step > 1000000000) { offer.step = 1 }
+      -- Shares and yen use independent increments.
+      let next_step = offer.steps[offer.tab] * 10
+      if (next_step > 1000000000) { next_step = 1 }
+      offer.steps[offer.tab] = next_step
       return
     }
     if (x >= 396 and x <= 490) {
@@ -7167,7 +7183,7 @@ trade_click = fun (x, y) {
     if (!trade_company(row)) { offer.note = "Company changed." return }
     if (side > 0) { limit = global.company_ac[row.slot] }
   }
-  row.amount = side * min(limit, max(0, row.amount * side) + offer.step)
+  row.amount = side * min(limit, max(0, row.amount * side) + offer.steps[offer.tab])
 }
 
 players_refresh = fun () {
@@ -7444,9 +7460,14 @@ trade_line = fun (row) {
   let side = "Give  "
   if (row.amount < 0) { side = "Get   " }
   let amount = abs(row.amount)
-  if (row.slot < 30) { return side + string_format(amount, 1, 0) + " shares of " + trade_name(row) }
+  if (row.slot < 30) {
+    let unit = " shares of "
+    if (amount == 1) { unit = " share of " }
+    return side + string_format(amount, 1, 0) + unit + trade_name(row)
+  }
   if (row.slot == 30) { return side + player_yen(amount) + " now" }
   if (row.slot == 31) {
+    if (row.generation == 1) { return side + player_yen(amount) + " in 1 month" }
     return side + player_yen(amount) + " x " + string(row.generation) + " months  =  " + player_yen(amount * row.generation)
   }
   return side + trade_name(row)
@@ -7459,8 +7480,8 @@ draw_trade = fun (ox, oy, blue, ink) {
   let tabs = ["Stocks", "Cash", "Art", "Cars", "Review"]
   mail_panel(ox + 15, oy + 63, ox + 497, oy + 245, 16)
   draw_set_color(ink)
-  mail_text(ox + 20, oy + 66, mail_fit("Trade  " + offer.name, 97))
   if (draft) {
+    mail_text(ox + 20, oy + 66, mail_fit("Trade  " + offer.name, 97))
     let k = 0
     while (k < 5) {
       let x = ox + 119 + k * 75
@@ -7472,7 +7493,10 @@ draw_trade = fun (ox, oy, blue, ink) {
     if (offer.tab == 2 or offer.tab == 3) { note = "Offer up to four cars or works of art." }
     if (offer.tab == 4) { note = "Check both sides before sending." }
   } else {
-    mail_text(ox + 151, oy + 66, mail_fit("Review trade with " + offer.name + "  (#" + string(offer.peer) + ")", 334))
+    let heading = "Trade with "
+    if (offer.state == "incoming") { heading = "Offer from " }
+    if (offer.state == "outgoing") { heading = "Offer sent to " }
+    mail_text(ox + 20, oy + 66, mail_fit(heading + offer.name, 466))
     if (offer.state == "incoming") { note = "Check both sides before accepting." }
     if (offer.state == "confirm") { note = "Confirming trade..." }
   }
@@ -7521,6 +7545,12 @@ draw_trade = fun (ox, oy, blue, ink) {
     }
     i += 1
   }
+  let review = offer.tab == 4
+  let debit = 0
+  if (review or offer.tab == 1) { debit = trade_debit(offer) }
+  let shortfall = debit > 0 and debit > global.money
+  let debit_text = player_yen(debit)
+  if (debit > 9007199254740991) { debit_text = "Too large" }
   if (offer.tab == 1) {
     let monthly = offer.rows[1]
     draw_set_color(ink)
@@ -7535,25 +7565,35 @@ draw_trade = fun (ox, oy, blue, ink) {
     draw_set_color(ink)
     mail_text(ox + 20, oy + 155, "Available cash     " + player_yen(global.money))
     mail_text(ox + 20, oy + 174, "Reserved up front  " + player_yen(max(0, monthly.amount) * monthly.generation))
-    mail_text(ox + 20, oy + 193, "Due now            " + player_yen(max(0, offer.rows[0].amount)))
+    if (shortfall) { draw_set_color(make_color_rgb(169, 25, 37)) }
+    mail_text(ox + 20, oy + 193, "Total debit        " + debit_text)
   }
   mail_button(ox + 20, oy + 225, ox + 92, oy + 240, "Back", false, blue, ink)
   if (draft and offer.tab <= 1) {
-    mail_button(ox + 100, oy + 225, ox + 190, oy + 240, "x" + string(offer.step), false, blue, ink)
+    mail_button(ox + 100, oy + 225, ox + 190, oy + 240, "x" + string(offer.steps[offer.tab]), false, blue, ink)
   }
   if (offer.state == "incoming" or offer.state == "outgoing") {
     let caption = "Cancel"
     if (offer.state == "incoming") { caption = "Decline" }
     mail_button(ox + 292, oy + 225, ox + 388, oy + 240, caption, false, blue, ink)
   }
-  let review = offer.tab == 4
   if (review) {
+    if (debit > 0) {
+      draw_set_color(ink)
+      if (shortfall) { draw_set_color(make_color_rgb(169, 25, 37)) }
+      mail_text(ox + 100, oy + 228, "Debit " + debit_text)
+    }
     let j = 0
     while (j < array_length(offer.rows)) {
-      if (offer.rows[j].slot == 31) { note = "Monthly payments are reserved in full up front." }
+      let term = offer.rows[j]
+      if (term.slot == 31) {
+        if (term.amount > 0) { note = "Debit includes " + player_yen(term.amount * term.generation) + " reserved for monthly payments." }
+        else { note = "The other player reserves " + player_yen(-term.amount * term.generation) + " up front." }
+      }
       j += 1
     }
   }
+  if (shortfall) { note = "Insufficient cash. Available " + player_yen(global.money) + "." }
   if (review and offer.start + 7 < array_length(offer.rows)) {
     note = "Scroll to review the remaining terms."
   } else if (draft or offer.state == "incoming") {
