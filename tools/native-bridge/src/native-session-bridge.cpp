@@ -253,10 +253,11 @@ struct NativeSessionBridge::Impl {
         return std::move(text);
     }
     void Failure(net::Reason reason) {
-        interrupted.reset();continuing.reset();
         state = "error"; ready = false; note = Note(reason);
-        if(reconnectPin&&!continuing&&(reason==net::Reason::AuthenticationFailed||reason==net::Reason::InvalidSession))
-            note="Saved identity rejected. For a new world, use New profile in the launcher.";
+        if(reconnectPin&&(reason==net::Reason::AuthenticationFailed||reason==net::Reason::InvalidSession))
+            note=continuing?"Reconnect rejected. Check the original host."
+                :"Save rejected. Check host or choose New profile in launcher.";
+        interrupted.reset();continuing.reset();
         invites.clear();
         ClearInviteExport();
         ResetBootstrap();
@@ -674,7 +675,7 @@ struct NativeSessionBridge::Impl {
                     if(saved.code!=playerconnection::Code::Loaded||!saved.record||
                        !playerconnection::MatchesJoin(*saved.record,bound->world,bound->player,options.hostAddress,requestedPort)){
                         state="error";role.clear();ready=false;
-                        note="Profile already in use. Choose New profile in the launcher for this world.";
+                        note="Check saved server. For a new game, use New profile.";
                         log("native_player_connection profile_mismatch=1 enrollment_skipped=1");
                         return;
                     }

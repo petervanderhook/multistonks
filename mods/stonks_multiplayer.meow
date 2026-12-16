@@ -9117,7 +9117,13 @@ mp_attach_restored_session = fun () {
   if (saved_title_join and status.api == 3 and status.running == false and status.ready == false
       and variable_struct_exists(status, "state") and status.state == "error"
       and multiplayer.session_note == "Reconnecting to this character's saved host...") {
-    multiplayer.session_note = "Host unavailable. Press Esc and retry Load Game."
+    -- The server can be reachable but reject a save for a different game.
+    -- Keep the bridge's local diagnosis, just as a manual Join does.
+    multiplayer.session_note = "Could not reconnect. Check the saved server."
+    if (variable_struct_exists(status, "note") and is_string(status.note)
+        and string_byte_length(status.note) > 0 and string_byte_length(status.note) <= 256) {
+      multiplayer.session_note = status.note
+    }
     return
   }
   if (status.api != 3 or status.ready != true or status.running != true
