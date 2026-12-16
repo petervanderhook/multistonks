@@ -3,6 +3,8 @@ native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
 linux_session_step = undefined
 linux_can_retire = undefined
+linux_character_live = undefined
+linux_loss = ""
 linux_map_clock = undefined
 linux_title_visibility = undefined
 linux_write_preferences = undefined
@@ -1730,6 +1732,7 @@ draw_title_probe = fun () {
     }
     multiplayer.title_world_pass += 1
     if (multiplayer.title_world_pass != 3) { return }
+    if (linux_loss == "review") { draw_journey(false) return }
   }
   if (multiplayer.drawn_title_frame == multiplayer.title_frame
       or !mods_is_enabled("mods/stonks_multiplayer.meow")) {
@@ -4998,7 +5001,9 @@ journey_pending = fun () {
 
 journey_sample = fun () {
   if (journey_pending() or !host_world_active() or is_undefined(mods_get_date())) { return }
-  if (multiplayer.session_role == "guest" or (variable_global_exists("stonks_mp_client_character_available")
+  if (!is_undefined(linux_character_live)) {
+    if (!linux_character_live()) { return }
+  } else if (multiplayer.session_role == "guest" or (variable_global_exists("stonks_mp_client_character_available")
       and variable_global_get("stonks_mp_client_character_available") == 1)) {
     if (!variable_global_exists("stonks_mp_client_character_present")
         or variable_global_get("stonks_mp_client_character_present") != 1
@@ -9273,7 +9278,12 @@ mp_attach_restored_session = fun () {
 }
 
 step_session = fun () {
-  if (!is_undefined(linux_session_step)) { linux_session_step() }
+  if (!is_undefined(linux_session_step)) {
+    linux_session_step()
+    -- Keep polling the authenticated link while the old room is torn down.
+    -- The shared title handler must wait for the replacement controller.
+    if (linux_loss != "") { return }
+  }
   mp_owned_host_step()
   if (multiplayer.session_end) {
     multiplayer.session_end = false
@@ -10304,7 +10314,11 @@ multiplayer = {
   bank_landing_reason: undefined,
   input_capture: fun () {
     if (!is_undefined(linux_end_draw)) { linux_end_draw() }
-    if (linux_registration) {
+    if (linux_registration or linux_loss != "") {
+      if (linux_loss == "review") {
+        multiplayer.title_frame += 1
+        journey_input()
+      }
       step_session()
       return
     }
@@ -10342,6 +10356,7 @@ multiplayer = {
     multiplayer.was_title = at_title
     mp_native_load_join_step()
     step_session()
+    if (linux_loss != "") { return }
     if (linux_link_notice != "") {
       -- Keep input blocked while allowing an authenticated catch-up day
       -- through the active panel's stop token, just as during normal play.
@@ -10625,6 +10640,7 @@ multiplayer = {
     news_restore_archive(state)
   },
   step: fun () {
+    if (linux_loss != "") { return }
     journey_sample()
     restore_host_world_tab()
     keep_host_clock_at_normal_speed()

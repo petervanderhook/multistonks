@@ -26,7 +26,7 @@ linux_api = {
   held_panel: undefined, bank_control: noone, hidden_menu: noone,
   toolbar_key: 0, draw_guard: undefined, notice_tail: 0, notice_panel: noone, notice_day: -1, notice_tab: 0,
   action: external_define(linux_lib, "mp_character_action", dll_cdecl, ty_string, 2, ty_real, ty_real),
-  retiring: false,
+  retiring: false, title_frames: 0, replacement_menu: noone,
   joining: false, authorized: false, latest: "", started: 0, opening: false,
   last_day: -1, last_seq: 0, registered: false, exchange: noone,
   advancing: false, pending: undefined,
@@ -65,6 +65,10 @@ linux_write_preferences = fun (kind, encoded) {
 linux_title_visibility = fun (show) {
   if (show) {
     let hidden = linux_api.hidden_menu
+    -- The menu must draw to create the slot picker. Once the picker exists,
+    -- keep the menu's startup animation behind it until selection finishes.
+    if (linux_registration and hidden == linux_api.replacement_menu
+        and instance_exists(asset_get_index("o_slot_picker"))) { return }
     if (instance_exists(hidden)) { variable_instance_set(hidden, "visible", true) }
     linux_api.hidden_menu = noone
     return
@@ -76,21 +80,16 @@ linux_title_visibility = fun (show) {
   }
 }
 
-linux_cancel = fun (note) {
+linux_clear_character = fun () {
   linux_restore_stop()
   linux_map_clock = undefined
   linux_api.map_days = []
   linux_api.map_bytes = 0
-  if (linux_link_notice != "" or (linux_api.registered and linux_api.last_seq > 0)) {
-    linux_link_notice = "Connection lost. Reload required."
-  }
   linux_api.retry_at = 0
   linux_api.resume_market = false
   linux_api.resume_stock = false
   linux_api.bank_control = noone
   variable_global_set("stonks_mp_before_day_rollover_available", 0)
-  linux_api.joining = false
-  linux_api.authorized = false
   linux_api.opening = false
   linux_registration = false
   linux_api.registered = false
@@ -127,6 +126,24 @@ linux_cancel = fun (note) {
   variable_global_set("stonks_mp_native_rejoin_selected", 0)
   variable_global_set("stonks_mp_native_load_source", "")
   linux_api.latest = ""
+}
+
+linux_cancel = fun (note) {
+  if (linux_loss != "") {
+    variable_global_set("stonks_mp_journey_pending", 0)
+    variable_global_set("stonks_mp_custom_title_open", 0)
+  }
+  if (instance_exists(linux_api.replacement_menu)) {
+    linux_api.replacement_menu = noone
+    linux_title_visibility(true)
+  }
+  if (linux_loss != "" or linux_link_notice != "" or (linux_api.registered and linux_api.last_seq > 0)) {
+    linux_link_notice = "Connection lost. Reload required."
+  }
+  linux_loss = ""
+  linux_api.joining = false
+  linux_api.authorized = false
+  linux_clear_character()
   variable_global_set("stonks_mp_client_character_available", 0)
   variable_global_set("stonks_mp_client_character_request", 0)
   variable_global_set("stonks_mp_native_actor_bootstrap", "")
@@ -1191,6 +1208,92 @@ linux_player_binding = fun (permit) {
   return sha1_string_utf8(scope + permit.host + permit.world + permit.player + "-" + string(permit.incarnation))
 }
 
+linux_character_live = fun () {
+  return linux_api.authorized and linux_api.registered and linux_api.last_seq > 0
+      and !linux_api.loading and !linux_registration and linux_api.binding != ""
+      and variable_global_exists("current_save_slot") and linux_api.slot == global.current_save_slot
+      and instance_number(asset_get_index("o_control")) == 1
+}
+
+-- Only the game's terminal flag can retire a live character. A negative
+-- wallet can still be resolved by the native debt and share-sale rules.
+linux_report_loss = fun () {
+  if (!linux_character_live() or global.totalbankrupt != 1 or linux_api.stock_busy
+      or linux_api.fetching or linux_api.retiring or linux_api.requesting_cash) { return }
+  let permit = multiplayer.guest_bootstrap
+  if (!is_struct(permit) or linux_player_binding(permit) != linux_api.binding
+      or external_call(linux_api.session) != multiplayer.native_session_id
+      or external_call(linux_api.action, 3, permit.incarnation) != "Queued") {
+    linux_cancel("Could not confirm the loss. Rejoin to check your character.")
+    return
+  }
+  linux_api.retiring = true
+  linux_api.started = get_timer()
+  linux_loss = "waiting"
+  variable_global_set("stonks_mp_client_character_phase", "retiring")
+}
+
+-- Run only after the host has fenced the old character and issued a new
+-- permit. Discard prompts without dispatching them to the next character.
+linux_discard_questions = fun () {
+  let kind = asset_get_index("o_window_q")
+  let count = instance_number(kind)
+  if (count > 64) { return false }
+  while (count > 0) {
+    instance_destroy(instance_find(kind, 0))
+    count -= 1
+    if (instance_number(kind) != count) { return false }
+  }
+  return true
+}
+
+linux_replacement_step = fun () {
+  mouse_clear(mb_left)
+  mouse_clear(mb_right)
+  keyboard_clear(vk_enter)
+  keyboard_clear(vk_escape)
+  if (linux_loss == "review") {
+    if (journey_pending()) { return }
+    linux_loss = ""
+    mp_title_open("character")
+    variable_global_set("stonks_mp_client_character_phase", "idle")
+    return
+  }
+  if (linux_loss == "retired") {
+    if (global.savedb_saveid != -1 or global.savedb_save_pending or global.savedb_switch_commit_pending) { return }
+    let control = instance_find(asset_get_index("o_control"), 0)
+    if (!instance_exists(control) or !linux_discard_questions()) {
+      linux_cancel("Rejoin to start your replacement character.")
+      return
+    }
+    linux_api.title_frames = 0
+    linux_loss = "title"
+    instance_destroy(control)
+    variable_global_set("totalbankrupt", 0)
+    variable_global_set("stonks_mp_native_world_ready", 0)
+    room_restart()
+    return
+  }
+  -- The game timer is unavailable during controller teardown. Bound only
+  -- the title transition by frames, never the player's review time.
+  linux_api.title_frames += 1
+  if (linux_api.title_frames > 900 or !linux_discard_questions()) {
+    linux_cancel("Rejoin to start your replacement character.")
+    return
+  }
+  if (instance_exists(asset_get_index("o_control"))) { return }
+  if (!instance_exists(asset_get_index("o_pc_menu")) and linux_loss == "title") {
+    linux_loss = "opening"
+    variable_global_set("tab", 0)
+    instance_create_depth(0, 0, 0, asset_get_index("o_pc_menu"))
+    return
+  }
+  if (!title_screen_active()) { return }
+  linux_api.replacement_menu = title_menu_instance()
+  install_title_probe()
+  linux_loss = "review"
+}
+
 -- Voluntary retirement is only offered on a failed restore. Never infer a
 -- loss from a timeout, a malformed save, or a missing market history.
 linux_can_retire = fun () {
@@ -1214,23 +1317,18 @@ linux_replacement_permit = fun () {
       or file_exists(mp_save_root + "multistonks-" + binding + ".slot")) { return false }
   -- Keep the previous locator and slot intact. Creation writes a separate
   -- locator only after a new native save has actually been made.
+  if (linux_loss == "waiting") {
+    journey_freeze()
+    multiplayer.mp_character_replacement_begin()
+    linux_loss = "retired"
+  }
+  linux_clear_character()
   linux_api.binding = binding
-  linux_api.slot = ""
-  linux_api.restore_path = ""
-  linux_api.recovered_day = 0
-  linux_api.restored_generations = undefined
-  linux_api.restored_start = undefined
-  linux_api.stock_revision = 0
-  linux_api.grant = undefined
-  linux_api.retiring = false
-  linux_api.latest = ""
   multiplayer.guest_bootstrap = permit
   multiplayer.guest_bootstrap_seen = encoded
   multiplayer.guest_native_requested = false
   variable_global_set("stonks_mp_native_actor_bootstrap", encoded)
-  variable_global_set("stonks_mp_native_load_source", "")
-  variable_global_set("stonks_mp_native_rejoin_selected", 0)
-  variable_global_set("stonks_mp_client_character_phase", "idle")
+  if (linux_loss == "") { variable_global_set("stonks_mp_client_character_phase", "idle") }
   return true
 }
 
@@ -1390,7 +1488,13 @@ linux_session_step = fun () {
       }
     }
   }
-  if (linux_link_notice == "" and linux_api.authorized and linux_api.registered and !linux_registration) { linux_stock_input() }
+  if (linux_loss == "" and linux_api.registered and !linux_registration and linux_api.last_seq > 0
+      and global.totalbankrupt == 1) {
+    linux_report_loss()
+    if (!linux_api.authorized) { return }
+  }
+  if (linux_loss == "" and linux_link_notice == "" and linux_api.authorized and linux_api.registered
+      and !linux_registration and global.totalbankrupt == 0) { linux_stock_input() }
   let city = asset_get_index("o_city_control")
   let on_map = city >= 0 and instance_number(city) > 0
   let draining = !on_map and array_length(linux_api.map_days) > 0
@@ -1399,7 +1503,7 @@ linux_session_step = fun () {
   -- overwrite a held day with a later one while draining the worker queue.
   -- On a live reconnect we already have a sequence and a current snapshot,
   -- but still need to poll for the intervening days before applying it.
-  while (n < 16 and !linux_api.loading and (linux_api.stock_busy or linux_api.fetching
+  while (n < 16 and !linux_api.loading and (linux_loss != "" or linux_api.stock_busy or linux_api.fetching
       or (!draining and !linux_api.replaying and (linux_api.last_seq == 0 or linux_api.latest == "")))) {
     let event_name = external_call(linux_api.poll)
     if (event_name == "") { break }
@@ -1506,6 +1610,13 @@ linux_session_step = fun () {
     }
     return
   }
+  if (linux_loss != "") {
+    do { linux_replacement_step() } catch error {
+      write_probe("Linux replacement interrupted")
+      linux_cancel("Rejoin to start your replacement character.")
+    }
+    return
+  }
   if (linux_api.requesting_cash) {
     if (get_timer() - linux_api.started > 15000000) { linux_cancel("Starting cash timed out. Try joining again.") }
     return
@@ -1567,6 +1678,7 @@ linux_session_step = fun () {
     if (linux_api.opening) {
       if (instance_exists(asset_get_index("o_slot_picker"))) {
         linux_api.opening = false
+        if (instance_exists(linux_api.replacement_menu)) { linux_title_visibility(false) }
         variable_global_set("stonks_mp_client_character_phase", "picking_slot")
       } else if (get_timer() - linux_api.started > 15000000) {
         linux_api.opening = false

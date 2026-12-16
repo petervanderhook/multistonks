@@ -419,6 +419,13 @@ GM_API const char* mp_poll() noexcept try {
             permit->configurationRevision!=c.grantContext->configurationRevision ||
             permit->creationEpoch!=c.grantContext->creationEpoch || permit->startingCash!=c.grantContext->presetCash))
             return fail("RetirementUnconfirmed");
+        if (replacement) {
+            // The connection and its request sequence survive bankruptcy.
+            // Its old character's stock journal and buffered dates do not.
+            c.exchange={};
+            c.replay={};
+            c.deferredMarkets.clear();
+        }
         c.pending=Client::Pending::None;
         c.scope=SaveScope(*c.identity.credential);
         c.grantContext=stonks::cashgrant::Context{c.session,permit->world,permit->player,
