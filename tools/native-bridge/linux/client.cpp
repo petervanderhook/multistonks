@@ -54,7 +54,7 @@ std::string SaveScope(const Credential& credential) {
     return Hex(stonks::ledger::Fingerprint({reinterpret_cast<const char*>(&input),sizeof(input)}));
 }
 struct Client {
-    enum class Pending { None, Bootstrap, Grant, Retire, Replacement };
+    enum class Pending { None, Bootstrap, WaitingWorld, Grant, Retire, Replacement };
     Pending pending=Pending::None;
     SessionWorker worker;
     stonks::linuxclient::IdentityStore identity;
@@ -445,7 +445,8 @@ GM_API const char* mp_poll() noexcept try {
     } else if (c.event.type==EventType::ActionReceipt && c.replay.Active()) {
         return c.replay.Receive(c.event,c.identity.world,c.session,c.sequence,c.revision);
     } else if (c.event.type==EventType::ActionReceipt && (c.event.requestId!=c.lastId ||
-               c.event.sessionId!=c.session || c.pending==Client::Pending::None)) {
+               c.event.sessionId!=c.session || c.pending==Client::Pending::None ||
+               c.pending==Client::Pending::WaitingWorld)) {
         return fail("UnexpectedReceipt");
     } else if (c.event.type==EventType::ActionReceipt && c.pending==Client::Pending::Retire) {
         if (!c.grantContext || !RetirementConfirmed(c.event.actionJson,c.grantContext->incarnation))
@@ -458,6 +459,18 @@ GM_API const char* mp_poll() noexcept try {
     } else if (c.event.type==EventType::ActionReceipt && c.pending!=Client::Pending::Grant) {
         const bool replacement=c.pending==Client::Pending::Replacement;
         auto permit=stonks::game::DecodeNativeClientPermit(c.event.actionJson);
+        if (!permit && c.pending==Client::Pending::Bootstrap && c.identity.credential) {
+            // A rehost can authenticate peers before the saved market is loaded.
+            // Only the exact pending response for this player allows a refresh.
+            stonks::game::ActorBootstrap waiting;
+            waiting.phase=stonks::game::ActorBootstrapPhase::WaitingWorld;
+            const auto expected=stonks::game::actorprotocol::Encode(
+                {c.session,c.identity.credential->identity,c.lastId,c.connection},waiting);
+            if (expected && *expected==c.event.actionJson) {
+                c.pending=Client::Pending::WaitingWorld;
+                return "WaitingForPermit";
+            }
+        }
         if (!permit || !c.identity.Bind(*permit))
             return fail("PermitRejected");
         if (replacement && (!c.grantContext || permit->incarnation!=c.grantContext->incarnation+1 ||
@@ -486,6 +499,11 @@ GM_API const char* mp_poll() noexcept try {
         c.event.actionJson=std::to_string(grant->startingCash);
         return "StartingCash";
     } else if (c.event.type==EventType::WorldSnapshot) {
+        if (c.pending==Client::Pending::WaitingWorld && c.event.sessionId==c.session) {
+            c.pending=Client::Pending::None;
+            if (CharacterAction(c,Client::Pending::Bootstrap,stonks::game::actorprotocol::BootstrapRequest)
+                !=ActionResult::Queued) return fail("PermitRejected");
+        }
         // Never present an unbound frame to the script, including on reconnect.
         if (!c.permitted) return "WaitingForPermit";
         auto frame=stonks::companycharts::Decode(c.event.worldJson);
@@ -540,7 +558,7 @@ GM_API double mp_event_id() noexcept try {
 GM_API const char* mp_character_action(double kind,double incarnation) noexcept try {
     auto& c=State();
     if (kind==1 && !c.permitted && !c.lastId)
-        return ActionResultName(CharacterAction(c,Client::Pending::Bootstrap,R"({"kind":"actor_bootstrap"})"));
+        return ActionResultName(CharacterAction(c,Client::Pending::Bootstrap,stonks::game::actorprotocol::BootstrapRequest));
     if (!c.permitted || !c.grantContext || (kind!=2 && kind!=3) || incarnation!=c.grantContext->incarnation)
         return "NotReady";
     const auto& a=*c.grantContext;

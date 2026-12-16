@@ -36,7 +36,7 @@ linux_api = {
   requesting_cash: false, grant: undefined,
   fetching: false, replaying: false, history_days: 0, restore_path: "",
   save_after_replay: false, recovered_day: 0,
-  retry_at: 0, resume_market: false, resume_stock: false, address: "", port: 0,
+  retry_at: 0, retry_until: 0, resume_market: false, resume_stock: false, address: "", port: 0,
   binding: "", slot: "", restored_generations: undefined, loading: false, wallet: undefined,
   restored_start: undefined
 }
@@ -99,6 +99,7 @@ linux_clear_character = fun () {
   linux_api.map_days = []
   linux_api.map_bytes = 0
   linux_api.retry_at = 0
+  linux_api.retry_until = 0
   linux_api.resume_market = false
   linux_api.resume_stock = false
   linux_api.bank_control = noone
@@ -1363,8 +1364,9 @@ linux_retry_link = fun () {
   linux_map_clock = undefined
   linux_api.authorized = false
   linux_api.latest = ""
-  linux_api.started = get_timer()
-  linux_api.retry_at = linux_api.started + 750000
+  let now = get_timer()
+  linux_api.retry_until = now + 180000000
+  linux_api.retry_at = now + 750000
   external_call(linux_api.stop)
   return true
 }
@@ -1383,7 +1385,7 @@ linux_wait_link = fun () {
     }
   }
   if (linux_link_notice != "Reconnecting...") { return true }
-  if (get_timer() - linux_api.started > 30000000) {
+  if (get_timer() >= linux_api.retry_until) {
     linux_cancel("Reconnection timed out.")
     return true
   }
@@ -1394,6 +1396,7 @@ linux_wait_link = fun () {
       return true
     }
     linux_api.retry_at = 0
+    linux_api.started = get_timer()
     linux_api.joining = true
   }
   return true
@@ -1543,6 +1546,17 @@ linux_session_step = fun () {
     if (event_name == "") { break }
     n += 1
     if (linux_api.joining or linux_api.authorized) {
+      -- A saved endpoint can refuse connections for several worker retry
+      -- windows while the host reloads. Never retry a rejected identity.
+      if (linux_link_notice == "Reconnecting..." and linux_api.joining and event_name == "Error") {
+        let why = external_call(linux_api.data)
+        if (why == "SocketFailure" or why == "Timeout" or why == "PeerClosed") {
+          external_call(linux_api.stop)
+          linux_api.joining = false
+          linux_api.retry_at = get_timer() + 1500000
+          return
+        }
+      }
       if ((event_name == "Disconnected" or event_name == "Stopped" or event_name == "StockInterrupted")
           and linux_retry_link()) { return }
       if (event_name == "Connected") {
