@@ -10319,7 +10319,12 @@ multiplayer = {
     multiplayer.was_title = at_title
     mp_native_load_join_step()
     step_session()
-    if (linux_link_notice != "") { return }
+    if (linux_link_notice != "") {
+      -- Keep input blocked while allowing an authenticated catch-up day
+      -- through the active panel's stop token, just as during normal play.
+      if (!is_undefined(linux_day_step)) { linux_day_step() }
+      return
+    }
     irc_keyboard()
     trade_keyboard()
     if (multiplayer.events_open and !multiplayer.irc_open and !native_question_owns_input() and (keyboard_check_pressed(ord("1")) or keyboard_check_pressed(ord("2"))

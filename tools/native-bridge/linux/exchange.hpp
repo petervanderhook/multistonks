@@ -127,15 +127,17 @@ public:
         Queue(Phase::Status,clientcustody::StatusRequest(incarnation));
         return true;
     }
-    bool Pump(transport::SessionWorker& worker,std::uint64_t& lastId) {
-        if(Time::now()>=deadline) return false;
-        if(request) return true;
+    const char* Pump(transport::SessionWorker& worker,std::uint64_t& lastId) {
+        if(Time::now()>=deadline) return "StockInterrupted";
+        if(request) return nullptr;
         const auto id=std::max<std::uint64_t>(lastId,2)+1;
         auto result=worker.SubmitGuestAction(context.session,id,outgoing);
-        if(result==transport::ActionResult::RateLimited) return true;
-        if(result!=transport::ActionResult::Queued) return false;
+        if(result==transport::ActionResult::RateLimited) return nullptr;
+        if(result==transport::ActionResult::Stopped || result==transport::ActionResult::NotConnected)
+            return "StockInterrupted";
+        if(result!=transport::ActionResult::Queued) return "StockFault";
         lastId=request=id;
-        return true;
+        return nullptr;
     }
     const char* Receive(transport::Event& event) {
         if(!request || event.requestId!=request || event.sessionId!=context.session)

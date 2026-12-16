@@ -627,8 +627,17 @@ linux_stock_receive = fun (event_name) {
     return true
   }
   if (event_name == "StockFilled" or event_name == "StockReplay") {
-    if (!linux_stock_fill(json_parse(external_call(linux_api.data), undefined, true))) { return false }
-    if (event_name == "StockReplay") { return true }
+    let fill = json_parse(external_call(linux_api.data), undefined, true)
+    let interrupted = event_name == "StockReplay" and array_length(linux_api.orders) > 0
+    if (interrupted) {
+      let row = linux_api.orders[linux_api.order_index - 1]
+      if (fill[0] != row.slot or fill[1] != row.generation or fill[3] - fill[2] != row.delta) { return false }
+    }
+    if (!linux_stock_fill(fill)) { return false }
+    if (event_name == "StockReplay") {
+      if (interrupted) { linux_api.filled += 1 }
+      return true
+    }
     linux_api.filled += 1
     linux_stock_note("Order filled.")
   } else if (event_name == "StockFunds") { linux_stock_note("Not enough cash.") }
@@ -862,14 +871,17 @@ linux_player_binding = fun (permit) {
   return sha1_string_utf8(scope + permit.host + permit.world + permit.player + "-" + string(permit.incarnation))
 }
 
--- Reconnect only from a settled day. Stock receipts in flight must go
--- through the existing on-disk recovery path, never re-submit a Deal here.
+-- Only a live Deal can be interrupted here. Keep its rows for feedback,
+-- but never send the unfinished basket again. Rebinding the ledger asks
+-- the host to return the original receipt or cancel the journaled quote.
 linux_retry_link = fun () {
   if (linux_link_notice != "" or !linux_api.registered or linux_api.last_seq == 0
-      or linux_api.stock_busy or linux_api.advancing or linux_api.replaying
+      or (linux_api.stock_busy and array_length(linux_api.orders) == 0)
+      or linux_api.advancing or linux_api.replaying
       or linux_api.fetching or !is_undefined(linux_api.pending)
       or linux_api.slot != global.current_save_slot or global.mydata != linux_api.last_day) { return false }
   linux_link_notice = "Reconnecting..."
+  linux_api.stock_busy = false
   -- Recovery fetches every missing date from the last settled checkpoint.
   linux_api.map_days = []
   linux_api.map_bytes = 0
@@ -1030,7 +1042,8 @@ linux_session_step = fun () {
     if (event_name == "") { break }
     n += 1
     if (linux_api.joining or linux_api.authorized) {
-      if ((event_name == "Disconnected" or event_name == "Stopped") and linux_retry_link()) { return }
+      if ((event_name == "Disconnected" or event_name == "Stopped" or event_name == "StockInterrupted")
+          and linux_retry_link()) { return }
       if (event_name == "Connected") {
         if (external_call(linux_api.action, 1, json_stringify({kind:"actor_bootstrap"})) != "Queued") {
           linux_cancel("Could not request your character.")
@@ -1136,6 +1149,11 @@ linux_session_step = fun () {
       and !linux_api.resume_stock and !linux_api.replaying and !linux_api.advancing
       and is_undefined(linux_api.pending) and linux_api.latest == "") {
     linux_link_notice = ""
+    let total = array_length(linux_api.orders)
+    if (total > 0) {
+      linux_stock_note(string(linux_api.filled) + "/" + string(total) + " filled. Check basket.")
+      linux_api.orders = []
+    }
   }
   if (linux_api.save_after_replay or linux_api.recovered_day > 0) {
     do { linux_finish_replay() } catch error {

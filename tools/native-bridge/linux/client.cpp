@@ -144,6 +144,10 @@ static double JoinClient(const char* address, double port, bool resume) noexcept
         port<1 || port>65535 || std::floor(port)!=port) return 0;
     auto& c=State();
     if (!c.worker.IsStopped()) return 0;
+    // A timeout can race the last receipt or ActionFailed. Join refuses
+    // undrained actions. Only resume from the durable intent after the old
+    // worker is stopped, so a late receipt cannot also reach the wallet.
+    if (resume) while (!c.worker.Poll().empty()) {}
     if (!c.identity.Open(address,static_cast<std::uint16_t>(port))) {
         c.identity.Clear();
         return 0;
@@ -272,9 +276,8 @@ GM_API const char* mp_poll() noexcept try {
     if (c.replay.Active() && c.permitted && !c.failed) {
         if (auto result=c.replay.Pump(c.worker,c.session,c.lastId,c.live)) return result;
     }
-    if (c.exchange.Busy() && !c.exchange.Pump(c.worker,c.lastId)) {
-        c.exchange={};
-        return "StockFault";
+    if (c.exchange.Busy()) {
+        if (auto result=c.exchange.Pump(c.worker,c.lastId)) return result;
     }
     if (!c.exchange.Busy() && !c.deferredMarkets.empty()) {
         c.event=std::move(c.deferredMarkets.front());
@@ -306,6 +309,8 @@ GM_API const char* mp_poll() noexcept try {
         }
         if (!c.identity.credential || c.identity.session!=c.session) return fail("IdentityMismatch");
         c.sessionText=Hex(c.session);
+    } else if (c.event.type==EventType::ActionFailed && c.exchange.Busy()) {
+        return "StockInterrupted";
     } else if (c.event.type==EventType::ActionReceipt && c.exchange.Busy()) {
         return c.exchange.Receive(c.event);
     } else if (c.event.type==EventType::ActionReceipt && c.replay.Active()) {
