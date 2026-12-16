@@ -30,7 +30,7 @@ linux_api = {
   action: external_define(linux_lib, "mp_character_action", dll_cdecl, ty_string, 2, ty_real, ty_real),
   retiring: false, title_frames: 0, replacement_menu: noone,
   joining: false, authorized: false, latest: "", started: 0, opening: false,
-  last_day: -1, last_seq: 0, registered: false, exchange: noone,
+  last_day: -1, last_seq: 0, last_timer: 0, registered: false, exchange: noone,
   advancing: false, pending: undefined,
   map_days: [], map_bytes: 0, map_stamp: 0,
   requesting_cash: false, grant: undefined,
@@ -1177,6 +1177,7 @@ linux_apply_market = fun (frame) {
   linux_api.settled = {cash:global.money, debt:global.dolg}
   linux_api.last_day = midnight
   linux_api.last_seq = frame.seq
+  linux_api.last_timer = frame.timer
   -- Subsequent dates always run mp_before_day_rollover on the old day.
   variable_global_set("stonks_mp_before_day_rollover_available", 1)
   linux_api.advancing = false
@@ -1611,6 +1612,16 @@ linux_session_step = fun () {
       } else if (event_name == "WorldSnapshot") {
         linux_api.latest = external_call(linux_api.data)
         if (linux_api.resume_market) {
+          -- A restored server may be one day behind this settled character.
+          -- Keep the reconnect lock and deadline until its live clock catches up.
+          let quote = json_parse(linux_api.latest, undefined, true)
+          if (array_length(linux_api.orders) == 0
+              and (linux_same_date(linux_api.last_day - 1, quote)
+              or (linux_same_date(linux_api.last_day, quote)
+              and (quote.seq < linux_api.last_seq or quote.timer < linux_api.last_timer)))) {
+            linux_api.latest = ""
+            return
+          }
           linux_api.resume_market = false
           let gap = external_call(linux_api.history_begin, linux_civil_date(linux_api.last_day))
           if (gap < 0) { linux_cancel("The host resumed a different day.") return }

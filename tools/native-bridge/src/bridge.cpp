@@ -4040,7 +4040,7 @@ struct LiveRecovery {
     stonks::game::JoinBootstrap owner{};
     std::uint64_t deadline=0;
     unsigned settled=0;
-    bool execution=false,checkout=false,reconnected=false;
+    bool execution=false,checkout=false,reconnected=false,waitingForClock=false;
     std::optional<stonks::custody::Key> saving;
     std::optional<stonks::clientcharacter::LocalCharacter> saveOwner;
     std::uint64_t retryAt=0;
@@ -4199,6 +4199,20 @@ struct LiveRecovery {
         if(owner!=joined||!lastGuestWorldSnapshot){Reload("identity");return false;}
         const auto& prior=*lastGuestWorldSnapshot;
         const auto gap=stonks::clientworld::detail::NativeDayDistance(prior.clock.nativeDate,incoming.clock.nativeDate);
+        // A worker crash can restore yesterday's market while this idle
+        // character has already settled today. During the initial reconnect
+        // the queue coalesces unaccepted frames to the newest host quote.
+        // Never install an older frame or settle the same day a second time.
+        if(gap&&phase==Phase::Joining&&!reconnected&&!execution&&!checkout&&*gap>=-1&&*gap<=0
+            &&(*gap<0||incoming.sequence<=prior.sequence||incoming.clock.timer<prior.clock.timer)){
+            if(!waitingForClock){
+                waitingForClock=true;
+                rejoinDays.Status("Waiting for host clock...");
+                Log("live_reconnect waiting_host_calendar=1 gap="+std::to_string(*gap)
+                    +" prior="+std::to_string(prior.sequence)+" host="+std::to_string(incoming.sequence));
+            }
+            return false;
+        }
         if(!gap||*gap<0||incoming.sequence<prior.sequence||incoming.economicRevision<prior.economicRevision){
             Reload("world_rewind");return false;
         }
