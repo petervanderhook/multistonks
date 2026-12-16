@@ -25,7 +25,8 @@ linux_api = {
   stock_revision: 0, stock_busy: false, stock_until: 0, stock_note: "", orders: [], order_index: 0, filled: 0,
   held_panel: undefined, bank_control: noone, hidden_menu: noone,
   toolbar_key: 0, draw_guard: undefined, notice_tail: 0, notice_panel: noone, notice_day: -1, notice_tab: 0,
-  action: external_define(linux_lib, "mp_action", dll_cdecl, ty_string, 2, ty_real, ty_string),
+  action: external_define(linux_lib, "mp_character_action", dll_cdecl, ty_string, 2, ty_real, ty_real),
+  retiring: false,
   joining: false, authorized: false, latest: "", started: 0, opening: false,
   last_day: -1, last_seq: 0, registered: false, exchange: noone,
   advancing: false, pending: undefined,
@@ -97,6 +98,7 @@ linux_cancel = fun (note) {
   linux_api.advancing = false
   linux_api.pending = undefined
   linux_api.requesting_cash = false
+  linux_api.retiring = false
   linux_api.grant = undefined
   linux_api.fetching = false
   linux_api.replaying = false
@@ -251,12 +253,17 @@ linux_previous_save = fun (db, slot, latest, today) {
   return undefined
 }
 
-linux_restore = fun () {
+linux_bound_slot = fun () {
   let locator = mp_save_root + "multistonks-" + linux_api.binding + ".slot"
   let handle = file_text_open_read(locator)
-  if (handle < 0) { return false }
+  if (handle < 0) { return "" }
   let slot = file_text_read_string(handle)
   file_text_close(handle)
+  return slot
+}
+
+linux_restore = fun () {
+  let slot = linux_bound_slot()
   if (!linux_slot_valid(slot)) { return false }
   let db = script_execute(asset_get_index("savedb_get"))
   let row = script_execute(asset_get_index("savedb_slot_get_latest_info"), db, slot)
@@ -1173,6 +1180,48 @@ linux_player_binding = fun (permit) {
   return sha1_string_utf8(scope + permit.host + permit.world + permit.player + "-" + string(permit.incarnation))
 }
 
+-- Voluntary retirement is only offered on a failed restore. Never infer a
+-- loss from a timeout, a malformed save, or a missing market history.
+linux_can_retire = fun () {
+  return linux_api.authorized and !linux_api.registered and !linux_api.retiring
+      and !linux_api.requesting_cash and !linux_registration and !linux_api.loading
+      and !linux_api.fetching and !linux_api.replaying and !linux_api.stock_busy
+      and linux_api.binding != "" and title_screen_active() and multiplayer.title_page == "character"
+      and !instance_exists(asset_get_index("o_control")) and !instance_exists(asset_get_index("o_slot_picker"))
+      and !instance_exists(asset_get_index("o_startgame"))
+}
+
+linux_replacement_permit = fun () {
+  let encoded = external_call(linux_api.data)
+  let permit = json_parse(encoded, undefined, true)
+  let old = multiplayer.guest_bootstrap
+  if (!mp_guest_bootstrap_valid(permit) or permit.phase != "native_client_owned"
+      or permit.incarnation != old.incarnation + 1 or permit.rules != old.rules
+      or external_call(linux_api.session) != multiplayer.native_session_id) { return false }
+  let binding = linux_player_binding(permit)
+  if (binding == "" or binding == linux_api.binding
+      or file_exists(mp_save_root + "multistonks-" + binding + ".slot")) { return false }
+  -- Keep the previous locator and slot intact. Creation writes a separate
+  -- locator only after a new native save has actually been made.
+  linux_api.binding = binding
+  linux_api.slot = ""
+  linux_api.restore_path = ""
+  linux_api.recovered_day = 0
+  linux_api.restored_generations = undefined
+  linux_api.stock_revision = 0
+  linux_api.grant = undefined
+  linux_api.retiring = false
+  linux_api.latest = ""
+  multiplayer.guest_bootstrap = permit
+  multiplayer.guest_bootstrap_seen = encoded
+  multiplayer.guest_native_requested = false
+  variable_global_set("stonks_mp_native_actor_bootstrap", encoded)
+  variable_global_set("stonks_mp_native_load_source", "")
+  variable_global_set("stonks_mp_native_rejoin_selected", 0)
+  variable_global_set("stonks_mp_client_character_phase", "idle")
+  return true
+}
+
 -- Only a live Deal can be interrupted here. Keep its rows for feedback,
 -- but never send the unfinished basket again. Rebinding the ledger asks
 -- the host to return the original receipt or cancel the journaled quote.
@@ -1347,7 +1396,7 @@ linux_session_step = fun () {
       if ((event_name == "Disconnected" or event_name == "Stopped" or event_name == "StockInterrupted")
           and linux_retry_link()) { return }
       if (event_name == "Connected") {
-        if (external_call(linux_api.action, 1, json_stringify({kind:"actor_bootstrap"})) != "Queued") {
+        if (external_call(linux_api.action, 1, 0) != "Queued") {
           linux_cancel("Could not request your character.")
           return
         }
@@ -1355,6 +1404,14 @@ linux_session_step = fun () {
         let handled = false
         do { handled = linux_stock_receive(event_name) } catch error { write_probe("Linux stock settlement interrupted") }
         if (!handled) { linux_cancel("Stock settlement needs recovery. Rejoin with the same save.") return }
+      } else if (event_name == "RetirementConfirmed" and linux_api.retiring) {
+        multiplayer.session_note = "Preparing your new character..."
+      } else if (event_name == "ReplacementPermit" and linux_api.retiring) {
+        if (!linux_replacement_permit()) { linux_cancel("Rejoin to check your new character.") }
+        return
+      } else if (event_name == "RetirementUnconfirmed") {
+        linux_cancel("Could not confirm retirement. Rejoin to check your character.")
+        return
       } else if (event_name == "StartingCash" and linux_api.requesting_cash) {
         linux_api.requesting_cash = false
         linux_api.grant = real(external_call(linux_api.data))
@@ -1431,6 +1488,12 @@ linux_session_step = fun () {
     linux_cancel("Host timed out. Try joining again.")
   }
   if (linux_api.fetching) { return }
+  if (linux_api.retiring) {
+    if (get_timer() - linux_api.started > 20000000) {
+      linux_cancel("Retirement timed out. Rejoin to check your character.")
+    }
+    return
+  }
   if (linux_api.requesting_cash) {
     if (get_timer() - linux_api.started > 15000000) { linux_cancel("Starting cash timed out. Try joining again.") }
     return
@@ -1502,6 +1565,23 @@ linux_session_step = fun () {
       }
       return
     }
+    if (variable_global_get("stonks_mp_client_character_request") == 2) {
+      variable_global_set("stonks_mp_client_character_request", 0)
+      let permit = multiplayer.guest_bootstrap
+      if (!linux_can_retire() or !mp_guest_native_rejoin_selected()
+          or variable_global_get("stonks_mp_client_character_phase") != "failed"
+          or linux_api.binding != linux_player_binding(permit) or !linux_slot_valid(linux_bound_slot())
+          or external_call(linux_api.action, 3, permit.incarnation) != "Queued") {
+        multiplayer.session_note = "Cannot verify your saved character. Leave and rejoin."
+        return
+      }
+      linux_api.retiring = true
+      linux_api.started = get_timer()
+      multiplayer.guest_native_requested = true
+      variable_global_set("stonks_mp_client_character_phase", "retiring")
+      multiplayer.session_note = "Waiting for the host to retire your character..."
+      return
+    }
     if (variable_global_exists("stonks_mp_client_character_request")
         and variable_global_get("stonks_mp_client_character_request") == 1) {
       let opened = false
@@ -1510,9 +1590,7 @@ linux_session_step = fun () {
         -- The host records a durable character grant, so a committed seat
         -- remains bound to the same credential when the server restarts.
         let permit = multiplayer.guest_bootstrap
-        let request = json_stringify({kind:"native_cash_grant", configurationRevision:permit.configurationRevision,
-            creationEpoch:permit.creationEpoch, incarnation:permit.incarnation})
-        if (external_call(linux_api.action, 2, request) != "Queued") {
+        if (external_call(linux_api.action, 2, permit.incarnation) != "Queued") {
           linux_cancel("Could not request starting cash.")
           return
         }

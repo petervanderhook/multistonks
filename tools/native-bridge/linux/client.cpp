@@ -5,6 +5,7 @@
 #include "replay.hpp"
 #include "exchange.hpp"
 #include "../gameplay/bar-visit.hpp"
+#include "../gameplay/action-json.hpp"
 #include "../client-character/native-client-cash-grant.hpp"
 #include <psa/crypto.h>
 #include <chrono>
@@ -50,6 +51,8 @@ std::string SaveScope(const Credential& credential) {
     return Hex(stonks::ledger::Fingerprint({reinterpret_cast<const char*>(&input),sizeof(input)}));
 }
 struct Client {
+    enum class Pending { None, Bootstrap, Grant, Retire, Replacement };
+    Pending pending=Pending::None;
     SessionWorker worker;
     stonks::linuxclient::IdentityStore identity;
     bool failed = false;
@@ -177,6 +180,7 @@ static double JoinClient(const char* address, double port, bool resume) noexcept
     };
     if (!join.newPlayer) join.credential=*c.identity.credential;
     c.failed=c.permitted=false;
+    c.pending=Client::Pending::None;
     c.sessionText.clear();
     c.scope.clear();
     c.grantContext.reset();
@@ -327,6 +331,28 @@ GM_API double mp_stock_order(double slot,double gen,double delta,double held,dou
     return c.exchange.Order(slot,gen,delta,held,cash,retained) ? 1 : 0;
 } catch (...) { return 0; }
 
+// Character actions share the worker's monotonically increasing request
+// sequence with market history. A failed restore may already have used it.
+static ActionResult CharacterAction(Client& c,Client::Pending kind,std::string_view payload) {
+    if (c.pending!=Client::Pending::None || c.failed || c.replay.Active() || c.exchange.Busy())
+        return ActionResult::NotConnected;
+    const auto result=c.worker.SubmitGuestAction(c.session,c.lastId+1,std::string(payload));
+    if (result==ActionResult::Queued) { ++c.lastId; c.pending=kind; }
+    return result;
+}
+
+static bool RetirementConfirmed(std::string_view json,std::uint64_t incarnation) {
+    namespace aj=stonks::gameplay::actionjson;
+    const auto r=aj::Parse(json);
+    if (!r || !aj::ExactKeys(*r,{"kind","schema","incarnation","nextIncarnation",
+        "custodyWorldRevision","grantRetired","replacementRequired","estateSettled"})) return false;
+    const auto kind=aj::String(*r,"kind");
+    return kind && *kind=="native_character_retired" && aj::Integer(*r,"schema")==1 &&
+        aj::Integer(*r,"incarnation")==incarnation && aj::Integer(*r,"nextIncarnation")==incarnation+1 &&
+        aj::Integer(*r,"custodyWorldRevision").value_or(0)>0 && aj::Integer(*r,"grantRetired")==1 &&
+        aj::Integer(*r,"replacementRequired")==1 && aj::Integer(*r,"estateSettled")==0;
+}
+
 // Read one event atomically. Its fields remain valid until the next poll.
 // Remote strings are always returned as data, never as an event name.
 GM_API const char* mp_poll() noexcept try {
@@ -373,15 +399,34 @@ GM_API const char* mp_poll() noexcept try {
         return c.exchange.Receive(c.event);
     } else if (c.event.type==EventType::ActionReceipt && c.replay.Active()) {
         return c.replay.Receive(c.event,c.identity.world,c.session,c.sequence,c.revision);
-    } else if (c.event.type==EventType::ActionReceipt && c.event.requestId==1) {
+    } else if (c.event.type==EventType::ActionReceipt && (c.event.requestId!=c.lastId ||
+               c.event.sessionId!=c.session || c.pending==Client::Pending::None)) {
+        return fail("UnexpectedReceipt");
+    } else if (c.event.type==EventType::ActionReceipt && c.pending==Client::Pending::Retire) {
+        if (!c.grantContext || !RetirementConfirmed(c.event.actionJson,c.grantContext->incarnation))
+            return fail("RetirementUnconfirmed");
+        c.permitted=false;
+        c.pending=Client::Pending::None;
+        if (CharacterAction(c,Client::Pending::Replacement,R"({"kind":"actor_bootstrap"})")!=ActionResult::Queued)
+            return fail("RetirementUnconfirmed");
+        return "RetirementConfirmed";
+    } else if (c.event.type==EventType::ActionReceipt && c.pending!=Client::Pending::Grant) {
+        const bool replacement=c.pending==Client::Pending::Replacement;
         auto permit=stonks::game::DecodeNativeClientPermit(c.event.actionJson);
-        if (!permit || c.event.sessionId!=c.session || !c.identity.Bind(*permit))
+        if (!permit || !c.identity.Bind(*permit))
             return fail("PermitRejected");
+        if (replacement && (!c.grantContext || permit->incarnation!=c.grantContext->incarnation+1 ||
+            permit->configurationRevision!=c.grantContext->configurationRevision ||
+            permit->creationEpoch!=c.grantContext->creationEpoch || permit->startingCash!=c.grantContext->presetCash))
+            return fail("RetirementUnconfirmed");
+        c.pending=Client::Pending::None;
         c.scope=SaveScope(*c.identity.credential);
         c.grantContext=stonks::cashgrant::Context{c.session,permit->world,permit->player,
             permit->configurationRevision,permit->creationEpoch,permit->incarnation,permit->startingCash};
         c.permitted=true;
-    } else if (c.event.type==EventType::ActionReceipt && c.event.requestId==2) {
+        if (replacement) return "ReplacementPermit";
+    } else if (c.event.type==EventType::ActionReceipt) {
+        c.pending=Client::Pending::None;
         const auto grant=stonks::cashgrant::Decode(c.event.actionJson);
         if (!c.permitted || !c.grantContext || c.event.sessionId!=c.session ||
             !grant || !stonks::cashgrant::Matches(*grant,*c.grantContext))
@@ -440,15 +485,15 @@ GM_API double mp_event_id() noexcept try {
     return static_cast<double>(e.type==EventType::WorldSnapshot ? e.revision : e.requestId);
 } catch (...) { return 0; }
 
-GM_API const char* mp_action(double id, const char* json) noexcept try {
-    if (!json || strnlen(json,MaxActionBytes+1)>MaxActionBytes) return "InvalidPayload";
-    if (!std::isfinite(id) || id<1 || id>MaxExactRequestId || std::floor(id)!=id)
-        return "InvalidRequestId";
+GM_API const char* mp_character_action(double kind,double incarnation) noexcept try {
     auto& c=State();
-    if (c.failed || (!c.permitted && (id!=1 || std::string_view(json)!="{\"kind\":\"actor_bootstrap\"}")))
+    if (kind==1 && !c.permitted && !c.lastId)
+        return ActionResultName(CharacterAction(c,Client::Pending::Bootstrap,R"({"kind":"actor_bootstrap"})"));
+    if (!c.permitted || !c.grantContext || (kind!=2 && kind!=3) || incarnation!=c.grantContext->incarnation)
         return "NotReady";
-    if (c.replay.Active() || c.exchange.Busy()) return "NotReady";
-    const auto result=c.worker.SubmitGuestAction(c.session,static_cast<std::uint64_t>(id),json);
-    if (result==ActionResult::Queued) c.lastId=static_cast<std::uint64_t>(id);
-    return ActionResultName(result);
+    const auto& a=*c.grantContext;
+    const std::string name=kind==2 ? "native_cash_grant" : "native_character_retire";
+    const auto request="{\"kind\":\""+name+"\",\"configurationRevision\":"+std::to_string(a.configurationRevision)+
+        ",\"creationEpoch\":"+std::to_string(a.creationEpoch)+",\"incarnation\":"+std::to_string(a.incarnation)+"}";
+    return ActionResultName(CharacterAction(c,kind==2 ? Client::Pending::Grant : Client::Pending::Retire,request));
 } catch (...) { return "Stopped"; }

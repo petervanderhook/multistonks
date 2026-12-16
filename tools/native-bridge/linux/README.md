@@ -12,7 +12,9 @@ bash MultiStonks.sh --launch
 
 For another Steam library, append the quoted folder containing `STONKS_9800`.
 
-Choose **Multiplayer → Add server**, enter the server name, IPv4 address and port, then **Save server**. Enter your name, select the saved server and click **Join server**. To import a host's settings, put `host.json` in your profile folder and choose **Import**.
+Choose **Multiplayer → Join → Add server**, enter the server name, IPv4 address and port, then **Save server**. Enter your name, select the saved server and click **Join server**. To import a host's settings, put `host.json` in your profile folder and choose **Import**.
+
+Rejoin with the same profile to resume your character. If the save fails verification, try **Restore character** again. **Start over → Confirm retirement** permanently retires the old character and lets you choose new perks in an empty slot.
 
 The launcher uses `~/.multistonks-native/default` for multiplayer saves and private credentials. To use a different profile, run `MULTISTONKS_PROFILE=Alex bash MultiStonks.sh --launch`. Use separate profiles for different worlds at the same address. Launch normally from Steam for singleplayer.
 

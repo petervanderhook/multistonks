@@ -2,6 +2,7 @@
 native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
 linux_session_step = undefined
+linux_can_retire = undefined
 linux_map_clock = undefined
 linux_title_visibility = undefined
 linux_write_preferences = undefined
@@ -1425,7 +1426,7 @@ mp_guest_native_rejoin_selected = fun () {
 }
 
 mp_guest_can_retire = fun () {
-  if (!is_undefined(linux_session_step)) { return false }
+  if (!is_undefined(linux_can_retire) and !linux_can_retire()) { return false }
   return mp_guest_native_local() and mp_guest_native_rejoin_selected()
       and !multiplayer.guest_native_requested and variable_global_exists("stonks_mp_client_character_phase")
       and variable_global_get("stonks_mp_client_character_phase") == "failed"
