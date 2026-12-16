@@ -870,6 +870,20 @@ linux_wait_link = fun () {
   return true
 }
 
+-- The history response starts on the last settled date and stops just
+-- before the live quote. Keep that quote until the archive is exhausted.
+linux_next_market = fun () {
+  if (linux_api.replaying) {
+    if (linux_api.history_days > 0) {
+      let data = external_call(linux_api.history_take)
+      linux_api.history_days -= 1
+      return data
+    }
+    linux_api.replaying = false
+  }
+  return linux_api.latest
+}
+
 -- The native city room advances its timer but does not run newday. Keep
 -- polling the authenticated host there. Only the HUD sees the live clock.
 -- Once back in the main room, feed the regular settlement path one closing
@@ -877,8 +891,8 @@ linux_wait_link = fun () {
 linux_map_step = fun (on_map) {
   let app = linux_api
   if (app.last_seq == 0 or !app.authorized or !app.registered or app.loading
-      or app.replaying or app.resume_stock or app.resume_market or app.advancing
-      or !is_undefined(app.pending) or linux_registration or linux_link_notice != "") { return false }
+      or app.resume_stock or app.resume_market or app.advancing
+      or !is_undefined(app.pending) or linux_registration) { return false }
   let count = array_length(app.map_days)
   if (!on_map) {
     linux_map_clock = undefined
@@ -889,8 +903,16 @@ linux_map_step = fun (on_map) {
     }
     return false
   }
-  if (app.latest == "") { return true }
-  let frame = json_parse(app.latest, undefined, true)
+  -- Reconnect rebinds stock custody on the first (same-day) frame before
+  -- reaching here. Queue the remaining dates instead of starting a native
+  -- day under the input-blocking reconnect notice in a room that can't finish it.
+  if (app.latest == "") { return linux_link_notice == "" }
+  let data = linux_next_market()
+  if (data == "") {
+    linux_cancel("City history unavailable. Rejoin to recover the missing days.")
+    return true
+  }
+  let frame = json_parse(data, undefined, true)
   let stamp = date_create_datetime(frame.year, frame.month, frame.day, 0, 0, 0)
   let previous = app.last_day
   if (count > 0) { previous = app.map_stamp }
@@ -903,13 +925,16 @@ linux_map_step = fun (on_map) {
     app.map_bytes -= string_byte_length(app.map_days[count])
     array_delete(app.map_days, count, 1)
   }
-  app.map_bytes += string_byte_length(app.latest)
+  app.map_bytes += string_byte_length(data)
   if (count >= 366 or app.map_bytes > 8388608) {
     linux_cancel("City history full. Rejoin to catch up.")
     return true
   }
-  array_push(app.map_days, app.latest)
-  app.latest = ""
+  array_push(app.map_days, data)
+  if (!app.replaying) {
+    app.latest = ""
+    if (linux_link_notice == "Reconnecting...") { linux_link_notice = "" }
+  }
   app.map_stamp = stamp
   linux_map_clock = {year:frame.year, month:frame.month, day:frame.day, timer:frame.timer}
   return true
@@ -1195,14 +1220,7 @@ linux_session_step = fun () {
       let applied = false
       do {
         if (is_undefined(linux_api.pending)) {
-          let data = linux_api.latest
-          if (linux_api.replaying) {
-            if (linux_api.history_days > 0) {
-              data = external_call(linux_api.history_take)
-              linux_api.history_days -= 1
-            } else { linux_api.replaying = false }
-          }
-          linux_api.pending = json_parse(data, undefined, true)
+          linux_api.pending = json_parse(linux_next_market(), undefined, true)
         }
         applied = linux_apply_market(linux_api.pending)
       } catch error {
