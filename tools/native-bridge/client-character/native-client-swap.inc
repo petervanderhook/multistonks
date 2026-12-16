@@ -15,8 +15,7 @@
         for(const auto& item:items){
             if(out.size()>1)out+=',';
             out+="["+std::to_string(item.slot)+","+std::to_string(item.generation)+",\""+item.label+"\"";
-            if(item.artRarity>=0)out+=","+std::to_string(item.artRarity);
-            out+="]";
+            out+=","+std::to_string(item.artRarity)+","+std::to_string(item.estimatedYen)+"]";
         }
         return out+"]";
     }

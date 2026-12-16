@@ -13,6 +13,7 @@ struct TradeAsset {
     std::uint64_t generation=0;
     std::string wire,native,label;
     int artRarity=-1;
+    std::uint64_t estimatedYen=0;
 };
 
 inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view row,bool native=false){
@@ -63,6 +64,8 @@ inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view ro
         static constexpr const char* rarity[]{"Common","Uncommon","Rare","Very rare"};
         const auto tier=static_cast<unsigned>(values[0]);
         result.artRarity=static_cast<int>(tier);
+        // Field 4 is the current appraisal. Field 6 retains the price paid.
+        result.estimatedYen=std::llround(values[4]);
         const auto frame=static_cast<unsigned>(values[2]);
         const auto title=ArtTitle(tier,frame);
         if(title.empty()) result.label=std::string(rarity[tier])+" art #"+std::to_string(frame);
@@ -76,6 +79,8 @@ inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view ro
            !num(4,0,100,true)||!num(5,0,1000000)||!num(6,0,100)||!num(7,0,1)||
            !num(8,1,custody::Max)||!num(9,0,1,true)||!num(10,0,1))return {};
         result.label=std::string(f[2])+" car";
+        // Estimate the garage value from price and remaining condition.
+        result.estimatedYen=std::llround(values[8]*values[7]);
     }
     // Keep identity stable during normal day-to-day wear and repricing.
     // This is a stale-offer guard only, never authority to transfer an item.

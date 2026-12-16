@@ -24,6 +24,7 @@ linux_restore_stop = undefined
 linux_bank_step = undefined
 linux_link_notice = ""
 mp_save_root = ""
+trade_visible_rows = 6
 -- A local click is valid only for this loaded mod instance.
 variable_global_set("stonks_mp_swap_net", 0)
 variable_global_set("stonks_mp_asset_revision", 0)
@@ -5971,7 +5972,7 @@ irc_transcript = fun (width) {
 mail_scroll = fun (x, y, delta) {
   if (y < 63 or y > 245 or x < 15 or x > 497) { return }
   if (multiplayer.players_open and multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
-    multiplayer.swap.start = clamp(multiplayer.swap.start + delta, 0, max(0, array_length(multiplayer.swap.rows) - 7))
+    multiplayer.swap.start = clamp(multiplayer.swap.start + delta, 0, max(0, array_length(multiplayer.swap.rows) - trade_visible_rows))
     return
   }
   if (!multiplayer.players_open and !multiplayer.irc_open and !multiplayer.forum_open) {
@@ -6568,7 +6569,7 @@ draw_mail_window = fun (ox, oy, mx, my, accent, ink) {
   if (multiplayer.players_open) {
     if (multiplayer.swap_open and !is_undefined(multiplayer.swap)) {
       draw_trade(ox, oy, blue, ink)
-      mail_scroll_track(ox + 492, oy + 84, oy + 216, multiplayer.swap.start, array_length(multiplayer.swap.rows), blue, 7)
+      mail_scroll_track(ox + 492, oy + 84, oy + 84 + 19 * trade_visible_rows - 1, multiplayer.swap.start, array_length(multiplayer.swap.rows), blue, trade_visible_rows)
       return
     }
     draw_players(ox, oy, accent, ink, mx, my)
@@ -7015,6 +7016,7 @@ trade_company = fun (row) {
 -- same identities again at commit. Labels never come from another player.
 trade_assets = fun (offer, assets) {
   let i = 0
+  let j = 0
   let last = 31
   while (i < array_length(assets)) {
     let item = assets[i]
@@ -7022,29 +7024,30 @@ trade_assets = fun (offer, assets) {
       last = item[0]
       let tier = -1
       if (item[0] >= 64 and array_length(item) > 3) { tier = item[3] }
-      if (offer.state == "draft") {
-        array_push(offer.terms, { slot: item[0], generation: item[1], amount: 0, label: item[2], art_rarity: tier })
+      let estimate = -1
+      if (array_length(item) > 4 and mp_setup_index_valid(item[4], 9007199254740991)) { estimate = item[4] }
+      if (offer.state == "draft" and !offer.loaded) {
+        array_push(offer.terms, { slot: item[0], generation: item[1], amount: 0, label: item[2], art_rarity: tier, estimate: estimate })
       } else {
-        let j = 0
-        while (j < array_length(offer.terms)) {
+        -- Both lists are in slot order. Walk each once on a daily refresh.
+        while (j < array_length(offer.terms) and offer.terms[j].slot < last) { j += 1 }
+        if (j < array_length(offer.terms) and offer.terms[j].slot == last and offer.terms[j].generation == item[1]) {
           let row = offer.terms[j]
-          if (row.slot == item[0] and row.generation == item[1]) {
-            row.label = item[2]
-            row.art_rarity = tier
-          }
-          j += 1
+          row.label = item[2]
+          row.art_rarity = tier
+          row.estimate = estimate
         }
       }
     }
     i += 1
   }
+  if (!offer.loaded and (offer.tab == 2 or offer.tab == 3)) { trade_tab(offer, offer.tab) }
   offer.loaded = true
-  if (offer.tab == 2 or offer.tab == 3) { trade_tab(offer, offer.tab) }
 }
 
 trade_new = fun (peer, state) {
   let offer = { peer: peer, state: state, id: "", terms: [], rows: [], start: 0, steps: [1, 1],
-      tab: 4, field: -1, note: "", waiting: false, replace: false, loaded: false, name: "#" + string(peer) }
+      tab: 4, field: -1, note: "", waiting: false, replace: false, loaded: false, asset_day: -1, name: "#" + string(peer) }
   let n = 0
   while (n < array_length(multiplayer.player_rows)) {
     let item = multiplayer.player_rows[n]
@@ -7115,10 +7118,25 @@ trade_refresh_list = fun () {
 trade_refresh = fun () {
   trade_refresh_list()
   let draft = multiplayer.swap
-  if (!is_undefined(draft) and draft.state == "draft" and !draft.loaded) {
+  if (!is_undefined(draft) and draft.state == "draft" and !draft.waiting) {
+    let day = floor(global.mydata)
+    if (draft.loaded and draft.asset_day != day) {
+      draft.asset_day = day
+      variable_global_set("stonks_mp_trade_assets_request", 1)
+    }
     let payload = variable_global_get("stonks_mp_trade_assets")
     if (is_string(payload) and payload != "") {
       variable_global_set("stonks_mp_trade_assets", "")
+      draft.asset_day = day
+      -- Reprice only the same asset. Never silently select a replacement
+      -- if a list position changed while the draft was open.
+      if (draft.loaded) {
+        let i = 0
+        while (i < array_length(draft.terms)) {
+          if (draft.terms[i].slot >= 32) { draft.terms[i].estimate = -1 }
+          i += 1
+        }
+      }
       trade_assets(draft, json_parse(payload, undefined, true))
     }
   }
@@ -7283,14 +7301,14 @@ trade_click = fun (x, y) {
     }
     if (x >= 396 and x <= 490) {
       if (draft and offer.tab != 4) { trade_tab(offer, 4) return }
-      if (offer.start + 7 < array_length(offer.rows)) { offer.note = "Scroll to review the remaining terms." return }
+      if (offer.start + trade_visible_rows < array_length(offer.rows)) { offer.note = "Scroll to review the remaining terms." return }
       if (draft) { trade_send(offer, "offer") }
       else if (offer.state == "incoming") { trade_send(offer, "accept") }
     }
     if (x >= 292 and x <= 388 and (offer.state == "incoming" or offer.state == "outgoing")) { trade_send(offer, "decline") }
     return
   }
-  if (!draft or offer.tab == 4 or y < 84 or y >= 217) { return }
+  if (!draft or offer.tab == 4 or y < 84 or y >= 84 + 19 * trade_visible_rows) { return }
   if (offer.tab == 1 and y >= 128 and y <= 143) {
     let changes = [-12, -1, 1, 12]
     let k = floor((x - 151) / 52)
@@ -7592,6 +7610,89 @@ player_yen = fun (amount) {
   return sign + string_copy(digits, 1, start) + grouped
 }
 
+-- Prices are estimates only. The accepted trade still transfers the exact
+-- quantities and cash terms. Both sides use the same submitted asset rows.
+trade_shares_yen = fun (row, quantity) {
+  if (!trade_company(row) or global.company_number_a[row.slot] <= 0) { return -1 }
+  let quote = global.company_stockprice[row.slot] / global.company_number_a[row.slot]
+  if (quote <= 0) { return -1 }
+  return round(quantity * quote)
+}
+
+trade_value = fun (row) {
+  let units = abs(row.amount)
+  if (row.slot < 30) { return trade_shares_yen(row, units) }
+  if (row.slot < 32) { return units * row.generation }
+  if (variable_struct_exists(row, "estimate")) { return row.estimate }
+  return -1
+}
+
+trade_yen = fun (amount, width) {
+  if (!mp_setup_index_valid(amount, 9007199254740991)) { return "N/A" }
+  let text = player_yen(amount)
+  if (string_width(text) <= width) { return text }
+  let units = ["K", "M", "B", "T", "Q"]
+  let i = 0
+  let scaled = amount / 1000
+  while (scaled >= 999.995 and i < 4) {
+    scaled = scaled / 1000
+    i += 1
+  }
+  return "¥" + string_format(scaled, 1, 2) + units[i]
+}
+
+-- Count all terms, including scrolled-off rows and other draft tabs.
+-- Never present a partial total as a favorable trade.
+trade_gross = fun (offer) {
+  let give = 0
+  let receive = 0
+  let i = 0
+  while (i < array_length(offer.terms)) {
+    let row = offer.terms[i]
+    if (row.amount != 0) {
+      let value = trade_value(row)
+      if (!mp_setup_index_valid(value, 9007199254740991)) { return undefined }
+      if (row.amount > 0) { give += value }
+      else { receive += value }
+    }
+    i += 1
+  }
+  if (give > 9007199254740991 or receive > 9007199254740991) { return undefined }
+  return { give: give, receive: receive }
+}
+
+draw_trade_gross = fun (ox, oy, offer, ink) {
+  let gross = trade_gross(offer)
+  draw_set_color(make_color_rgb(232, 232, 239))
+  mail_rectangle(ox + 17, oy + 202, ox + 495, oy + 220, false)
+  draw_set_color(ink)
+  let y = oy + 206
+  if (is_undefined(gross)) {
+    mail_text(ox + 21, y, "Gross estimate unavailable")
+    return
+  }
+  mail_text(ox + 21, y, "Est. give " + trade_yen(gross.give, 104))
+  mail_text(ox + 191, y, "Est. get " + trade_yen(gross.receive, 100))
+  let diff = gross.receive - gross.give
+  let label = "Even"
+  if (diff > 0) {
+    label = "You +" + trade_yen(diff, 104)
+    draw_set_color(make_color_rgb(0, 102, 51))
+  } else if (diff < 0) {
+    label = "You -" + trade_yen(-diff, 104)
+    draw_set_color(make_color_rgb(169, 25, 37))
+  }
+  if (gross.give == 0 and gross.receive == 0) { label = "" }
+  mail_text(ox + 490 - string_width(label), y, label)
+  draw_set_color(ink)
+}
+
+draw_trade_price = fun (row, right, top, ink) {
+  let price = trade_yen(trade_value(row), 103)
+  draw_set_color(ink)
+  mail_text(right - string_width(price), top + 3, price)
+}
+
 trade_name = fun (row) {
   if (row.slot == 30) { return "Cash now" }
   if (row.slot == 31) { return "Monthly" }
@@ -7629,10 +7730,10 @@ trade_line = fun (row) {
     if (amount == 1) { unit = " share of " }
     return side + string_format(amount, 1, 0) + unit + trade_name(row)
   }
-  if (row.slot == 30) { return side + player_yen(amount) + " now" }
+  if (row.slot == 30) { return side + "Cash now" }
   if (row.slot == 31) {
-    if (row.generation == 1) { return side + player_yen(amount) + " in 1 month" }
-    return side + player_yen(amount) + " x " + string(row.generation) + " months  =  " + player_yen(amount * row.generation)
+    if (row.generation == 1) { return side + "Cash in 1 month" }
+    return side + player_yen(amount) + " x " + string(row.generation) + " months"
   }
   return side + trade_name(row)
 }
@@ -7676,7 +7777,7 @@ draw_trade = fun (ox, oy, blue, ink) {
     mail_text(ox + 22, oy + 91, message)
   }
   let i = 0
-  while (i < 7 and i + offer.start < array_length(offer.rows)) {
+  while (i < trade_visible_rows and i + offer.start < array_length(offer.rows)) {
     let row = offer.rows[offer.start + i]
     let top = oy + 84 + i * 19
     draw_set_color(ink)
@@ -7685,17 +7786,21 @@ draw_trade = fun (ox, oy, blue, ink) {
         let prefix = trade_side(row)
         mail_text(ox + 20, top + 3, prefix)
         let offset = string_width(prefix)
-        draw_trade_asset(row, ox + 20 + offset, top, 466 - offset, ink)
+        draw_trade_asset(row, ox + 20 + offset, top, 352 - offset, ink)
       } else {
-        mail_text(ox + 20, top + 3, mail_fit(trade_line(row), 466))
+        mail_text(ox + 20, top + 3, mail_fit(trade_line(row), 352))
       }
+      draw_trade_price(row, ox + 486, top, ink)
     } else {
       let side = "-"
       if (row.amount > 0) { side = "Give " + string(row.amount) }
       if (row.amount < 0) { side = "Get " + string(-row.amount) }
       if (offer.tab == 0) {
         let owned = "?"
-        if (trade_company(row)) { owned = string(global.company_ac[row.slot]) }
+        if (trade_company(row)) {
+          owned = string(global.company_ac[row.slot])
+          if (row.amount == 0) { side = trade_yen(trade_shares_yen(row, 1), 63) + " each" }
+        }
         mail_text(ox + 20, top + 3, mail_fit(trade_name(row), 105))
         mail_text(ox + 130, top + 3, mail_fit("Own " + owned, 78))
         mail_text(ox + 212, top + 3, mail_fit(side, 98))
@@ -7706,7 +7811,8 @@ draw_trade = fun (ox, oy, blue, ink) {
         if (offer.field == i) { label += "_" }
         mail_button_face(ox + 123, top, ox + 307, top + 15, label, offer.field == i, blue, ink, 16777215)
       } else {
-        draw_trade_asset(row, ox + 20, top, 334, ink)
+        draw_trade_asset(row, ox + 20, top, 232, ink)
+        draw_trade_price(row, ox + 359, top, ink)
       }
       if (offer.tab <= 1) {
         mail_button(ox + 315, top, ox + 361, top + 15, "Give", row.amount > 0, blue, ink)
@@ -7734,11 +7840,12 @@ draw_trade = fun (ox, oy, blue, ink) {
       j += 1
     }
     draw_set_color(ink)
-    mail_text(ox + 20, oy + 155, "Available cash     " + player_yen(global.money))
-    mail_text(ox + 20, oy + 174, "Reserved up front  " + player_yen(max(0, monthly.amount) * monthly.generation))
+    mail_text(ox + 20, oy + 150, "Available cash     " + player_yen(global.money))
+    mail_text(ox + 20, oy + 167, "Reserved up front  " + player_yen(max(0, monthly.amount) * monthly.generation))
     if (shortfall) { draw_set_color(make_color_rgb(169, 25, 37)) }
-    mail_text(ox + 20, oy + 193, "Total debit        " + debit_text)
+    mail_text(ox + 20, oy + 184, "Total debit        " + debit_text)
   }
+  if (offer.state != "loading") { draw_trade_gross(ox, oy, offer, ink) }
   mail_button(ox + 20, oy + 225, ox + 92, oy + 240, "Back", false, blue, ink)
   if (draft and offer.tab <= 1) {
     mail_button(ox + 100, oy + 225, ox + 190, oy + 240, "x" + string(offer.steps[offer.tab]), false, blue, ink)
@@ -7765,7 +7872,7 @@ draw_trade = fun (ox, oy, blue, ink) {
     }
   }
   if (shortfall) { note = "Insufficient cash. Available " + player_yen(global.money) + "." }
-  if (review and offer.start + 7 < array_length(offer.rows)) {
+  if (review and offer.start + trade_visible_rows < array_length(offer.rows)) {
     note = "Scroll to review the remaining terms."
   } else if (draft or offer.state == "incoming") {
     let caption = "Review"
