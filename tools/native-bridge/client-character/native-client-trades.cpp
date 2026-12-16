@@ -914,6 +914,22 @@ bool NativeClientTrades::DrainInterruptedPoll(const game::JoinBootstrap& owner)n
     auto& s=*impl_;
     if(!s.thread||s.thread!=GetCurrentThreadId())return false;
     auto& poll=s.swap;
+    if(poll.locked){
+        // Ready may already have committed. Keep the exact reviewed terms,
+        // reservation and original cell values until the host answers a poll.
+        if(!s.character||!Same(s.character->affinity,owner)||poll.foreground||poll.applied
+            ||poll.state!="confirm"||!Impl::TradeId(poll.id)||(poll.operation!="ready"&&poll.operation!="poll"))return false;
+        if(poll.request){
+            if(poll.response)return false;
+            auto result=s.session->TakeNativeActionResultFor(poll.request);
+            if(!result||result->source!=owner)return false;
+            if(result->delivery==game::NativeActionDelivery::Receipt)poll.response=std::move(result);
+            poll.request=0;
+        }
+        poll.next=0;
+        if(s.callbacks.log)s.callbacks.log("native_client_trade interrupted_swap_reserved=1");
+        return true;
+    }
     if(!poll.request||poll.operation!="poll"||poll.foreground)return true;
     // Only abandon an unanswered background inbox read. A review, a
     // reservation or a delivered settlement still needs its own receipt.
@@ -929,7 +945,9 @@ bool NativeClientTrades::DrainInterruptedPoll(const game::JoinBootstrap& owner)n
 bool NativeClientTrades::RetainInterruptedExecution()noexcept{try{
     auto& s=*impl_;
     if(!s.thread||s.thread!=GetCurrentThreadId()||!s.character||s.ClosureBusy()||s.AllocationBusy()
-        ||s.swap.locked||s.swap.request||!s.pendingTransfers.empty())return false;
+        ||s.swap.request||!s.pendingTransfers.empty())return false;
+    if(s.swap.locked)return s.phase==Phase::Idle&&!s.basket&&!s.order&&!s.quote&&!s.receipt
+        &&!s.pendingRequest&&!s.wallet->BlocksNativeTrading()&&s.wallet->CanShutdown();
     if(s.basket){s.Skip("Interrupted. Review remaining orders.");s.basket->next=static_cast<unsigned>(s.basket->rows.size());}
     if(s.phase==Phase::Idle)return s.basket&&s.WalletQuiet();
     if(s.UnreservedDraft()){
@@ -966,6 +984,12 @@ bool NativeClientTrades::ContinueInterruptedExecution(DWORD t)noexcept{try{
     const auto current=s.callbacks.currentCharacter();
     if(!source||!current||!Same(s.character->affinity,*source)
         ||!clientwallet::SameCharacter(*current,*s.character))return false;
+    // A locked swap can only poll its original id. Never repeat Ready or
+    // allow new user input before the settlement checkpoint is durable.
+    if(s.swap.locked){
+        s.TickSwap();
+        return true;
+    }
     // Do not process UI, request a new quote, or reserve a second time.
     if(s.phase==Phase::Checkpoint)s.CheckpointTrade();
     if(s.UnreservedDraft()&&!s.pendingRequest){

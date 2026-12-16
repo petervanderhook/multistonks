@@ -58,6 +58,7 @@ struct SwapAssetRecord {
  std::uint64_t worldRevision=0;
  std::string legs,assets;
  bool invert=false;
+ Key tradeId{};
 };
 struct SwapParty { Key player{}; std::uint64_t incarnation=0,revision=0; };
 struct SplitReceipt {

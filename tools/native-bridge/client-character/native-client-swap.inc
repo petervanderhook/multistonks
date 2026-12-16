@@ -335,9 +335,10 @@
                 if(replay&&swap.locked){
                     // A lost confirmation can return the matching durable record
                     // before the normal reply. Only apply this exact reservation.
+                    const auto id=aj::String(*data,"historyId");
                     const auto rows=aj::String(*data,"historyLegs");
                     const auto assets=aj::String(*data,"historyAssets");
-                    ClosureNeed(rows&&*rows==swap.rows&&assets&&*assets==swap.assets);
+                    ClosureNeed(id&&*id==swap.id&&rows&&*rows==swap.rows&&assets&&*assets==swap.assets);
                 }
                 ApplySwap(*data,false,replay&&swap.locked);
                 if(!swap.id.empty()&&!swap.applied&&!replay)Status("Trade ended without a transfer.",true);

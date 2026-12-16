@@ -711,7 +711,7 @@ struct NativeGameplay::Impl {
             if(!pending->empty()){
                 const auto& row=pending->front();
                 if(it!=swaps.end())swaps.erase(it);
-                return idle(",\"revision\":"+std::to_string(row.worldRevision)+",\"historyLegs\":"+Json(row.legs)
+                return idle(",\"revision\":"+std::to_string(row.worldRevision)+",\"historyId\":"+Json(Hex(row.tradeId))+",\"historyLegs\":"+Json(row.legs)
                     +",\"historyAssets\":"+Json(row.assets));
             }
         }

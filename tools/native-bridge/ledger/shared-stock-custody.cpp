@@ -599,7 +599,7 @@ std::optional<std::vector<SwapAssetRecord>> Store::SwapAssetHistory(const Key& w
   if(!incarnation||!Nonzero(player))return {};
   auto& d=*impl_;ReadTransaction tx(d.api,d.db);
   const auto w=d.WorldRow();if(!w||w->world!=world)return {};
-  Statement rows(d.api,d.db,"SELECT world_revision,terms,assets,a FROM player_trades WHERE "
+  Statement rows(d.api,d.db,"SELECT world_revision,terms,assets,a,id FROM player_trades WHERE "
      "((a=?1 AND inc_a=?2) OR (b=?1 AND inc_b=?2)) AND world_revision>?3 "
      "ORDER BY world_revision LIMIT 10");
   rows.K(1,player);rows.N(2,incarnation);rows.N(3,after);
@@ -608,7 +608,7 @@ std::optional<std::vector<SwapAssetRecord>> Store::SwapAssetHistory(const Key& w
    const auto terms=ParseSwapRows(rows.B(1,1024));
    Need(!terms.empty());
    const bool invert=rows.K<16>(3)!=player;
-   result.push_back({rows.N(0),SwapRows(terms,invert),terms.back().slot>=SwapCar?rows.B(2,8192):std::string{},invert});
+   result.push_back({rows.N(0),SwapRows(terms,invert),terms.back().slot>=SwapCar?rows.B(2,8192):std::string{},invert,rows.K<16>(4)});
   }
   tx.Commit();return result;
  }catch(...){return {};}
