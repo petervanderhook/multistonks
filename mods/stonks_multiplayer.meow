@@ -3877,7 +3877,10 @@ replace_host_information_notices = fun () {
         do { tip_track(notice) } catch error { write_probe("price tip could not be matched") }
       }
       let bar_question = variable_instance_exists(popup, "mp_bar_owner")
-      if (!phone_offer and !outing_confirmation and (bar_question
+      -- Sae's delayed greetings are created by the question queue, outside
+      -- the bar Step and Alarm events that attach mp_bar_owner.
+      let bartender = !is_undefined(multiplayer.bar_visit) and title == txt("aoba")
+      if (!phone_offer and !outing_confirmation and (bar_question or bartender
           or (!is_undefined(multiplayer.bar_visit) and (private_listing or investor_offer or title == txt(198) or title == txt(590))))) {
         let bar_owner = undefined
         if (bar_question) { bar_owner = variable_instance_get(popup, "mp_bar_owner") }
@@ -4497,6 +4500,9 @@ news_ticker_reset = fun (last_id) {
 }
 
 news_ticker_enqueue = fun (notice) {
+  -- Ringing already has live Answer/Hang up controls. A queued headline
+  -- could arrive long after the call ended or the player went out.
+  if (variable_struct_exists(notice, "phone") and notice.phone) { return }
   if (!news_pending(notice) or notice.id <= multiplayer.news_ticker_last_id) {
     return
   }
@@ -8070,8 +8076,9 @@ bar_native_menu = fun (bar) {
     if (variable_instance_exists(popup, "typenow") and variable_instance_get(popup, "typenow") == 10
         and variable_instance_exists(popup, "text")) {
       let text = variable_instance_get(popup, "text")
-      if (is_string(text) and (text == txt("bar_11") or text == txt("bar_12")
-          or text == txt("bar_13") or text == txt("bar_14"))) {
+      let sae = variable_instance_exists(popup, "title") and variable_instance_get(popup, "title") == txt("aoba")
+      if (sae or (is_string(text) and (text == txt("bar_11") or text == txt("bar_12")
+          or text == txt("bar_13") or text == txt("bar_14")))) {
         multiplayer.bar_bartender = popup
         bar_count()
         return
@@ -8150,7 +8157,8 @@ bar_layout = fun () {
   let w = camera_get_view_width(camera)
   let h = camera_get_view_height(camera)
   let left = 24
-  let top = h - 138
+  -- Leave the bottom-left save notification clear of the response buttons.
+  let top = max(26, h - 204)
   let x = device_mouse_x_to_gui(0) * w / display_get_gui_width()
   let y = device_mouse_y_to_gui(0) * h / display_get_gui_height()
   let hit = 0
@@ -8173,7 +8181,10 @@ bar_input = fun () {
   let layout = bar_layout()
   let hit = layout.hit
   if (hit == 0) {
-    if (layout.asking or array_length(multiplayer.bar_queue) > 0) { mouse_clear(mb_left) }
+    -- Native conversations own input before this handler runs. Otherwise
+    -- the entire scene below the status row covers the dashboard.
+    let h = camera_get_view_height(view_get_camera(0))
+    if (device_mouse_y_to_gui(0) * h / display_get_gui_height() >= 15) { mouse_clear(mb_left) }
     return
   }
   mouse_clear(mb_left)
@@ -8237,6 +8248,27 @@ draw_bar_visit = fun () {
   }
 }
 
+-- The bar shares RoomMain with Home. Load the installed game's own art
+-- once and draw it behind both local offers and the native dialogue pass.
+draw_bar_backdrop = fun () {
+  if (is_undefined(multiplayer.bar_visit)) { return }
+  if (is_undefined(multiplayer.bar_art)) {
+    multiplayer.bar_art = -1
+    do {
+      if (file_exists("backgrounds/bar.png")) {
+        multiplayer.bar_art = sprite_add("backgrounds/bar.png", 1, false, false, 0, 0)
+      }
+    } catch error { write_probe("Bar art unavailable") }
+  }
+  if (multiplayer.bar_art == -1) { return }
+  let camera = view_get_camera(0)
+  let x = camera_get_view_x(camera)
+  let y = camera_get_view_y(camera)
+  let w = camera_get_view_width(camera)
+  let h = camera_get_view_height(camera)
+  draw_sprite_stretched_ext(multiplayer.bar_art, 0, x, y + 16, w, h - 16, c_white, 1)
+}
+
 draw_host_events = fun () {
   -- A native question may own input briefly while its initialized content is
   -- moved to News. Hide during that interval without discarding the selected
@@ -8264,6 +8296,7 @@ draw_host_events = fun () {
   draw_set_valign(fa_top)
   draw_set_alpha(1)
   if (!is_undefined(multiplayer.bar_visit)) {
+    hide_background_tooltip()
     draw_bar_visit()
   } else {
   let camera = view_get_camera(0)
@@ -8380,7 +8413,7 @@ mail_block_background = fun () {
   if (!variable_global_exists("window_mouse_suppress")) { return }
   let h = camera_get_view_height(view_get_camera(0))
   let y = device_mouse_y_to_gui(0) * h / display_get_gui_height()
-  if (y < 15 or y >= h - 15) { return }
+  if (y < 15 or (y >= h - 15 and is_undefined(multiplayer.bar_visit))) { return }
   let previous = variable_global_get("window_mouse_suppress")
   if (previous == 0) {
     multiplayer.saved_mouse_suppress = previous
@@ -8615,6 +8648,7 @@ capture_host_speed_inputs = fun () {
 
 reload_development_mod = fun () {
   activity_camera_update(undefined)
+  if (!is_undefined(multiplayer.bar_art) and multiplayer.bar_art != -1) { sprite_delete(multiplayer.bar_art) }
   variable_global_set("stonks_mp_toolbar_command", 0)
   write_probe("dev reload started")
   let popup_index = instance_number(asset_get_index("o_window_q")) - 1
@@ -10286,7 +10320,7 @@ multiplayer = {
   news_pruned_day: -1,
   news_capacity_warning: false,
   outing_prompt: undefined,
-  bar_visit: undefined, bar_bartender: undefined, bar_queue: [], bar_leaving: false,
+  bar_art: undefined, bar_visit: undefined, bar_bartender: undefined, bar_queue: [], bar_leaving: false,
   events_open: false,
   reload_dismissed: "",
   mail_layout: undefined,
@@ -10404,7 +10438,9 @@ multiplayer = {
     update_vacation_toolbar()
     let mail_active = (multiplayer.events_open or !is_undefined(multiplayer.outing_prompt)) and !native_question_owns_input()
     variable_global_set("stonks_mp_news_input_open", mail_active)
-    if (mail_active) { mail_block_background() }
+    if (mail_active or (!is_undefined(multiplayer.bar_visit) and !native_question_owns_input())) {
+      mail_block_background()
+    }
     if (at_title and !multiplayer.saw_title_input) {
       multiplayer.saw_title_input = true
       write_probe("title input_capture")
@@ -10818,8 +10854,12 @@ multiplayer = {
       let palette = is_callable(pal_swap_set) and is_callable(pal_swap_reset)
           and variable_global_exists("my_pal_sprite") and variable_global_exists("theme")
       do {
+        if (!is_undefined(multiplayer.bar_visit)) {
+          do { draw_bar_backdrop() } catch error { multiplayer.bar_art = -1 }
+        }
         if (!is_undefined(multiplayer.activity_camera) or !is_undefined(linux_map_clock)) { draw_news_ticker(true) }
-        else if (!is_undefined(linux_session_step) and multiplayer_toolbar_visible()) { draw_news_ticker(false) }
+        else if (!is_undefined(linux_session_step) and (!is_undefined(multiplayer.bar_visit)
+            or multiplayer_toolbar_visible())) { draw_news_ticker(false) }
         if (palette) {
           pal_swap_set(global.my_pal_sprite, global.theme, false)
         }
