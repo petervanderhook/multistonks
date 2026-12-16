@@ -48,6 +48,8 @@ public:
     // after_save_load completion, and neither grants load/actor/recovery Ready.
     // Observer exceptions are isolated; no outcome for SP, denied or nested loads.
     using ObserveOutcome=std::function<void(std::string_view actualNativePath,bool originalReturned)>;
+    // One profile is bound to one world and player. Zero means untagged.
+    using SlotIncarnation=std::function<std::uint64_t(unsigned)>;
     using TaggedSlot=std::function<bool(unsigned)>;
     using AllowStart=std::function<bool(YYTK::CInstance*,std::string_view,std::string_view)>;
     using StartHost=std::function<HostLoadRoute(YYTK::CInstance*,const NativeLoadSelection&)>;
@@ -58,12 +60,13 @@ public:
     // A failed callback becomes deny-all; no policy or path DATA is logged.
     void Tick(DWORD engineThread)noexcept;
     // Set once, before cold Install. UI hints never authorize a launch.
-    bool ConfigureTitleRouting(TaggedSlot,AllowStart,TaggedSlot hostSlot={},StartHost={},TaggedSlot ownerHint={});
+    bool ConfigureTitleRouting(SlotIncarnation,AllowStart,TaggedSlot hostSlot={},StartHost={},TaggedSlot ownerHint={});
     // Only this checked original/trampoline route may launch a leased MP load.
     // Its callback independently verifies the current authenticated rejoin.
     bool RunTrustedLoadStart(YYTK::CInstance*,std::string_view path,std::string_view slot);
     std::optional<TitleLoadRoute> TakeTitleLoadRoute();
     std::uint16_t NativeSaveMarkerMask()const noexcept;
+    std::uint16_t RetiredMarkerMask()const noexcept;
     std::uint16_t NativeHostMarkerMask()const noexcept;
     bool CanShutdown()const noexcept;
     bool Shutdown();

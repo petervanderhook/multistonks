@@ -584,7 +584,18 @@ mp_save_bit = fun (mask, slot) {
   return floor(mask / power(2, slot)) % 2 == 1
 }
 
-mp_save_badge = fun (x, y, hosted) {
+mp_save_badge = fun (x, y, hosted, retired) {
+  if (retired) {
+    let horizontal = draw_get_halign()
+    let vertical = draw_get_valign()
+    draw_set_halign(fa_right)
+    draw_set_valign(fa_middle)
+    draw_set_color(make_color_rgb(255, 174, 104))
+    draw_text(x + 7, y, "Retired")
+    draw_set_halign(horizontal)
+    draw_set_valign(vertical)
+    return
+  }
   -- Pixel Wi-Fi, with a gold crown to its left for the local owner.
   draw_set_color(make_color_rgb(76, 255, 207))
   draw_rectangle(x - 3, y - 5, x + 3, y - 4, false)
@@ -608,7 +619,7 @@ mp_save_badge = fun (x, y, hosted) {
   }
 }
 
-mp_save_rows = fun (picker, mask, hosts) {
+mp_save_rows = fun (picker, mask, hosts, retired) {
   -- Native picker coordinates in the 480 x 270 title view.
   let mode = variable_instance_get(picker, "view_mode")
   let i = 0
@@ -620,7 +631,7 @@ mp_save_rows = fun (picker, mask, hosts) {
       let row = rows[first + i]
       if (is_struct(row) and variable_struct_exists(row, "num") and variable_struct_exists(row, "has_saves")
           and row.has_saves and mp_save_bit(mask, row.num)) {
-        mp_save_badge(420, 59 + i * 48, mp_save_bit(hosts, row.num))
+        mp_save_badge(420, 59 + i * 48, mp_save_bit(hosts, row.num), mp_save_bit(retired, row.num))
       }
       i += 1
     }
@@ -632,10 +643,11 @@ mp_save_rows = fun (picker, mask, hosts) {
     let versions = variable_instance_get(picker, "subsaves_list")
     let scroll = variable_instance_get(picker, "subsave_scroll")
     if (!is_array(versions) or !is_real(scroll) or scroll < 0 or scroll != floor(scroll)) { return }
-    while (i < 9 and scroll + i < array_length(versions)) {
+    -- The ninth row falls below the native picker, above its Back hint.
+    while (i < 8 and scroll + i < array_length(versions)) {
       let version = versions[scroll + i]
       if (is_struct(version) and variable_struct_exists(version, "missing") and !version.missing) {
-        mp_save_badge(118, 40 + i * 24, mp_save_bit(hosts, slot))
+        mp_save_badge(118, 40 + i * 24, mp_save_bit(hosts, slot), mp_save_bit(retired, slot))
       }
       i += 1
     }
@@ -651,6 +663,10 @@ draw_native_save_marker = fun () {
   let hosts = 0
   if (variable_global_exists("stonks_mp_native_host_marker_mask")) {
     hosts = variable_global_get("stonks_mp_native_host_marker_mask")
+  }
+  let retired = 0
+  if (variable_global_exists("stonks_mp_retired_marker_mask")) {
+    retired = variable_global_get("stonks_mp_retired_marker_mask")
   }
   let color = draw_get_color()
   let alpha = draw_get_alpha()
@@ -670,7 +686,7 @@ draw_native_save_marker = fun () {
   matrix_set(matrix_world, matrix_build(ox + (width - 480 * scale) / 2, oy + (height - 270 * scale) / 2,
       0, 0, 0, 0, scale, scale, 1))
   draw_set_alpha(1)
-  mp_save_rows(picker, mask, hosts)
+  mp_save_rows(picker, mask, hosts, retired)
   matrix_set(matrix_world, matrix)
   draw_set_color(color)
   draw_set_alpha(alpha)

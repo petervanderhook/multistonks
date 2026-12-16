@@ -63,9 +63,9 @@ struct NativeMultiplayerLoadGuard::Impl {
  std::atomic<bool> mpOnly{true};std::atomic<unsigned> calls{0};
  std::atomic<std::uint64_t> forwarded{0},blocked{0},policyFailures{0},pathRejected{0},scopeRejected{0};
  const char* stage="uninstalled";
- TaggedSlot taggedSlot,hostSlot,ownerHint;AllowStart allowStart;StartHost startHost;bool startInstalled=false;void* startEntry=nullptr;PFUNC_YYGMLScript startOriginal=nullptr;
+ SlotIncarnation taggedSlot;TaggedSlot hostSlot,ownerHint;AllowStart allowStart;StartHost startHost;bool startInstalled=false;void* startEntry=nullptr;PFUNC_YYGMLScript startOriginal=nullptr;
  struct Pending {std::int64_t picker=-1;CInstance* actualSelf=nullptr;std::pair<std::int64_t,CInstance*> title{-1,nullptr};TitleLoadRoute route;bool host=false;};std::optional<Pending> pending;std::optional<TitleLoadRoute> route;
- std::uint16_t markers=0,hostMarkers=0;ULONGLONG nextMarkers=0;
+ std::uint16_t markers=0,hostMarkers=0,retired=0;ULONGLONG nextMarkers=0;
  RValue Member(const RValue& instance,const char* n){return engine->CallBuiltin("variable_instance_get",{instance,RValue(n)});}
  std::int64_t Picker(const RValue& instance){const auto type=engine->CallBuiltin("asset_get_index",{RValue("o_saveslots")});Need(UInt(engine->CallBuiltin("instance_number",{type}))==1&&Flag(engine->CallBuiltin("instance_exists",{instance})));const auto actual=Member(instance,"object_index"),id=Member(instance,"id");Need((actual.m_Kind==VALUE_REF||Numeric(actual))&&actual.ToInt64()==type.ToInt64()&&(id.m_Kind==VALUE_REF||Numeric(id))&&id.ToInt64()>=0&&id.ToInt64()<=INT32_MAX);const auto sole=engine->CallBuiltin("instance_find",{type,RValue(0.0)});Need(Member(sole,"id").ToInt64()==id.ToInt64());return id.ToInt64();}
  std::uint64_t Count(const char* n){return UInt(engine->CallBuiltin("instance_number",{engine->CallBuiltin("asset_get_index",{RValue(n)})}));}
@@ -128,30 +128,38 @@ void NativeMultiplayerLoadGuard::Tick(DWORD thread)noexcept{auto& s=*impl_;if(!t
   if(now<s.nextMarkers)return;
   s.nextMarkers=now+100;
   if(!s.mpOnly||(!s.taggedSlot&&!s.hostSlot)||s.Count("o_saveslots")!=1){
-   s.markers=s.hostMarkers=0;
+   s.markers=s.hostMarkers=s.retired=0;
    return;
   }
   // Resolve ownership once per open picker. Sorting and deletion are
   // reflected in its live row cache, without reopening private records.
   if(s.markers)return;
   s.nextMarkers=now+1000;
+  std::array<std::uint64_t,16> saved{};
+  std::uint64_t latest=0;
   const auto db=s.Call(GetPin,{});
   for(unsigned i=0;i<16;++i){
-   const bool tagged=s.taggedSlot&&s.taggedSlot(i);
+   const auto tagged=s.taggedSlot?s.taggedSlot(i):0;
    const bool legacyHost=!tagged&&s.hostSlot&&s.hostSlot(i);
    if(!tagged&&!legacyHost)continue;
    const auto row=s.Call(LatestPin,{db,RValue("saveslot_"+std::to_string(i))});
    if(row.m_Kind!=VALUE_OBJECT||!Flag(s.engine->CallBuiltin("is_struct",{row}))
       ||Flag(s.Field(row,"missing"))||Text(s.Field(row,"filepath")).empty())continue;
    const auto bit=static_cast<std::uint16_t>(1u<<i);
+   saved[i]=tagged;
+   if(tagged>latest)latest=tagged;
    s.markers|=bit;
    if(legacyHost||(s.ownerHint&&s.ownerHint(i)))s.hostMarkers|=bit;
   }
- }catch(...){s.markers=s.hostMarkers=0;}
+  // Keep the rejoin route until the replacement has an actual save.
+  for(unsigned i=0;i<saved.size();++i)
+   if(saved[i]&&saved[i]<latest)s.retired|=static_cast<std::uint16_t>(1u<<i);
+ }catch(...){s.markers=s.hostMarkers=s.retired=0;}
 }
-bool NativeMultiplayerLoadGuard::ConfigureTitleRouting(TaggedSlot tagged,AllowStart allow,TaggedSlot host,StartHost start,TaggedSlot ownerHint){auto& s=*impl_;if(s.attempted||s.calls.load())return false;s.taggedSlot=std::move(tagged);s.allowStart=std::move(allow);s.hostSlot=std::move(host);s.startHost=std::move(start);s.ownerHint=std::move(ownerHint);return true;}
+bool NativeMultiplayerLoadGuard::ConfigureTitleRouting(SlotIncarnation tagged,AllowStart allow,TaggedSlot host,StartHost start,TaggedSlot ownerHint){auto& s=*impl_;if(s.attempted||s.calls.load())return false;s.taggedSlot=std::move(tagged);s.allowStart=std::move(allow);s.hostSlot=std::move(host);s.startHost=std::move(start);s.ownerHint=std::move(ownerHint);return true;}
 std::optional<TitleLoadRoute> NativeMultiplayerLoadGuard::TakeTitleLoadRoute(){auto& s=*impl_;if(!s.thread||GetCurrentThreadId()!=s.thread||s.calls.load())return {};auto result=std::move(s.route);s.route.reset();return result;}
 std::uint16_t NativeMultiplayerLoadGuard::NativeSaveMarkerMask()const noexcept{return impl_->markers;}
+std::uint16_t NativeMultiplayerLoadGuard::RetiredMarkerMask()const noexcept{return impl_->retired;}
 std::uint16_t NativeMultiplayerLoadGuard::NativeHostMarkerMask()const noexcept{return impl_->hostMarkers;}
 bool NativeMultiplayerLoadGuard::RunTrustedLoadStart(CInstance* self,std::string_view path,std::string_view slot){auto& s=*impl_;if(!s.installed||!s.startInstalled||!s.startOriginal||!s.thread||GetCurrentThreadId()!=s.thread||s.calls.load()||!s.mpOnly||!s.allowStart)return false;
  try{Need(detail::NativeSaveSlot(slot).has_value()&&!path.empty()&&path.size()<=MaxPathBytes&&s.Picker(RValue(self))>=0&&s.allowStart(self,path,slot));}catch(...){return false;}
@@ -165,8 +173,9 @@ RValue& NativeMultiplayerLoadGuard::DispatchStart(CInstance* self,CInstance* oth
   const bool host=s->hostSlot&&s->hostSlot(*slot);
   Need(host||(s->taggedSlot&&s->taggedSlot(*slot)));
   const auto picker=s->Picker(RValue(self));Need(s->Count("o_control")==0&&s->Count("o_startgame")==0);
+  if(s->retired&(1u<<*slot)){s->stage="title_load_retired";result=RValue();return result;}
   s->pending=Impl::Pending{picker,self,s->Title(),TitleLoadRoute{s->Selection(*slot,copiedPath),
-   "Internet save selected. Join its original host using the same private invite identity."},host};
+   "Reconnect to this character's original server."},host};
   s->stage=host?"title_load_host_queued":"title_load_join_queued";
  }catch(...){s->stage="unowned_load_start_rejected";try{const auto picker=s->Picker(RValue(self));s->pending=Impl::Pending{picker,self,s->Title(),TitleLoadRoute{{},"This save is not a valid tagged multiplayer selection. Its files have been preserved."}};}catch(...){}}
  result=RValue();return result;}
@@ -195,7 +204,7 @@ bool NativeMultiplayerLoadGuard::CanShutdown()const noexcept{return !impl_->call
 bool NativeMultiplayerLoadGuard::Shutdown(){auto& s=*impl_;if(!CanShutdown())return false;if(s.installed){const auto removed=MmRemoveHook(s.module,HookId);
  if((!AurieSuccess(removed)&&removed!=AURIE_OBJECT_NOT_FOUND)||MmHookExists(s.module,HookId)!=AURIE_OBJECT_NOT_FOUND)return false;s.installed=false;s.original=nullptr;}
  if(s.startInstalled){const auto removed=MmRemoveHook(s.module,StartHookId);if((!AurieSuccess(removed)&&removed!=AURIE_OBJECT_NOT_FOUND)||MmHookExists(s.module,StartHookId)!=AURIE_OBJECT_NOT_FOUND)return false;s.startInstalled=false;s.startOriginal=nullptr;}
- void* own=&s;active.compare_exchange_strong(own,nullptr);s.profileOnly={};s.allowPath={};s.observeOutcome={};s.taggedSlot={};s.hostSlot={};s.ownerHint={};s.startHost={};s.allowStart={};s.pending.reset();s.route.reset();s.markers=s.hostMarkers=0;s.mpOnly.store(true);s.stage="shutdown";return true;
+ void* own=&s;active.compare_exchange_strong(own,nullptr);s.profileOnly={};s.allowPath={};s.observeOutcome={};s.taggedSlot={};s.hostSlot={};s.ownerHint={};s.startHost={};s.allowStart={};s.pending.reset();s.route.reset();s.markers=s.hostMarkers=s.retired=0;s.mpOnly.store(true);s.stage="shutdown";return true;
 }
 LoadGuardCounts NativeMultiplayerLoadGuard::Counts()const noexcept{const auto& s=*impl_;return{s.forwarded.load(),s.blocked.load(),s.policyFailures.load(),s.pathRejected.load(),s.scopeRejected.load()};}
 const char* NativeMultiplayerLoadGuard::Stage()const noexcept{return impl_->stage;}

@@ -4441,6 +4441,7 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             nativeMultiplayerLoadGuard->Tick(engineThread);
             engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_save_marker_mask"),RValue(static_cast<double>(nativeMultiplayerLoadGuard->NativeSaveMarkerMask()))});
             engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_native_host_marker_mask"),RValue(static_cast<double>(nativeMultiplayerLoadGuard->NativeHostMarkerMask()))});
+            engine->CallBuiltin("variable_global_set",{RValue("stonks_mp_retired_marker_mask"),RValue(static_cast<double>(nativeMultiplayerLoadGuard->RetiredMarkerMask()))});
             if(const auto route=nativeMultiplayerLoadGuard->TakeTitleLoadRoute()){
                 nativeTitleLoadSelection=route->selection;
                 const char* routeStatus=route->status;
@@ -5736,7 +5737,10 @@ AurieStatus InitializeBridge(AurieModule* module) {
                         }
                     });
                 nativeMultiplayerLoadGuard->ConfigureTitleRouting(
-                    [](unsigned slot){return multiplayerProfile&&multiplayerProfile->InspectLocalSlot(slot).has_value();},
+                    [](unsigned slot)->std::uint64_t{
+                        if(multiplayerProfile)if(auto tag=multiplayerProfile->InspectLocalSlot(slot))return tag->incarnation;
+                        return 0;
+                    },
                     [](CInstance* self,std::string_view path,std::string_view slot){
                         if(nativeHostLoad&&nativeHostLoad->OwnsContinuation())return nativeHostLoad->AllowStart(self,path,slot);
                         return nativeClientRejoin&&nativeClientRejoin->AllowNativeLoadStart(self,path,slot);
