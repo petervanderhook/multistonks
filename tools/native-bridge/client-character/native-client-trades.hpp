@@ -42,6 +42,7 @@ public:
     std::optional<clientcharacter::LocalCharacter> InterruptedSaveOwner(const game::JoinBootstrap&)const;
     // Finish existing checkpoints without submitting drafts. Only durable,
     // already submitted quotes may be retried after a link loss.
+    bool DrainInterruptedPoll(const game::JoinBootstrap&)noexcept;
     bool RetainInterruptedExecution()noexcept;
     bool ContinueInterruptedExecution(DWORD engineThread)noexcept;
     enum class Opening {Empty,Waiting,Confirmed};

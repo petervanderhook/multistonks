@@ -910,6 +910,22 @@ std::optional<clientcharacter::LocalCharacter> NativeClientTrades::InterruptedSa
         ||!s.character->nativeCharacterPresent||!s.character->nativeSaveListed)return {};
     return s.character;
 }
+bool NativeClientTrades::DrainInterruptedPoll(const game::JoinBootstrap& owner)noexcept{try{
+    auto& s=*impl_;
+    if(!s.thread||s.thread!=GetCurrentThreadId())return false;
+    auto& poll=s.swap;
+    if(!poll.request||poll.operation!="poll"||poll.foreground)return true;
+    // Only abandon an unanswered background inbox read. A review, a
+    // reservation or a delivered settlement still needs its own receipt.
+    if(!s.character||!Same(s.character->affinity,owner)||poll.locked||poll.applied
+        ||poll.response||!poll.id.empty()||!poll.state.empty()||!s.pendingTransfers.empty()
+        ||!s.WalletQuiet()||s.basket||s.ClosureBusy()||s.AllocationBusy())return false;
+    const auto result=s.session->TakeNativeActionResultFor(poll.request);
+    if(!result||result->source!=owner||result->delivery!=game::NativeActionDelivery::OutcomeUnknown)return false;
+    poll.request=0;poll.next=0;
+    if(s.callbacks.log)s.callbacks.log("native_client_trade interrupted_background_poll=1");
+    return true;
+}catch(...){return false;}}
 bool NativeClientTrades::RetainInterruptedExecution()noexcept{try{
     auto& s=*impl_;
     if(!s.thread||s.thread!=GetCurrentThreadId()||!s.character||s.ClosureBusy()||s.AllocationBusy()

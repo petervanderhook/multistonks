@@ -4033,11 +4033,14 @@ bool HandleRejoinReconstructionSettlement(EngineCodeEvent& event,const char* nam
 // rendering and pumping the same window. The host continues independently.
 struct LiveRecovery {
     enum class Phase { Playing, Draining, Joining, CatchingUp, Reload };
+    // Restarting the owner launches both the game and the world worker.
+    // Only waiting for that authenticated service gets the longer budget.
+    static constexpr ULONGLONG ReconnectMs=180000,LocalWorkMs=30000;
     Phase phase=Phase::Playing;
     stonks::game::JoinBootstrap owner{};
     std::uint64_t deadline=0;
     unsigned settled=0;
-    bool execution=false,checkout=false;
+    bool execution=false,checkout=false,reconnected=false;
     std::optional<stonks::custody::Key> saving;
     std::optional<stonks::clientcharacter::LocalCharacter> saveOwner;
     std::uint64_t retryAt=0;
@@ -4086,14 +4089,21 @@ struct LiveRecovery {
             if(!lastGuestWorldSnapshot||!nativeWorldBinding||!latestAuthenticatedGuestWorldSource
                 ||!nativeClientDay.enabled||!nativeSession->GuestLinkInterrupted())return false;
             owner=*latestAuthenticatedGuestWorldSource;
-            phase=Phase::Draining;deadline=now+30000;settled=nativeClientDay.completed;
+            phase=Phase::Draining;deadline=now+LocalWorkMs;settled=nativeClientDay.completed;
             Log("live_reconnect link_lost day="+std::to_string(static_cast<unsigned>(lastGuestWorldSnapshot->clock.nativeDate)));
-            execution=nativeClientTrades&&!nativeClientTrades->QuiescentForRetirement();
             if(nativeGuestRetirementReport.source||nativeClientDay.active||nativeClientDay.attempted
-                ||nativeClientDay.faulted||rejoinDays.Active()||clientCheckpointStoreFailed
-                ||(execution&&nativeClientProperties&&!nativeClientProperties->Quiescent())
-                ||(execution&&!nativeClientTrades->RetainInterruptedExecution())){
+                ||nativeClientDay.faulted||rejoinDays.Active()||clientCheckpointStoreFailed){
                 Reload("operation_pending");return true;
+            }
+            if(nativeClientTrades&&!nativeClientTrades->DrainInterruptedPoll(owner)){
+                Reload("trade_poll");return true;
+            }
+            execution=nativeClientTrades&&!nativeClientTrades->QuiescentForRetirement();
+            if(execution&&nativeClientProperties&&!nativeClientProperties->Quiescent()){
+                Reload("concurrent_orders");return true;
+            }
+            if(execution&&!nativeClientTrades->RetainInterruptedExecution()){
+                Reload("trade_pending");return true;
             }
             const bool writing=saveEvidence&&saveEvidence->ClientCheckpointBusy();
             if(pendingOpeningSave||writing){
@@ -4154,7 +4164,10 @@ struct LiveRecovery {
             }
             const auto result=nativeSession->ResumeInterruptedPlayer(owner);
             if(result==SavedPlayerJoin::Rejected)Reload("channel");
-            if(result==SavedPlayerJoin::Started)phase=Phase::Joining;
+            if(result==SavedPlayerJoin::Started){
+                phase=Phase::Joining;
+                deadline=now+ReconnectMs;
+            }
         }else if(phase==Phase::Joining&&nativeSession->GuestLinkInterrupted()){
             // Allow a transient connect failure to recover within the same
             // deadline. Wait for Stopped before replacing the old worker.
@@ -4190,6 +4203,12 @@ struct LiveRecovery {
             Reload("world_rewind");return false;
         }
         if(incoming.sequence==prior.sequence)return false;
+        // Bound all local work together. Completing an interrupted order
+        // returns to Joining and must not renew this deadline.
+        if(phase==Phase::Joining&&!reconnected){
+            reconnected=true;
+            deadline=GetTickCount64()+LocalWorkMs;
+        }
         if(execution||checkout){
             phase=Phase::CatchingUp;
             rejoinDays.Status(checkout?"Checking transaction...":"Confirming trade...");
