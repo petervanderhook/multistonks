@@ -40,27 +40,48 @@ public static partial class App {
   }
  }
 
- // The bridge log is shared across launcher profiles. Keep only failure codes,
- // never whole lines, chat, network addresses or paths from that log.
- static string[] RecentRestoreFailures(string root) {
-  var path=Path.Combine(Game(root),"native-bridge.log");
-  if(!File.Exists(path))return new string[0];
+ const string BridgeLog="native-bridge.log";
+ // One log covers every profile. Preserve the sequence around failed restores
+ // while excluding credential-bearing lines and the repeated installation path.
+ static readonly Regex SensitiveLine=new Regex(
+  @"(?:password|passwd|token|secret|authorization|credential|invite|private[_-]?key|api[_-]?key|join[_-]?key)[""']?\s*[:=]|\bbearer\s+|\b(?:github_pat_|gh[pousr]_)|[0-9a-f]{64,}",
+  RegexOptions.IgnoreCase|RegexOptions.CultureInvariant|RegexOptions.Compiled);
+ static readonly Regex WorkingDirectory=new Regex(@"working_directory=.*?(?= asset_argument=|$)",RegexOptions.Compiled);
+ static readonly Regex RestoreFailure=new Regex(@"^[0-9]+ native_client_rejoin rejected stage=([a-z0-9_]{1,80}) whole_actor_ready=0$");
+ static string AddBridgeLog(ZipArchive zip,string root,Queue<string> failures) {
+  var path=Path.Combine(Game(root),BridgeLog);
+  FileStream log;
   try {
    OrdinaryAncestors(Game(root)); OrdinaryFile(path);
-   using(var log=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)) {
-    var bytes=new byte[(int)Math.Min(log.Length,2097152)];
-    log.Seek(-bytes.Length,SeekOrigin.End);
-    int offset=0,read;
-    while(offset<bytes.Length&&(read=log.Read(bytes,offset,bytes.Length-offset))>0)offset+=read;
-    return Regex.Matches(Utf8.GetString(bytes,0,offset),@"(?m)^[0-9]+ native_client_rejoin rejected stage=([a-z0-9_]{1,80}) whole_actor_ready=0\r?$")
-      .Cast<Match>().Reverse().Take(8).Select(m=>m.Groups[1].Value).ToArray();
+   log=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+  } catch(IOException){return "unavailable";}
+    catch(UnauthorizedAccessException){return "unavailable";}
+    catch(InvalidOperationException){return "unavailable";}
+  using(log) {
+   if(log.Length==0)return "empty";
+   const int limit=128*1024*1024;
+   bool tail=log.Length>limit;
+   if(tail)log.Seek(-limit-1,SeekOrigin.End);
+   var entry=zip.CreateEntry(BridgeLog,CompressionLevel.Fastest);
+   using(var input=new StreamReader(log,Utf8))
+   using(var writer=new StreamWriter(entry.Open(),Utf8)) {
+    if(tail)input.ReadLine(); // Skip the partial first line.
+    string line;
+    while((line=input.ReadLine())!=null) {
+     var failure=RestoreFailure.Match(line);
+     if(failure.Success) {
+      if(failures.Count==8)failures.Dequeue();
+      failures.Enqueue(failure.Groups[1].Value);
+     }
+     writer.WriteLine(SensitiveLine.IsMatch(line)?"[sensitive line removed]":WorkingDirectory.Replace(line,"working_directory=[hidden]"));
+    }
    }
-  } catch(IOException){} catch(UnauthorizedAccessException){} catch(InvalidOperationException){}
-  return new string[0];
+   return tail?"last 128 MiB":"included";
+  }
  }
 
  static string ProfilePath(string root,WorldSave world) {return Path.Combine(root,"p","c-"+world.id);}
- static int ExportSave(string root,string id,string destination) {
+ static string ExportSave(string root,string id,string destination) {
   var state=State(root);
   var world=state.worlds.Single(w=>w.id==id);
   var profile=ProfilePath(root,world);
@@ -80,8 +101,7 @@ public static partial class App {
    int build=0;
    var package=Path.Combine(root,"package.json");
    if(File.Exists(package))build=BuildNumber(Read<Package>(package).version);
-   var report=new {schema=1,edition=state.edition,build=build,saves=saves,checkpoints=checkpoints,
-      recentInstallationRestoreFailuresNewestFirst=RecentRestoreFailures(root)};
+   string logStatus;
    // Publish the archive only after closing it. File.Move never replaces an existing ZIP.
    var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
    var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None);
@@ -101,11 +121,15 @@ public static partial class App {
        using(var stream=entry.Open())input.CopyTo(stream);
       }
      }
+     var failures=new Queue<string>();
+     logStatus=AddBridgeLog(zip,root,failures);
+     var report=new {schema=1,edition=state.edition,build=build,saves=saves,checkpoints=checkpoints,
+       bridgeLog=logStatus,recentInstallationRestoreFailuresNewestFirst=failures.Reverse().ToArray()};
      using(var writer=new StreamWriter(zip.CreateEntry("report.json").Open(),Utf8))writer.Write(Json.Serialize(report));
     }
     File.Move(temp,path);
    } finally {if(File.Exists(temp))File.Delete(temp);}
-   return saves;
+   return (saves==0?"Recovery records only":saves+(saves==1?" save file":" save files"))+"\n"+BridgeLog+" — "+logStatus;
   }
  }
 
@@ -133,7 +157,7 @@ public static partial class App {
    var cancel=new Button {Text="Cancel",Left=242,Top=184,Width=110,Height=32,DialogResult=DialogResult.Cancel};
    var save=new Button {Text="Save ZIP…",Left=362,Top=184,Width=132,Height=32};
    form.Controls.AddRange(new Control[]{new Label{Text="Last save and multiplayer profile",Left=16,Top=16,Width=476},list,
-    new Label{Left=16,Top=82,Width=478,Height=94,Text="Includes all character saves and recovery records for this profile, game settings and recent restore error codes. Files may contain player names and your Windows user folder path.\n\nShare privately. Nothing is uploaded."},cancel,save});
+    new Label{Left=16,Top=82,Width=478,Height=94,Text="Includes this profile’s saves, settings and recovery records, plus native-bridge.log from all profiles. May contain player names, file paths and connection details.\n\nShare privately. Nothing is uploaded."},cancel,save});
    form.AcceptButton=save;form.CancelButton=cancel;
    save.Click+=(s,e)=>{
     using(var picker=new SaveFileDialog {Title="Export multiplayer save",Filter="ZIP archive (*.zip)|*.zip",DefaultExt="zip",
@@ -142,8 +166,8 @@ public static partial class App {
      try {
       form.UseWaitCursor=true;
       Need(!File.Exists(picker.FileName),"Choose a new file name to keep the existing ZIP.");
-      var count=ExportSave(root,state.worlds[list.SelectedIndex].id,picker.FileName);
-      MessageBox.Show(form,(count==0?"Only recovery records were found.":"Exported "+count+(count==1?" save file.":" save files."))+"\n\n"+picker.FileName,"MultiStonks save export");
+      var summary=ExportSave(root,state.worlds[list.SelectedIndex].id,picker.FileName);
+      MessageBox.Show(form,summary+"\n\n"+picker.FileName,"MultiStonks save export");
       form.DialogResult=DialogResult.OK;
      } catch(Exception error){MessageBox.Show(form,error.Message,"Save export failed",MessageBoxButtons.OK,MessageBoxIcon.Error);}
      finally{form.UseWaitCursor=false;}
