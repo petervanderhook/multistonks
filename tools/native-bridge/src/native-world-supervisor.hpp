@@ -15,7 +15,7 @@ public:
         std::function<void(const std::string&)> logger,std::function<std::string(bool)> childSave = {});
     ~NativeWorldSupervisor();
     void SyncWindow(DWORD engineThread)noexcept;
-    void Tick(DWORD engineThread)noexcept;
+    void Tick(DWORD engineThread,bool (*finishWorld)())noexcept;
     bool SaveCurrentWorld()noexcept;
     SavedWorldStart ResumeForCharacter(const game::SavedPlayerContext&,const clientcharacter::NativeLoadSelection&)noexcept;
     const char* ResumeFailureMessage()const noexcept;

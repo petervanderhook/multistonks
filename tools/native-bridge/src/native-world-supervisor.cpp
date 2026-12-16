@@ -336,10 +336,15 @@ struct NativeWorldSupervisor::Impl {
         }
         windowReported=true;
     }
-    void TickChild(){
+    void TickChild(bool (*finishWorld)()){
         // GameMaker can restore the saved volume when changing rooms.
         engine->CallBuiltin("audio_master_gain",{RValue(0.0)});
-        if(child->StopRequested()){engine->CallBuiltin("game_end",{});return;}
+        if(child->StopRequested()){
+            // Keep the engine pumping save callbacks, without reading the
+            // owner's pipe after the parent process has exited.
+            if(!childReady||finishWorld())engine->CallBuiltin("game_end",{});
+            return;
+        }
         if(!childReady){if(const auto ready=childInvitation?childInvitation(0):std::nullopt){Need(child->SendReady(*ready));childReady=true;
             if(log)log("local_world_worker private_handoff_ready=1");}return;}
         if(const auto index=child->TakeInvitationRequest()){const auto invitation=childInvitation?childInvitation(*index):std::nullopt;Need(invitation&&child->ReplyInvitation(*invitation));}
@@ -417,9 +422,9 @@ SavedWorldStart NativeWorldSupervisor::ResumeForCharacter(const game::SavedPlaye
 void NativeWorldSupervisor::SyncWindow(DWORD thread)noexcept{
     try{impl_->SyncWindow(thread);}catch(...){}
 }
-void NativeWorldSupervisor::Tick(DWORD thread)noexcept{auto& s=*impl_;if(!thread||GetCurrentThreadId()!=thread||(s.thread&&s.thread!=thread))return;s.thread=thread;
+void NativeWorldSupervisor::Tick(DWORD thread,bool (*finishWorld)())noexcept{auto& s=*impl_;if(!thread||GetCurrentThreadId()!=thread||(s.thread&&s.thread!=thread))return;s.thread=thread;
     SyncWindow(thread);
-    try{if(s.child)s.TickChild();else if(s.enabled)s.TickParent();}
+    try{if(s.child)s.TickChild(finishWorld);else if(s.enabled)s.TickParent();}
     catch(...){s.failed=true;s.phase="failed";s.note="Could not start the server.";try{if(!s.child)s.Publish();}catch(...){}}
 }
 }

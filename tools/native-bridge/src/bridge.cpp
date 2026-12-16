@@ -233,6 +233,9 @@ struct WorldSaveJob {
     stonks::hostopening::Key generation{};
     std::string waiting;
     std::uint64_t stagedChanges=0,savedChanges=0;
+    ULONGLONG closingSince=0;
+    bool savingFinal=false;
+    std::optional<bool> finalResult;
 
     // Keep a manual request's answer stable while background saves run.
     std::uint64_t request=0;
@@ -240,6 +243,7 @@ struct WorldSaveJob {
     stonks::hostopening::Key manualGeneration{};
 
     void Finish(bool committed){
+        if(savingFinal)finalResult=committed;
         savingMonthly=false;
         state=committed?3:4;
         if(committed)savedChanges=stagedChanges;
@@ -2209,15 +2213,34 @@ bool QueueWorkerMonthlySave(CInstance* self,CInstance* other,int count,RValue** 
         saved->creation.context.slotKey,zero});
     return true;
 }
+// Both the server console and the owner process can request shutdown.
+// CTRL_CLOSE gives the engine 3.5 seconds. Keep the previous verified
+// bundle if the final native save fails or cannot finish in that time.
+bool FinishHostedWorld(){
+    if(!nativeWorldWorkerRequested||!hostCheckpointEnabled||!nativeWorldBundle
+        ||!nativeGameplay||!nativeSession||!nativeSession->Hosting())return true;
+    auto& job=worldSaveJob;
+    const auto now=GetTickCount64();
+    if(!job.closingSince){
+        job.closingSince=now;
+        Log("world_checkpoint shutdown_queued=1");
+    }
+    if(!job.finalResult&&now-job.closingSince<3000)return false;
+    Log(std::string("world_checkpoint shutdown_result=")+
+        (!job.finalResult?"timeout":*job.finalResult?"committed":"failed")+
+        " elapsed_ms="+std::to_string(now-job.closingSince));
+    return true;
+}
 void TickHostedWorldSave(CInstance* observedController=nullptr)noexcept{try{
     if(!nativeWorldWorkerRequested||!hostCheckpointEnabled||!nativeGameplay||!nativeWorldBundle)return;
+    if(worldSaveJob.finalResult)return;
     const auto now=GetTickCount64();
     if(worldSaveJob.state!=1&&worldSaveJob.state!=2){
         if(worldSaveJob.monthly){
-            if(now<worldSaveJob.retryAfter&&worldSaveJob.manualState!=1)return;
+            if(!worldSaveJob.closingSince&&now<worldSaveJob.retryAfter&&worldSaveJob.manualState!=1)return;
             worldSaveJob.savingMonthly=true;
             Log("world_checkpoint monthly_queued=1");
-        }else if(worldSaveJob.manualState!=1){
+        }else if(!worldSaveJob.closingSince&&worldSaveJob.manualState!=1){
             if(nativeGameplay->PlayerChangeSerial()==worldSaveJob.savedChanges||now<worldSaveJob.retryAfter)return;
             if(!nativeSession||!nativeSession->Hosting())return;
             Log("world_checkpoint player_change_queued=1");
@@ -2228,6 +2251,7 @@ void TickHostedWorldSave(CInstance* observedController=nullptr)noexcept{try{
         worldSaveJob.waiting.clear();
     }
     // A request arriving after serialization needs the following cut.
+    if(worldSaveJob.state==1&&worldSaveJob.closingSince)worldSaveJob.savingFinal=true;
     if(worldSaveJob.state==1&&!worldSaveJob.savingMonthly&&worldSaveJob.manualState==1)worldSaveJob.manualState=2;
     if(now-worldSaveJob.started>30000){worldSaveJob.Finish(false);nativeWorldBundle->Abandon();Log("world_checkpoint request_failed=1 stage=timeout");return;}
     if(worldSaveJob.state!=1||!observedController)return;
@@ -4594,7 +4618,9 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             const auto settledBeforePump=nativeClientDay.completed;
             {
                 stonks::timing::Scope timing(transitionTiming,stonks::timing::Category::SessionPump);
-                nativeSession->Pump();
+                // No new player commands or later world frames may pass the
+                // final cut. Native save callbacks still run on this thread.
+                if(!worldSaveJob.closingSince)nativeSession->Pump();
             }
             if(nativeClientDay.completed!=settledBeforePump)ObservePrivateBalances(true);
             if(liveRecovery.Tick()){
@@ -4666,7 +4692,7 @@ void OnCodeDispatch(EngineCodeEvent& event) {
             }
             TickHostedWorldSave();
             TickNativeHostRetirement();
-            if(nativeWorldSupervisor)nativeWorldSupervisor->Tick(engineThread);
+            if(nativeWorldSupervisor)nativeWorldSupervisor->Tick(engineThread,FinishHostedWorld);
             TickNativeHostDayCapture();
             TickNativeHostDayJournal();
             if (legacyWorldPreview && freshCapture && freshCapture->Allowed()) {
