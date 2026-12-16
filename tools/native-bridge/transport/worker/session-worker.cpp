@@ -1,10 +1,5 @@
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <bcrypt.h>
+#include "socket-platform.hpp"
+#include <mbedtls/platform_util.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/net_sockets.h>
 #include <psa/crypto.h>
@@ -38,42 +33,42 @@ bool EqualKey(const Credential& a,const Credential& b) {
     unsigned difference=0;for(std::size_t i=0;i<a.key.size();++i)difference|=a.key[i]^b.key[i];return difference==0;
 }
 bool ValidCredential(const Credential& c) { return Nonzero(c.identity)&&Nonzero(c.key); }
-bool ValidAddress(const std::string& address) { IN_ADDR a{};return InetPtonA(AF_INET,address.c_str(),&a)==1; }
+bool ValidAddress(const std::string& address) { in_addr a{};return inet_pton(AF_INET,address.c_str(),&a)==1; }
 bool ValidTimeout(std::chrono::milliseconds t) { return t.count()>=100&&t.count()<=30000; }
 bool Again(int result) { return result==MBEDTLS_ERR_SSL_WANT_READ||result==MBEDTLS_ERR_SSL_WANT_WRITE; }
 struct Socket {
-    SOCKET value=INVALID_SOCKET;
+    net::Handle value=net::Invalid;
     Socket()=default;Socket(const Socket&)=delete;Socket& operator=(const Socket&)=delete;
-    ~Socket(){if(value!=INVALID_SOCKET)closesocket(value);}
+    ~Socket(){if(value!=net::Invalid)net::Close(value);}
 };
-void Nonblock(SOCKET s) {
-    u_long yes=1;if(ioctlsocket(s,FIONBIO,&yes))throw Failure{Reason::SocketFailure};
+void Nonblock(net::Handle s) {
+    if(!net::SetNonblocking(s))throw Failure{Reason::SocketFailure};
     int enabled=1;setsockopt(s,IPPROTO_TCP,TCP_NODELAY,reinterpret_cast<char*>(&enabled),sizeof(enabled));
 }
 sockaddr_in Address(const std::string& ip,std::uint16_t port) {
     sockaddr_in a{};a.sin_family=AF_INET;a.sin_port=htons(port);
-    if(InetPtonA(AF_INET,ip.c_str(),&a.sin_addr)!=1)throw Failure{Reason::InvalidConfiguration};return a;
+    if(inet_pton(AF_INET,ip.c_str(),&a.sin_addr)!=1)throw Failure{Reason::InvalidConfiguration};return a;
 }
 int Send(void* context,const unsigned char* data,std::size_t size) {
-    auto s=*static_cast<SOCKET*>(context);
-    int count=send(s,reinterpret_cast<const char*>(data),static_cast<int>(size),0);
+    auto s=*static_cast<net::Handle*>(context);
+    int count=send(s,reinterpret_cast<const char*>(data),static_cast<int>(size),net::SendFlags);
     if(count>=0)return count;
-    int error=WSAGetLastError();
-    return error==WSAEWOULDBLOCK ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
+    int error=net::Error();
+    return net::WouldBlock(error) ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
 }
 int Receive(void* context,unsigned char* data,std::size_t size) {
-    auto s=*static_cast<SOCKET*>(context);
+    auto s=*static_cast<net::Handle*>(context);
     int count=recv(s,reinterpret_cast<char*>(data),static_cast<int>(size),0);
     if(count>=0)return count;
-    int error=WSAGetLastError();
-    return error==WSAEWOULDBLOCK ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
+    int error=net::Error();
+    return net::WouldBlock(error) ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 }
-Credential::~Credential(){SecureZeroMemory(key.data(),key.size());}
+Credential::~Credential(){mbedtls_platform_zeroize(key.data(),key.size());}
 bool GenerateCredential(Credential& c) noexcept {
-    if(BCryptGenRandom(nullptr,c.identity.data(),static_cast<ULONG>(c.identity.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0 ||
-       BCryptGenRandom(nullptr,c.key.data(),static_cast<ULONG>(c.key.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0){
-        SecureZeroMemory(c.key.data(),c.key.size());c.identity.fill(0);return false;
+    if(!net::Random(c.identity) ||
+       !net::Random(c.key)){
+        mbedtls_platform_zeroize(c.key.data(),c.key.size());c.identity.fill(0);return false;
     }
     return ValidCredential(c);
 }
@@ -262,7 +257,7 @@ struct SessionWorker::Impl {
                     if(peer.get()!=this && peer->authenticated && peer->ready && peer->identity==identity)return Reason::DuplicateIdentity;
                 adapter=h.adapter;ready=true;
                 Queue(MessageType::Welcome,0,std::string_view(reinterpret_cast<const char*>(welcome.data()),enrolling?welcome.size():owner->session.size()));
-                SecureZeroMemory(welcome.data(),welcome.size());
+                mbedtls_platform_zeroize(welcome.data(),welcome.size());
                 if(owner->latest)Queue(MessageType::World,owner->latest->revision,owner->latest->json,owner->latest->day);
                 owner->UpdateStatus();Event event{EventType::PeerJoined,Reason::None,identity,adapter};event.connectionGeneration=generation;owner->Emit(std::move(event));
             }else{
@@ -304,21 +299,21 @@ struct SessionWorker::Impl {
         // worker loop stays responsive to Stop throughout the delay.
         Reason ConnectError(int error){
             const auto next=Clock::now()+std::chrono::milliseconds(750);
-            if(error!=WSAECONNREFUSED||!owner->join.waitForSavedHost||next>retryUntil)
+            if(error!=net::Refused||!owner->join.waitForSavedHost||next>retryUntil)
                 return Reason::SocketFailure;
-            closesocket(socket.value);socket.value=INVALID_SOCKET;
+            net::Close(socket.value);socket.value=net::Invalid;
             connecting=false;retryAt=next;
             return Reason::None;
         }
         Reason ConnectGuest(){
             retryAt={};started=Clock::now();
             socket.value=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
-            if(socket.value==INVALID_SOCKET)return Reason::SocketFailure;
+            if(socket.value==net::Invalid)return Reason::SocketFailure;
             Nonblock(socket.value);
             auto address=Address(owner->join.hostAddress,owner->join.port);
             if(connect(socket.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))){
-                const int error=WSAGetLastError();
-                if(error!=WSAEWOULDBLOCK&&error!=WSAEINPROGRESS)return ConnectError(error);
+                const int error=net::Error();
+                if(!net::WouldBlock(error)&&error!=net::InProgress)return ConnectError(error);
                 connecting=true;
             }
             return Reason::None;
@@ -330,11 +325,10 @@ struct SessionWorker::Impl {
             if(backlogFull)return Reason::SlowPeer;
             if(prefixUsed && now-frameStarted>(ready?owner->SendTimeout():owner->HandshakeTimeout()))return Reason::Timeout;
             if(connecting){
-                WSAPOLLFD check{socket.value,POLLOUT,0};
-                int result=WSAPoll(&check,1,0);
+                int result=net::PollConnect(socket.value);
                 if(result<0)return Reason::SocketFailure;
                 if(!result)return Reason::None;
-                int error=0,size=sizeof(error);
+                int error=0;net::Length size=sizeof(error);
                 if(getsockopt(socket.value,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&size))return Reason::SocketFailure;
                 if(error)return ConnectError(error);
                 connecting=false;
@@ -355,7 +349,7 @@ struct SessionWorker::Impl {
                 frame.offset+=result;lastWrite=now;
                 if(frame.offset==frame.bytes.size()){
                     if(frame.type==MessageType::ActionReceipt)owner->CompleteReceipt(identity,generation,frame.requestId);
-                    if(enrolling&&frame.type==MessageType::Welcome)SecureZeroMemory(frame.bytes.data(),frame.bytes.size());
+                    if(enrolling&&frame.type==MessageType::Welcome)mbedtls_platform_zeroize(frame.bytes.data(),frame.bytes.size());
                     output.pop_front();
                 }
             }
@@ -380,7 +374,7 @@ struct SessionWorker::Impl {
                     bodyUsed+=result;
                     if(bodyUsed==body.size()){
                         auto error=HandleFrame();if(error!=Reason::None)return error;
-                        if(enrolling&&owner->role==Role::Guest){SecureZeroMemory(body.data(),body.size());enrolling=false;}
+                        if(enrolling&&owner->role==Role::Guest){mbedtls_platform_zeroize(body.data(),body.size());enrolling=false;}
                         prefixUsed=0;bodyUsed=0;body.clear();
                     }
                 }
@@ -455,8 +449,8 @@ struct SessionWorker::Impl {
     }
 
     Adapter LocalAdapter()const{return role==Role::Host?host.adapter:join.adapter;}
-    auto HandshakeTimeout()const{return role==Role::Host?host.handshakeTimeout:join.handshakeTimeout;}
-    auto SendTimeout()const{return role==Role::Host?host.sendTimeout:join.sendTimeout;}
+    std::chrono::milliseconds HandshakeTimeout()const{return role==Role::Host?host.handshakeTimeout:join.handshakeTimeout;}
+    std::chrono::milliseconds SendTimeout()const{return role==Role::Host?host.sendTimeout:join.sendTimeout;}
     void Emit(Event event){
         std::lock_guard lock(mutex);
         event.sessionId=session;
@@ -540,20 +534,26 @@ struct SessionWorker::Impl {
         status.ready=role==Role::Host?hostListening:!status.peers.empty();status.sessionId=session;
     }
     void Run(){
+#ifdef _WIN32
         bool winsock=false;
+#endif
         try{
+#ifdef _WIN32
             WSADATA data{};if(WSAStartup(MAKEWORD(2,2),&data))throw Failure{Reason::SocketFailure};winsock=true;
+#endif
             if(psa_crypto_init()!=PSA_SUCCESS)throw Failure{Reason::CryptoFailure};
             Socket listener;
             if(role==Role::Host){
                 if(host.savedSession)session=*host.savedSession;
-                else if(BCryptGenRandom(nullptr,session.data(),static_cast<ULONG>(session.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||!Nonzero(session))throw Failure{Reason::CryptoFailure};
+                else if(!net::Random(session)||!Nonzero(session))throw Failure{Reason::CryptoFailure};
                 listener.value=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
-                if(listener.value==INVALID_SOCKET)throw Failure{Reason::SocketFailure};
+                if(listener.value==net::Invalid)throw Failure{Reason::SocketFailure};
+#ifdef _WIN32
                 int exclusive=1;setsockopt(listener.value,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<char*>(&exclusive),sizeof(exclusive));
+#endif
                 auto address=Address(ListenAddress(host.listenScope),host.port);
                 if(bind(listener.value,reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(listener.value,static_cast<int>(MaxPlayerConnections)))throw Failure{Reason::SocketFailure};
-                Nonblock(listener.value);int size=sizeof(address);
+                Nonblock(listener.value);net::Length size=sizeof(address);
                 if(getsockname(listener.value,reinterpret_cast<sockaddr*>(&address),&size))throw Failure{Reason::SocketFailure};
                 {std::lock_guard lock(mutex);status.port=ntohs(address.sin_port);}
                 hostListening=true;UpdateStatus();Event event{EventType::Listening};event.port=ntohs(address.sin_port);Emit(std::move(event));
@@ -584,9 +584,9 @@ struct SessionWorker::Impl {
                 PumpVoice();
                 if(role==Role::Host){
                     for(int i=0;i<2&&!stop.load();++i){
-                        SOCKET accepted=accept(listener.value,nullptr,nullptr);
-                        if(accepted==INVALID_SOCKET){if(WSAGetLastError()!=WSAEWOULDBLOCK)throw Failure{Reason::SocketFailure};break;}
-                        if(peers.size()>=MaxPlayerConnections){closesocket(accepted);Emit({EventType::Rejected,Reason::Capacity});continue;}
+                        net::Handle accepted=accept(listener.value,nullptr,nullptr);
+                        if(accepted==net::Invalid){if(!net::WouldBlock(net::Error()))throw Failure{Reason::SocketFailure};break;}
+                        if(peers.size()>=MaxPlayerConnections){net::Close(accepted);Emit({EventType::Rejected,Reason::Capacity});continue;}
                         auto peer=std::make_unique<Peer>(this);peer->socket.value=accepted;Nonblock(accepted);peer->Configure();peers.push_back(std::move(peer));
                     }
                 }
@@ -606,7 +606,7 @@ struct SessionWorker::Impl {
             for(auto& p:peers){
                 FailPeer(*p,Reason::LocalStop);
                 if(p->authenticated)mbedtls_ssl_close_notify(&p->ssl); // single best-effort nonblocking notification
-                shutdown(p->socket.value,SD_BOTH);
+                shutdown(p->socket.value,net::Both);
             }
             peers.clear();UpdateStatus();
         }catch(const Failure& failure){for(auto& p:peers)FailPeer(*p,failure.reason);Emit({EventType::Error,failure.reason});peers.clear();hostListening=false;UpdateStatus();}
@@ -614,10 +614,12 @@ struct SessionWorker::Impl {
         channel->Grant(0);
         // Peer TLS contexts are gone before wiping their configured PSKs.
         // Do not retain credentials in a stopped worker until its next Start/destruction.
-        for(auto& credential:host.guests)SecureZeroMemory(credential.key.data(),credential.key.size());
+        for(auto& credential:host.guests)mbedtls_platform_zeroize(credential.key.data(),credential.key.size());
         host.guests.clear();
-        SecureZeroMemory(join.credential.key.data(),join.credential.key.size());
+        mbedtls_platform_zeroize(join.credential.key.data(),join.credential.key.size());
+#ifdef _WIN32
         if(winsock)WSACleanup();
+#endif
         {std::lock_guard lock(mutex);pending.clear();latest.reset();paired.reset();commands.clear();status.ready=false;status.sessionId.fill(0);status.running=false;processWorker.store(false);running.store(false);}
         Emit({EventType::Stopped,Reason::LocalStop});
         wake.notify_all();
@@ -648,7 +650,7 @@ bool SessionWorker::StartHost(HostOptions options,Reason* failure){
     try{
         impl_=std::make_shared<Impl>();impl_->role=Role::Host;impl_->host=std::move(options);impl_->status.role=Role::Host;impl_->status.running=true;impl_->running.store(true);
         impl_->thread=std::thread([state=impl_]{state->Run();});
-    }catch(...){impl_->host.guests.clear();SecureZeroMemory(impl_->join.credential.key.data(),impl_->join.credential.key.size());impl_->running=false;processWorker=false;if(failure)*failure=Reason::QueuePressure;return false;}return true;
+    }catch(...){impl_->host.guests.clear();mbedtls_platform_zeroize(impl_->join.credential.key.data(),impl_->join.credential.key.size());impl_->running=false;processWorker=false;if(failure)*failure=Reason::QueuePressure;return false;}return true;
 }
 std::optional<Credential> SessionWorker::TakePairedCredential(){
     std::lock_guard lock(impl_->mutex);
@@ -666,7 +668,7 @@ bool SessionWorker::Join(JoinOptions options,Reason* failure){
     try{
         impl_=std::make_shared<Impl>();impl_->role=Role::Guest;impl_->join=std::move(options);impl_->status.role=Role::Guest;impl_->status.running=true;impl_->running.store(true);
         impl_->thread=std::thread([state=impl_]{state->Run();});
-    }catch(...){impl_->host.guests.clear();SecureZeroMemory(impl_->join.credential.key.data(),impl_->join.credential.key.size());impl_->running=false;processWorker=false;if(failure)*failure=Reason::QueuePressure;return false;}return true;
+    }catch(...){impl_->host.guests.clear();mbedtls_platform_zeroize(impl_->join.credential.key.data(),impl_->join.credential.key.size());impl_->running=false;processWorker=false;if(failure)*failure=Reason::QueuePressure;return false;}return true;
 }
 void SessionWorker::SetVoiceRoutes(const SessionId& session,const voice::Routes& routes){
     std::lock_guard lock(impl_->mutex);

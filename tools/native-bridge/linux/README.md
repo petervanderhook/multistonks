@@ -1,0 +1,29 @@
+# Native Linux client for Steam
+
+Experimental guest for STONKS-9800 Linux build 27190177. Use a test character and a Windows host built from the same revision. Short sales, corporate actions, chart history and recovery are still in development.
+
+## Play on Mint
+
+Install the native game and Steam Linux Runtime 1.0. With Steam running, open a terminal in the extracted folder and run
+
+```sh
+bash MultiStonks.sh --launch
+```
+
+For another Steam library, append the quoted folder containing `STONKS_9800`.
+
+Choose **Multiplayer → Add server**, enter the server name, IPv4 address and port, then **Save server**. Enter your name, select the saved server and click **Join server**. To import a host's settings, put `host.json` in your profile folder and choose **Import**.
+
+The launcher uses `~/.multistonks-native/default` for multiplayer saves and private credentials. To use a different profile, run `MULTISTONKS_PROFILE=Alex bash MultiStonks.sh --launch`. Use separate profiles for different worlds at the same address. Launch normally from Steam for singleplayer.
+
+## Build
+
+Build from the repository root with CMake 3.22+, a C++20 compiler and the full Mbed TLS 4.1.2 release archive extracted locally.
+
+```sh
+cmake -S tools/native-bridge/linux -B build/linux -DMBEDTLS_ROOT=/path/to/mbedtls-4.1.2 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux --parallel
+cmake --install build/linux --prefix build/MultiStonks
+```
+
+Keep the three files in `build/MultiStonks` together.

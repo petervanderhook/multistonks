@@ -286,5 +286,11 @@ public:
 private:struct Impl;std::unique_ptr<Impl> impl_;
 };
 std::optional<std::string> ReceiptJson(const Receipt&);
-const char* Name(Code)noexcept;const char* Name(Outcome)noexcept;
+const char* Name(Code)noexcept;
+// Shared by the portable receipt parser and the Windows ledger.
+inline const char* Name(Outcome c)noexcept{switch(c){
+#define C(n) case Outcome::n:return #n
+ C(Accepted);C(UnknownPlayer);C(RetiredIncarnation);C(QuoteMissing);C(QuoteMismatch);C(QuoteExpired);C(StalePlayer);C(StaleWorld);C(StaleMarket);C(StaleIssuer);C(IssuerUnavailable);C(InsufficientShares);C(SupplyExceeded);C(Cancelled);default:return "Overflow";
+#undef C
+}}
 }

@@ -1,11 +1,29 @@
 -- Multiplayer development mod for Steam 0.11.0.5 and GOG 0.11.0.5.
 native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
+linux_session_step = undefined
+linux_title_visibility = undefined
+linux_write_preferences = undefined
+linux_draw_stock = undefined
+linux_registration = false
+linux_save_identity = undefined
+linux_after_load = undefined
+linux_day_step = undefined
+linux_restore_stop = undefined
+linux_bank_step = undefined
+linux_link_notice = ""
+mp_save_root = ""
 -- A local click is valid only for this loaded mod instance.
 variable_global_set("stonks_mp_swap_net", 0)
 variable_global_set("stonks_mp_asset_revision", 0)
 variable_global_set("stonks_mp_toolbar_command", 0)
 write_probe = fun (message) {
+  -- Native Steam has no Windows log consumer. Keep diagnostic output opt-in
+  -- and avoid writing a probe file into the Steam installation.
+  if (!is_undefined(linux_session_step)) {
+    if (native_probe_logging) { show_debug_message("[MultiStonks] " + message) }
+    return
+  }
   if (native_probe_logging) {
     let pending = ""
     if (variable_global_exists("stonks_mp_native_log")) {
@@ -337,6 +355,7 @@ mp_write_preferences = fun (kind, data) {
   multiplayer.pref_started = get_timer()
   variable_global_set("stonks_mp_preferences_result", 0)
   variable_global_set("stonks_mp_preferences_write", encoded)
+  if (!is_undefined(linux_write_preferences)) { linux_write_preferences(kind, encoded) }
 }
 
 mp_server_select = fun (index) {
@@ -551,6 +570,7 @@ mp_title_open = fun (page) {
     multiplayer.session_note = ""
   }
   mp_setup_ensure()
+  if (!is_undefined(linux_title_visibility)) { linux_title_visibility(false) }
   multiplayer.title_menu = true
   multiplayer.title_page = page
   multiplayer.restore_native_submenu = false
@@ -711,6 +731,7 @@ mp_title_close = fun () {
     reject_session("Hosting cancelled.")
   }
   let was_setup = multiplayer.title_menu
+  if (!is_undefined(linux_title_visibility)) { linux_title_visibility(true) }
   multiplayer.restore_native_choice = 0
   if (multiplayer.title_page == "join") {
     multiplayer.restore_native_choice = 1
@@ -1397,6 +1418,7 @@ mp_guest_native_rejoin_selected = fun () {
 }
 
 mp_guest_can_retire = fun () {
+  if (!is_undefined(linux_session_step)) { return false }
   return mp_guest_native_local() and mp_guest_native_rejoin_selected()
       and !multiplayer.guest_native_requested and variable_global_exists("stonks_mp_client_character_phase")
       and variable_global_get("stonks_mp_client_character_phase") == "failed"
@@ -1431,6 +1453,7 @@ mp_guest_native_begin = fun () {
 }
 
 mp_guest_native_yield = fun () {
+  if (!is_undefined(linux_title_visibility)) { linux_title_visibility(true) }
   multiplayer.title_menu = false
   multiplayer.restore_native_submenu = false
   multiplayer.native_edit_field = ""
@@ -1689,6 +1712,17 @@ mp_guest_input = fun (page, x, y) {
 }
 
 draw_title_probe = fun () {
+  -- The Linux runner invokes this layer for the back buffer and all three
+  -- world passes. The native title clears the surface after Draw Begin.
+  if (!is_undefined(linux_session_step)) {
+    if (surface_get_target() == -1) { return }
+    if (multiplayer.title_world_frame != multiplayer.title_frame) {
+      multiplayer.title_world_frame = multiplayer.title_frame
+      multiplayer.title_world_pass = 0
+    }
+    multiplayer.title_world_pass += 1
+    if (multiplayer.title_world_pass != 3) { return }
+  }
   if (multiplayer.drawn_title_frame == multiplayer.title_frame
       or !mods_is_enabled("mods/stonks_multiplayer.meow")) {
     return
@@ -1841,6 +1875,18 @@ draw_title_probe = fun () {
       mp_title_label(27, 210, short_title_note(note, 424))
     } else {
       mp_title_label(27, 203, short_title_note(note, 424))
+    }
+    if (!is_undefined(linux_session_step)) {
+      -- Hiding the native menu also hides its pointer. Draw the pointer
+      -- in the same coordinate space as the Join and restore hit boxes.
+      let pointer = mp_title_mouse()
+      let px = floor(pointer.x)
+      let py = floor(pointer.y)
+      draw_set_alpha(1)
+      draw_set_color(c_black)
+      draw_triangle(px - 1, py - 2, px - 1, py + 10, px + 8, py + 6, false)
+      draw_set_color(make_color_rgb(37, 248, 178))
+      draw_triangle(px, py, px, py + 8, px + 6, py + 6, false)
     }
     if (!multiplayer.saw_title_layer) {
       multiplayer.saw_title_layer = true
@@ -2184,6 +2230,7 @@ keep_host_clock_at_normal_speed = fun () {
 }
 
 restore_host_world_tab = fun () {
+  if (!is_undefined(linux_restore_stop)) { linux_restore_stop() }
   if (!is_undefined(multiplayer.world_step_tab)) {
     if (global.vybrano == 0) {
       global.vybrano = multiplayer.world_step_tab
@@ -4597,6 +4644,7 @@ news_ticker_geometry = fun (width, text_height) {
 }
 
 reload_notice = fun () {
+  if (linux_link_notice != "") { return linux_link_notice }
   let status = ""
   if (variable_global_exists("stonks_mp_replay_status")) {
     status = variable_global_get("stonks_mp_replay_status")
@@ -4610,8 +4658,17 @@ reload_notice = fun () {
 }
 
 -- The recovery loop suspends Step, so handle the local OK button in Draw.
+-- The native cursor draws its tooltip after overlays, even when Home is covered.
+hide_background_tooltip = fun () {
+  let cursor = instance_find(asset_get_index("o_cursor"), 0)
+  if (instance_exists(cursor) and variable_instance_exists(cursor, "toolshow")) {
+    variable_instance_set(cursor, "toolshow", 0)
+  }
+}
+
 -- Never save, exit, or submit an action to a lost connection here.
 draw_reload_notice = fun (status) {
+  hide_background_tooltip()
   let camera = view_get_camera(0)
   let width = camera_get_view_width(camera)
   let height = camera_get_view_height(camera)
@@ -4620,7 +4677,7 @@ draw_reload_notice = fun (status) {
   let mx = device_mouse_x_to_gui(0) * width / display_get_gui_width() - x
   let my = device_mouse_y_to_gui(0) * height / display_get_gui_height() - y
   let hover = mx >= 121 and mx <= 201 and my >= 88 and my <= 107
-  if (hover and mouse_check_button_pressed(mb_left)) {
+  if (linux_link_notice == "" and hover and mouse_check_button_pressed(mb_left)) {
     mouse_clear(mb_left)
     multiplayer.reload_dismissed = status
     return
@@ -4648,10 +4705,20 @@ draw_reload_notice = fun (status) {
   draw_set_color(0)
   let reason = "Connection lost. Reconnect failed."
   if (status == "Sync failed - reload") { reason = "Could not sync your character." }
-  draw_text(x + 14, y + 29, reason)
-  draw_text(x + 14, y + 49, "Restart MultiStonks with the same profile.")
-  draw_text(x + 14, y + 65, "Choose Load Game to resume your save.")
-  mail_button(x + 121, y + 88, x + 201, y + 107, "OK", hover, blue, 0)
+  if (linux_link_notice != "") {
+    draw_text(x + 14, y + 29, status)
+    if (status == "Reconnecting...") {
+      draw_text(x + 14, y + 51, "Checking your character and missed days.")
+    } else {
+      draw_text(x + 14, y + 51, "Close and restart with the same profile.")
+      draw_text(x + 14, y + 69, "Join the host again to restore your save.")
+    }
+  } else {
+    draw_text(x + 14, y + 29, reason)
+    draw_text(x + 14, y + 49, "Restart MultiStonks with the same profile.")
+    draw_text(x + 14, y + 65, "Choose Load Game to resume your save.")
+    mail_button(x + 121, y + 88, x + 201, y + 107, "OK", hover, blue, 0)
+  }
   draw_set_font(font)
   draw_set_color(color)
   draw_set_alpha(alpha)
@@ -5088,6 +5155,10 @@ mp_native_saved_mod_state = fun () {
   variable_global_set("stonks_mp_property_restore_stage", 4)
   let source = variable_global_get("stonks_mp_native_load_source")
   let slot = variable_global_get("current_save_slot")
+  return mp_read_local_mod_state(source, slot)
+}
+
+mp_read_local_mod_state = fun (source, slot) {
   if (!is_string(source) or !is_string(slot) or string_byte_length(source) > 96) { return undefined }
   let parts = string_split(source, "/")
   if (array_length(parts) != 2 or parts[0] != slot or string_pos("saveslot_", slot) != 1
@@ -5098,7 +5169,7 @@ mp_native_saved_mod_state = fun () {
   } else if (string_pos("auto_", version) == 1) {
     if (!mp_save_decimal(string_delete(version, 1, 5))) { return undefined }
   } else { return undefined }
-  let filename = source + ".save"
+  let filename = mp_save_root + source + ".save"
   if (!file_exists(filename)) { return undefined }
   variable_global_set("stonks_mp_property_restore_stage", 5)
   let file = file_text_open_read(filename)
@@ -5123,11 +5194,20 @@ mp_native_saved_mod_state = fun () {
   variable_global_set("stonks_mp_property_restore_stage", 7)
   let lines = string_split(text, chr(10))
   let in_mods = false
+  let in_local = false
+  let saved_clock = undefined
   let payload = undefined
   let index = 0
   while (index < array_length(lines)) {
     let line = string_replace_all(lines[index], chr(13), "")
-    if (string_char_at(line, 1) == "[") { in_mods = line == "[mods]" }
+    if (string_char_at(line, 1) == "[") {
+      in_mods = line == "[mods]"
+      in_local = line == "[local]"
+    }
+    if (!is_undefined(linux_session_step) and in_local and string_pos("mydatetime=", line) == 1) {
+      if (!is_undefined(saved_clock)) { return undefined }
+      saved_clock = string_delete(line, 1, 11)
+    }
     if (in_mods and string_pos("mods_state=", line) == 1) {
       if (!is_undefined(payload)) { return undefined }
       payload = string_delete(line, 1, 11)
@@ -5160,6 +5240,7 @@ mp_native_saved_mod_state = fun () {
     index += 1
   }
   variable_global_set("stonks_mp_property_restore_stage", 9)
+  if (!is_undefined(linux_session_step) and is_struct(restored)) { restored.native_clock = saved_clock }
   return restored
 }
 
@@ -8148,6 +8229,7 @@ draw_host_events = fun () {
   let accent = news_color("color4", make_color_rgb(255, 119, 119))
   let control = instance_find(asset_get_index("o_control"), 0)
   draw_exchange_weekend(ink)
+  if (!is_undefined(linux_draw_stock)) { linux_draw_stock(ink, paper) }
   let toolbar = news_toolbar_layout(control)
   let bottom = toolbar.bottom
   let labels = toolbar.labels
@@ -8203,12 +8285,7 @@ draw_host_events = fun () {
         left: origin_x, top: origin_y + 15, right: origin_x + toolbar.width - 1,
         bottom: origin_y + toolbar.background_top - 1 }
     draw_mail_window(0, 0, mx, my, accent, ink)
-    -- The native cursor draws its tooltip after this News screen. Suppress
-    -- Home's hover presentation without touching input or world pause flags.
-    let cursor = instance_find(asset_get_index("o_cursor"), 0)
-    if (instance_exists(cursor) and variable_instance_exists(cursor, "toolshow")) {
-      variable_instance_set(cursor, "toolshow", 0)
-    }
+    hide_background_tooltip()
   }
   }
   draw_set_color(color)
@@ -9155,6 +9232,7 @@ mp_attach_restored_session = fun () {
 }
 
 step_session = fun () {
+  if (!is_undefined(linux_session_step)) { linux_session_step() }
   mp_owned_host_step()
   if (multiplayer.session_end) {
     multiplayer.session_end = false
@@ -10013,6 +10091,7 @@ multiplayer = {
   saw_game_draw: false,
   title_frame: 0,
   drawn_title_frame: -1,
+  title_world_frame: -1, title_world_pass: 0,
   title_gui: false,
   title_open_diagnostics: false,
   title_menu: false,
@@ -10183,6 +10262,10 @@ multiplayer = {
   bank_landing_day: undefined,
   bank_landing_reason: undefined,
   input_capture: fun () {
+    if (linux_registration) {
+      step_session()
+      return
+    }
     mail_restore_pointer()
     -- Retirement can leave a native Options object behind its title overlay.
     -- The journey owns input until Continue, including in that transition.
@@ -10191,7 +10274,10 @@ multiplayer = {
     -- Its hidden HUD must not consume the menu's mouse or keyboard input.
     let options = native_options_screen_active()
     world_palette_step(options)
-    if (options) { return }
+    if (options) {
+      if (!is_undefined(linux_session_step)) { step_session() }
+      return
+    }
     journey_sample()
     restore_host_world_tab()
     refresh_bank_landing()
@@ -10214,6 +10300,7 @@ multiplayer = {
     multiplayer.was_title = at_title
     mp_native_load_join_step()
     step_session()
+    if (linux_link_notice != "") { return }
     irc_keyboard()
     trade_keyboard()
     if (multiplayer.events_open and !multiplayer.irc_open and !native_question_owns_input() and (keyboard_check_pressed(ord("1")) or keyboard_check_pressed(ord("2"))
@@ -10311,6 +10398,8 @@ multiplayer = {
         multiplayer.scene_world = undefined
       }
     }
+    if (!is_undefined(linux_bank_step)) { linux_bank_step() }
+    if (!is_undefined(linux_day_step)) { linux_day_step() }
     prepare_host_world_tab()
   },
   start_game_before: fun () {
@@ -10353,6 +10442,7 @@ multiplayer = {
     multiplayer.events_category = "All"
   },
   after_save_load: fun () {
+    if (!is_undefined(linux_after_load)) { linux_after_load() }
     variable_global_set("stonks_mp_property_restore_event", 2)
     variable_global_set("stonks_mp_native_world_ready", 1)
     if (multiplayer.session_role == "host" and multiplayer.session_ready) {
@@ -10364,6 +10454,7 @@ multiplayer = {
     tip_restore(undefined)
     variable_global_set("stonks_mp_swap_net", 0)
     variable_global_set("stonks_mp_asset_revision", 0)
+    linux_registration = false
     variable_global_set("stonks_mp_property_restore_event", 3)
     variable_global_set("stonks_mp_shop_receipt", "")
     variable_global_set("stonks_mp_company_closure_watermark", "")
@@ -10379,6 +10470,7 @@ multiplayer = {
     state.tips = multiplayer.tips
     state.swap_net = global.stonks_mp_swap_net
     state.asset_revision = global.stonks_mp_asset_revision
+    if (!is_undefined(linux_save_identity)) { linux_save_identity(state) }
     state.shop_receipt = ""
     if (variable_global_exists("stonks_mp_shop_receipt")) {
       let receipt = variable_global_get("stonks_mp_shop_receipt")
@@ -10488,6 +10580,7 @@ multiplayer = {
     restore_host_world_tab()
     keep_host_clock_at_normal_speed()
     replace_host_information_notices()
+    if (!is_undefined(linux_bank_step)) { linux_bank_step() }
   },
   mp_world_save_result: fun () {
     if (!variable_global_exists("stonks_mp_world_save_result")) { return }
@@ -10637,6 +10730,7 @@ multiplayer = {
     restore_host_world_tab()
   },
   draw_end: fun () {
+    if (linux_registration) { return }
     mail_restore_pointer()
     multiplayer.mail_layout = undefined
     let notice = reload_notice()
@@ -10730,4 +10824,5 @@ if (variable_global_exists("stonks_mp_application_market_owned")
 variable_global_set("stonks_mp_native_company_generations", multiplayer.company_generations)
 variable_global_set("stonks_mp_native_after_save_load_seq", 0)
 variable_global_set("stonks_mp_native_after_save_load_controller", -1)
+-- @NATIVE_LINUX_CLIENT@
 return multiplayer

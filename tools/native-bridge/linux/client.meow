@@ -1,0 +1,1090 @@
+-- Generated into the native Linux mod only. The loader sets the library path.
+linux_lib = "libmultistonks.so"
+linux_api = {
+  servers: external_define(linux_lib, "mp_read_servers", dll_cdecl, ty_string, 1, ty_real),
+  store_servers: external_define(linux_lib, "mp_store_servers", dll_cdecl, ty_real, 1, ty_string),
+  connect: external_define(linux_lib, "mp_join", dll_cdecl, ty_real, 2, ty_string, ty_real),
+  reconnect: external_define(linux_lib, "mp_reconnect", dll_cdecl, ty_real, 2, ty_string, ty_real),
+  stop: external_define(linux_lib, "mp_stop", dll_cdecl, ty_real, 0),
+  poll: external_define(linux_lib, "mp_poll", dll_cdecl, ty_string, 0),
+  data: external_define(linux_lib, "mp_data", dll_cdecl, ty_string, 0),
+  session: external_define(linux_lib, "mp_session", dll_cdecl, ty_string, 0),
+  scope: external_define(linux_lib, "mp_save_scope", dll_cdecl, ty_string, 0),
+  history_begin: external_define(linux_lib, "mp_history_begin", dll_cdecl, ty_real, 1, ty_real),
+  history_take: external_define(linux_lib, "mp_history_take", dll_cdecl, ty_string, 0),
+  stock_day: external_define(linux_lib, "mp_stock_day", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
+  stock_order: external_define(linux_lib, "mp_stock_order", dll_cdecl, ty_real, 6, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real),
+  stock_revision: 0, stock_busy: false, stock_until: 0, stock_note: "", orders: [], order_index: 0, filled: 0,
+  held_panel: undefined, bank_control: noone, hidden_menu: noone,
+  action: external_define(linux_lib, "mp_action", dll_cdecl, ty_string, 2, ty_real, ty_string),
+  joining: false, authorized: false, latest: "", started: 0, opening: false,
+  last_day: -1, last_seq: 0, registered: false, exchange: noone,
+  advancing: false, pending: undefined,
+  requesting_cash: false, grant: undefined,
+  fetching: false, replaying: false, history_days: 0, restore_path: "",
+  save_after_replay: false, recovered_day: 0,
+  retry_at: 0, resume_market: false, resume_stock: false, address: "", port: 0,
+  binding: "", slot: "", restored_generations: undefined, loading: false, wallet: undefined
+}
+mp_save_root = external_call(external_define(linux_lib, "mp_save_root_path", dll_cdecl, ty_string, 0))
+variable_global_set("stonks_mp_native_api_version", 3)
+variable_global_set("stonks_mp_native_available", real(mp_save_root != ""))
+variable_global_set("stonks_mp_client_character_available", 0)
+
+-- Use the same row validation, editor and result handling as Windows.
+variable_global_set("stonks_mp_servers", external_call(linux_api.servers, 0))
+variable_global_set("stonks_mp_preferences_write", "")
+linux_write_preferences = fun (kind, encoded) {
+  let result = -1
+  if (kind == "import") {
+    variable_global_set("stonks_mp_imported_server", external_call(linux_api.servers, 1))
+    result = 1
+  } else if (kind == "servers" and external_call(linux_api.store_servers, encoded) == 1) {
+    variable_global_set("stonks_mp_servers", encoded)
+    result = 1
+  }
+  variable_global_set("stonks_mp_preferences_write", "")
+  variable_global_set("stonks_mp_preferences_result", result)
+}
+
+-- The native title paints over the custom layer on Linux. Leave its
+-- controller alive for the slot picker and restore only what we hid.
+linux_title_visibility = fun (show) {
+  if (show) {
+    let hidden = linux_api.hidden_menu
+    if (instance_exists(hidden)) { variable_instance_set(hidden, "visible", true) }
+    linux_api.hidden_menu = noone
+    return
+  }
+  let menu = title_menu_instance()
+  if (instance_exists(menu) and variable_instance_get(menu, "visible")) {
+    linux_api.hidden_menu = menu
+    variable_instance_set(menu, "visible", false)
+  }
+}
+
+linux_cancel = fun (note) {
+  linux_restore_stop()
+  if (linux_link_notice != "" or (linux_api.registered and linux_api.last_seq > 0)) {
+    linux_link_notice = "Connection lost. Reload required."
+  }
+  linux_api.retry_at = 0
+  linux_api.resume_market = false
+  linux_api.resume_stock = false
+  linux_api.bank_control = noone
+  variable_global_set("stonks_mp_before_day_rollover_available", 0)
+  linux_api.joining = false
+  linux_api.authorized = false
+  linux_api.opening = false
+  linux_registration = false
+  linux_api.registered = false
+  linux_api.last_day = -1
+  linux_api.last_seq = 0
+  linux_api.advancing = false
+  linux_api.pending = undefined
+  linux_api.requesting_cash = false
+  linux_api.grant = undefined
+  linux_api.fetching = false
+  linux_api.replaying = false
+  linux_api.history_days = 0
+  linux_api.save_after_replay = false
+  linux_api.recovered_day = 0
+  linux_api.restore_path = ""
+  linux_api.exchange = noone
+  linux_api.stock_busy = false
+  linux_api.stock_revision = 0
+  linux_api.stock_until = 0
+  linux_api.orders = []
+  linux_api.loading = false
+  linux_api.wallet = undefined
+  linux_api.binding = ""
+  linux_api.slot = ""
+  linux_api.restored_generations = undefined
+  variable_global_set("stonks_mp_native_rejoin_selected", 0)
+  variable_global_set("stonks_mp_native_load_source", "")
+  linux_api.latest = ""
+  variable_global_set("stonks_mp_client_character_available", 0)
+  variable_global_set("stonks_mp_client_character_request", 0)
+  variable_global_set("stonks_mp_native_actor_bootstrap", "")
+  external_call(linux_api.stop)
+  if (multiplayer.native_mode) { reject_session(note) }
+}
+
+linux_slot_valid = fun (slot) {
+  if (!is_string(slot) or string_pos("saveslot_", slot) != 1) { return false }
+  let n = string_delete(slot, 1, 9)
+  return mp_save_decimal(n) and real(n) < 16 and string(real(n)) == n
+}
+
+-- Native startup may replace the loaded balance with the starting grant
+-- between after_save_load and the first interactive controller step.
+linux_after_load = fun () {
+  if (linux_api.loading and linux_api.slot == global.current_save_slot and is_undefined(linux_api.wallet)
+      and journey_number(global.money) and journey_number(global.dolg)) {
+    linux_api.wallet = { cash:global.money, debt:global.dolg }
+  }
+}
+
+linux_civil_date = fun (stamp) {
+  return date_get_year(stamp) * 10000 + date_get_month(stamp) * 100 + date_get_day(stamp)
+}
+
+linux_save_identity = fun (state) {
+  if (!linux_api.registered or linux_api.binding == "" or !is_undefined(linux_api.grant)
+      or !variable_global_exists("current_save_slot")) { return }
+  let slot = global.current_save_slot
+  if (!linux_slot_valid(slot) or (linux_api.slot != "" and linux_api.slot != slot)) { return }
+  state.linux_binding = linux_api.binding
+  state.linux_stock_revision = linux_api.stock_revision
+  -- The native creation autosave still says 1980/01/01 for late joiners.
+  if (linux_api.last_seq == 0 and linux_api.latest != "") {
+    let frame = json_parse(linux_api.latest, undefined, true)
+    state.linux_date = frame.year * 10000 + frame.month * 100 + frame.day
+  } else if (linux_api.last_seq > 0) {
+    state.linux_date = linux_civil_date(global.mydata)
+  }
+  if (linux_api.slot == "") {
+    let locator = mp_save_root + "multistonks-" + linux_api.binding + ".slot"
+    if (file_exists(locator)) { return }
+    let handle = file_text_open_write(locator)
+    if (handle < 0) { return }
+    file_text_write_string(handle, slot)
+    file_text_close(handle)
+    linux_api.slot = slot
+  }
+}
+
+linux_launch_restore = fun () {
+  if (instance_exists(asset_get_index("o_saveslots")) or instance_exists(asset_get_index("o_control"))) { return false }
+  let picker = script_execute(asset_get_index("instance_create"), 0, 0, asset_get_index("o_saveslots"))
+  if (!instance_exists(picker)) { return false }
+  let launch = method(picker, asset_get_index("loadstart"))
+  linux_api.loading = true
+  linux_api.started = get_timer()
+  linux_registration = true
+  variable_global_set("stonks_mp_native_load_source", linux_api.restore_path)
+  variable_global_set("stonks_mp_native_world_ready", 0)
+  launch(linux_api.restore_path, linux_api.slot)
+  return true
+}
+
+-- Older prototype saves only stored the GameMaker date in the local section.
+linux_saved_date = fun (saved, first_auto) {
+  if (variable_struct_exists(saved, "linux_date")) { return saved.linux_date }
+  if (!is_string(saved.native_clock) or string_length(saved.native_clock) > 48) { return undefined }
+  let number = string_trim(string_replace_all(saved.native_clock, chr(34), ""))
+  let stamp = real(number)
+  if (!journey_number(stamp) or stamp < 1 or stamp > 4000000) { return undefined }
+  let date_key = linux_civil_date(stamp)
+  if (first_auto and date_key == 19800101) { return 0 }
+  return date_key
+}
+
+-- Only inspect files named by this slot's native catalog. Never restore a
+-- different pairing or incarnation, even when the slot number is reused.
+linux_inspect_row = fun (row, slot) {
+  if (!is_struct(row) or row.missing or (row.save_type != "auto" and row.save_type != "manual")
+      or !mp_guest_integer(row.ring_idx, 0) or row.ring_idx > 9999) { return undefined }
+  let path = slot + "/" + row.save_type + "_" + string(row.ring_idx)
+  if (row.filepath != path) { return undefined }
+  let saved = mp_read_local_mod_state(path, slot)
+  if (!is_struct(saved) or !variable_struct_exists(saved, "linux_binding")
+      or saved.linux_binding != linux_api.binding or !variable_struct_exists(saved, "short_generations")
+      or !is_array(saved.short_generations) or array_length(saved.short_generations) != 30) { return undefined }
+  let date_key = linux_saved_date(saved, row.save_type == "auto" and row.ring_idx == 0)
+  if (!mp_guest_integer(date_key, 0)) { return undefined }
+  let revision = 0
+  if (variable_struct_exists(saved, "linux_stock_revision")) {
+    if (!mp_guest_integer(saved.linux_stock_revision, 0)) { return undefined }
+    revision = saved.linux_stock_revision
+  }
+  return {path:path, date_key:date_key, revision:revision, generations:saved.short_generations}
+}
+
+-- A host can restart from a checkpoint older than our personal autosave.
+-- Search backwards by catalog sequence, stopping at the first compatible
+-- date. Don't substitute another character on a missing or untrusted row.
+linux_previous_save = fun (db, slot, latest, today) {
+  let rows = script_execute(asset_get_index("savedb_slot_get_all_subsaves"), db, slot)
+  if (!is_array(rows) or array_length(rows) > 4096 or !mp_guest_integer(latest.seq, 1)) { return undefined }
+  let ceiling = latest.seq
+  let attempts = 0
+  while (attempts < 32) {
+    let best = undefined
+    let i = 0
+    while (i < array_length(rows)) {
+      let row = rows[i]
+      if (is_struct(row) and !row.missing and mp_guest_integer(row.seq, 0) and row.seq < ceiling
+          and (row.save_type == "auto" or row.save_type == "manual")) {
+        if (is_undefined(best) or row.seq > best.seq) { best = row }
+        else if (row.seq == best.seq) { return undefined }
+      }
+      i += 1
+    }
+    if (is_undefined(best)) { return undefined }
+    let saved = linux_inspect_row(best, slot)
+    if (is_undefined(saved) or saved.date_key == 0) { return undefined }
+    if (saved.date_key <= today) { return saved }
+    ceiling = best.seq
+    attempts += 1
+  }
+  return undefined
+}
+
+linux_restore = fun () {
+  let locator = mp_save_root + "multistonks-" + linux_api.binding + ".slot"
+  let handle = file_text_open_read(locator)
+  if (handle < 0) { return false }
+  let slot = file_text_read_string(handle)
+  file_text_close(handle)
+  if (!linux_slot_valid(slot)) { return false }
+  let db = script_execute(asset_get_index("savedb_get"))
+  let row = script_execute(asset_get_index("savedb_slot_get_latest_info"), db, slot)
+  let saved = linux_inspect_row(row, slot)
+  if (is_undefined(saved)) { return false }
+  let live = json_parse(linux_api.latest, undefined, true)
+  let today = live.year * 10000 + live.month * 100 + live.day
+  if (saved.date_key > today) {
+    saved = linux_previous_save(db, slot, row, today)
+    if (is_undefined(saved)) { return false }
+    linux_api.recovered_day = saved.date_key
+  }
+  let gap = 0
+  if (saved.date_key != 0) { gap = external_call(linux_api.history_begin, saved.date_key) }
+  if (gap < 0) { return false }
+  linux_api.stock_revision = saved.revision
+  linux_api.restored_generations = saved.generations
+  linux_api.slot = slot
+  linux_api.restore_path = saved.path
+  if (gap == 0) { return linux_launch_restore() }
+  linux_api.fetching = true
+  multiplayer.session_note = "Catching up on " + string(gap) + " days..."
+  return true
+}
+
+linux_open_character = fun () {
+  let menu = title_menu_instance()
+  let start = asset_get_index("start_dem")
+  if (!instance_exists(menu) or start < 0 or variable_instance_get(menu, "endpc") != 0
+      or variable_instance_get(menu, "slot_picker_shown") != 0) { return false }
+  let old = variable_instance_get(menu, "level_diff")
+  if (!is_array(old) or array_length(old) != 14) { return false }
+  -- The native free-mode difficulty presets. Option 11 belongs to this player.
+  let rules = string_split(multiplayer.guest_bootstrap.rules, ",")
+  let difficulty = real(rules[0])
+  let presets = [
+    [0,0,2,3,3,0,0,0,0,0,0,0,0,0],
+    [1,0,1,2,2,0,1,1,1,0,0,0,1,1],
+    [2,0,1,1,1,0,2,1,2,0,1,0,1,1],
+    [3,1,0,0,0,0,3,1,3,0,2,0,2,2]
+  ]
+  let level = presets[difficulty]
+  if (level[1] != real(rules[3]) or level[4] != real(rules[1]) or level[10] != real(rules[4])) {
+    level[0] = 4
+  }
+  level[1] = real(rules[3])
+  level[4] = real(rules[1])
+  level[5] = real(rules[2]) - 6
+  level[10] = real(rules[4])
+  level[11] = old[11]
+  let begin_game = method(menu, start)
+  variable_instance_set(menu, "level_diff", level)
+  variable_instance_set(menu, "gamemodecomp", 0)
+  variable_instance_set(menu, "menunow", 1)
+  begin_game()
+  return true
+}
+
+linux_same_date = fun (moment, frame) {
+  return date_get_year(moment) == frame.year and date_get_month(moment) == frame.month
+      and date_get_day(moment) == frame.day
+}
+
+-- Several shops inherit from the Exchange without owning its order fields.
+linux_exchange = fun () {
+  let kind = asset_get_index("o_birza")
+  let panel = instance_find(kind, 0)
+  if (!instance_exists(panel) or variable_instance_get(panel, "object_index") != kind) { return noone }
+  return panel
+}
+
+-- Keep the instance ID across callbacks. Looking up a deactivated window
+-- by object type won't find it, and the next frame still needs the basket.
+linux_restore_stop = fun () {
+  let saved = linux_api.held_panel
+  if (is_undefined(saved)) { return }
+  linux_api.held_panel = undefined
+  let restored = false
+  let i = array_length(saved.panels) - 1
+  while (i >= 0) {
+    let entry = saved.panels[i]
+    if (entry.hidden) { instance_activate_object(entry.panel) }
+    if (instance_exists(entry.panel)) {
+      if (!script_execute(saved.holds, entry.panel)) { script_execute(saved.acquire, entry.panel) }
+      restored = true
+    }
+    i -= 1
+  }
+  if (restored and saved.was_open == 1 and global.windowopen == 0) { global.windowopen = 1 }
+}
+
+-- Keep pending question instances and their native callbacks intact. Only
+-- release their stop tokens around the ordered day, never simulate an answer.
+linux_hold_window = fun (panels, panel, hidden, holds) {
+  if (!instance_exists(panel) or !script_execute(holds, panel)) { return }
+  let id = variable_instance_get(panel, "id")
+  let i = 0
+  while (i < array_length(panels)) {
+    if (panels[i].panel == id) { return }
+    i += 1
+  }
+  array_push(panels, {panel:id, hidden:hidden})
+}
+
+-- A Bank prompt can clear the facility selection without leaving tab 5.
+-- Preserve the live page only while its question is open on this controller.
+linux_bank_step = fun () {
+  if (!linux_api.authorized or !linux_api.registered or global.vybrano != 5) {
+    linux_api.bank_control = noone
+    return
+  }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control)) { linux_api.bank_control = noone return }
+  let facility = variable_instance_get(control, "vybor_market")
+  if (facility == 3) {
+    linux_api.bank_control = control
+  } else if (facility == 0 and linux_api.bank_control == control and global.windowopen == 1
+      and instance_number(asset_get_index("o_window_q")) > 0) {
+    variable_instance_set(control, "vybor_market", 3)
+  } else {
+    linux_api.bank_control = noone
+  }
+}
+
+-- Exchange and Profile subwindows hold global.stop after the tab gate is lifted.
+-- Let the ordered day run through its final newday cleanup, then restore
+-- the window's input guard with the tab before drawing each frame.
+linux_day_step = fun () {
+  -- Let the panel process the initial input frame. A held key or mouse
+  -- button (including one left down across focus loss) cannot delay a day.
+  if (!linux_api.advancing or !linux_api.authorized
+      or global.stop != 1 or global.stoptime != 0 or global.totalbankrupt != 0
+      or keyboard_check_pressed(vk_anykey) or mouse_check_button_pressed(mb_any)) { return }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control) or variable_instance_get(control, "onlyload") >= 0) { return }
+  let starting = global.mydata == linux_api.last_day and variable_instance_get(control, "timer") >= 100
+  if (!starting and variable_instance_get(control, "newday") == 0) { return }
+  if (!is_undefined(linux_api.held_panel) or (global.windowopen != 0 and global.windowopen != 1)) { return }
+  let holds = asset_get_index("time_stop_holds")
+  let release = asset_get_index("time_stop_release")
+  let acquire = asset_get_index("time_stop_acquire")
+  if (holds < 0 or release < 0 or acquire < 0) { return }
+  let panels = []
+  let kind = asset_get_index("o_window_q")
+  let count = instance_number(kind)
+  if (count > 16) { return }
+  let i = 0
+  while (i < count) {
+    let popup = instance_find(kind, i)
+    if (variable_instance_get(popup, "object_index") != kind) { return }
+    -- Keep the native question visible to the message dispatcher so it
+    -- queues later choices behind the first, including during settlement.
+    linux_hold_window(panels, popup, false, holds)
+    i += 1
+  }
+  linux_hold_window(panels, instance_find(asset_get_index("o_fortune_breakdown"), 0), false, holds)
+  if (global.windowopen == 1 and array_length(panels) == 0) { return }
+  linux_hold_window(panels, instance_find(asset_get_index("o_inventory"), 0), false, holds)
+  linux_hold_window(panels, linux_exchange(), global.vybrano == 3, holds)
+  if (array_length(panels) == 0) { return }
+  let was_open = global.windowopen
+  linux_api.held_panel = {panels:panels, holds:holds, acquire:acquire, was_open:was_open}
+  i = 0
+  while (i < array_length(panels)) {
+    let entry = panels[i]
+    script_execute(release, entry.panel)
+    if (entry.hidden) { instance_deactivate_object(entry.panel) }
+    i += 1
+  }
+  if (was_open == 1 and count == 0) { global.windowopen = 0 }
+}
+
+-- Keep the native basket and controls. The client only changes the wallet
+-- after the host confirms ownership for this exact character and order.
+linux_stock_note = fun (message) {
+  linux_api.stock_note = message
+  linux_api.stock_until = get_timer() + 3200000
+}
+
+linux_draw_stock = fun (ink, paper) {
+  if (multiplayer.events_open or get_timer() >= linux_api.stock_until) { return }
+  let panel = linux_api.exchange
+  if (!instance_exists(panel) or variable_instance_get(panel, "vkladka") != 0) { return }
+  let left = variable_instance_get(panel, "x") + 5
+  let top = variable_instance_get(panel, "y") + 193
+  draw_set_color(paper)
+  draw_rectangle(left, top, left + string_width(linux_api.stock_note) + 6, top + 13, false)
+  draw_set_color(ink)
+  draw_text(left + 3, top, linux_api.stock_note)
+}
+
+linux_stock_fill = fun (fill) {
+  let slot = fill[0]
+  let before = fill[2]
+  let after = fill[3]
+  let net = fill[4]
+  if (fill[5] != linux_api.stock_revision + 1 or slot >= global.numberofcompany
+      or multiplayer.company_generations[slot] != fill[1] or global.company_ac[slot] != before) { return false }
+  let names = ["company_ac","company_ac_average","company_ac_bought_number","company_rashod","company_dohod"]
+  let arrays = []
+  let i = 0
+  while (i < 5) {
+    let values = variable_global_get(names[i])
+    if (!is_array(values) or slot >= array_length(values) or !journey_number(values[slot])) { return false }
+    array_push(arrays, values)
+    i += 1
+  }
+  let average = arrays[1][slot]
+  let delta = after - before
+  let result = [after,average,arrays[2][slot],arrays[3][slot],arrays[4][slot]]
+  if (delta > 0) {
+    result[1] = (before * average + net) / after
+    result[2] += delta
+    result[3] += net
+    variable_global_set("money", global.money - net)
+    variable_global_set("rashod", global.rashod + net)
+  } else {
+    if (after == 0) { result[1] = 0 }
+    result[4] += net
+    variable_global_set("money", global.money + net)
+    variable_global_set("dohod", global.dohod + net)
+    variable_global_set("sobivartist", global.sobivartist - average * delta)
+  }
+  i = 0
+  while (i < 5) {
+    let updated = arrays[i]
+    updated[slot] = result[i]
+    variable_global_set(names[i], updated)
+    i += 1
+  }
+  linux_api.stock_revision = fill[5]
+  let panel = linux_api.exchange
+  if (instance_exists(panel)) {
+    let pending = variable_instance_get(panel, "comp_ac_buy")
+    if (pending[slot] == delta) {
+      pending[slot] = 0
+      variable_instance_set(panel, "comp_ac_buy", pending)
+    }
+    let caches = ["ac_vchera","comp_ac_start"]
+    i = 0
+    while (i < 2) {
+      let cache = variable_instance_get(panel, caches[i])
+      if (is_array(cache) and slot < array_length(cache)) {
+        cache[slot] = after
+        variable_instance_set(panel, caches[i], cache)
+      }
+      i += 1
+    }
+  }
+  return true
+}
+
+linux_next_order = fun () {
+  let orders = linux_api.orders
+  while (linux_api.order_index < array_length(orders)) {
+    let row = orders[linux_api.order_index]
+    linux_api.order_index += 1
+    if (global.insader_zaborona != 1 and external_call(linux_api.stock_order, row.slot,
+        row.generation, row.delta, global.company_ac[row.slot], global.money, global.kommisia) == 1) {
+      linux_api.stock_busy = true
+      return
+    }
+  }
+  linux_api.stock_busy = false
+  let total = array_length(orders)
+  if (total > 1) { linux_stock_note(string(linux_api.filled) + "/" + string(total) + " filled.") }
+  linux_api.orders = []
+}
+
+linux_stock_receive = fun (event_name) {
+  if (event_name == "StockWait") { return true }
+  if (event_name == "StockReady") {
+    linux_api.stock_busy = false
+    linux_api.resume_stock = false
+    return true
+  }
+  if (event_name == "StockFilled" or event_name == "StockReplay") {
+    if (!linux_stock_fill(json_parse(external_call(linux_api.data), undefined, true))) { return false }
+    if (event_name == "StockReplay") { return true }
+    linux_api.filled += 1
+    linux_stock_note("Order filled.")
+  } else if (event_name == "StockFunds") { linux_stock_note("Not enough cash.") }
+  else if (event_name == "StockSoldOut") { linux_stock_note("Not enough shares for sale.") }
+  else if (event_name == "StockChanged") { linux_stock_note("Holdings changed.") }
+  else if (event_name == "StockRejected") { linux_stock_note("Order declined.") }
+  else { return false }
+  linux_next_order()
+  return true
+}
+
+linux_stock_input = fun () {
+  let panel = linux_exchange()
+  if (!instance_exists(panel) or multiplayer.events_open or native_options_screen_active()
+      or variable_instance_get(panel, "vkladka") != 0) { return }
+  let camera = view_get_camera(0)
+  let mx = camera_get_view_x(camera) + device_mouse_x_to_gui(0) * camera_get_view_width(camera) / display_get_gui_width()
+  let my = camera_get_view_y(camera) + device_mouse_y_to_gui(0) * camera_get_view_height(camera) / display_get_gui_height()
+  let right = variable_instance_get(panel, "x") + variable_instance_get(panel, "width_draw")
+  let top = variable_instance_get(panel, "y")
+  let click = mouse_check_button_pressed(mb_left) and mx >= right - 92 and mx <= right - 18 and my >= top + 186 and my <= top + 224
+  let enter = keyboard_check_pressed(vk_enter)
+  if (!click and !enter) { return }
+  if (click) { mouse_clear(mb_left) }
+  if (enter) { keyboard_clear(vk_enter) }
+  if (linux_api.stock_busy or linux_api.advancing or linux_api.replaying or linux_api.last_seq == 0
+      or variable_instance_get(panel, "holyday") == 1 or variable_instance_get(panel, "timeout") > 0) { return }
+  let basket = variable_instance_get(panel, "comp_ac_buy")
+  let orders = []
+  let i = 0
+  while (i < global.numberofcompany) {
+    if (basket[i] != 0 and global.company_liq[i] != 1) {
+      array_push(orders, {slot:i, generation:multiplayer.company_generations[i], delta:basket[i]})
+    }
+    i += 1
+  }
+  if (array_length(orders) == 0) { return }
+  linux_api.filled = 0
+  linux_api.orders = orders
+  linux_api.order_index = 0
+  linux_stock_note("Sending order...")
+  linux_next_order()
+}
+
+linux_apply_market = fun (frame) {
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control) or frame.seq < linux_api.last_seq) { return false }
+  let midnight = date_create_datetime(frame.year, frame.month, frame.day, 0, 0, 0)
+  let moment = midnight + frame.fraction
+  if (!linux_same_date(moment, frame) or midnight < linux_api.last_day) { return false }
+  let count = array_length(frame.companies)
+  let changed_day = midnight != linux_api.last_day
+  -- Reconnecting on the same quote still needs to rebind the stock ledger.
+  if (frame.seq == linux_api.last_seq and (!linux_api.resume_stock or changed_day)) { return false }
+  if (linux_api.last_seq > 0 and changed_day) {
+    -- Let the original controller run the personal day on the prior market.
+    -- Keep this host frame pending until the native routine has finished.
+    if (!linux_same_date(linux_api.last_day + 1, frame)) { return false }
+    -- The creation autosave can finish a native newday during load, while
+    -- the first stock receipt is pending. Consume that completed day only
+    -- if the next validated frame agrees. For a one-day gap that frame
+    -- is the live quote, so replaying has already been cleared.
+    if (linux_api.save_after_replay and !linux_api.advancing and linux_same_date(global.mydata, frame)) {
+      linux_api.advancing = true
+    }
+    if (!linux_api.advancing) {
+      if (variable_instance_get(control, "onlyload") >= 0 or variable_instance_get(control, "startgame2") != 0
+          or variable_instance_get(control, "newday") != 0) { return undefined }
+      if (global.mydata != linux_api.last_day) { return false }
+      multiplayer.mp_before_day_rollover()
+      linux_api.advancing = true
+      variable_instance_set(control, "timer", 100.1)
+      return undefined
+    }
+    -- on_day_end can be absent even after an expense is posted. Never
+    -- trigger a second Step while waiting for that optional callback.
+    if (global.mydata == linux_api.last_day or variable_instance_get(control, "newday") != 0) { return undefined }
+    if (!linux_same_date(global.mydata, frame)) { return false }
+  }
+  let columns = ["company_name","company_number_a","company_stockprice","company_price",
+      "company_liq","company_limit_kil","company_rezerv","company_points","company_char",
+      "stonks_mp_native_company_generations","company_field","company_since"]
+  let capacity = ["company_day_sold","company_day_sold_fca","company_daily_dohod","company_daily_history",
+      "company_limit_kil_perk","company_days_after_yakuza","company_days_without_buy",
+      "company_predupr_bankrupt","company_days_without","company_oldnumber_a","company_oldstockprice",
+      "company_checkdays","company_tyzhden","company_limit","company_control","company_dohod2",
+      "company_field","company_ac","company_short","company_profit","company_hype","company_hype_effect",
+      "company_sovet","company_vsovete","company_pending_shares","company_pending_own","company_profit_effect"]
+  let i = 0
+  while (i < array_length(capacity)) {
+    let local_array = variable_global_get(capacity[i])
+    if (!is_array(local_array) or array_length(local_array) < count) { return false }
+    i += 1
+  }
+  let generations = variable_global_get(columns[9])
+  if (linux_api.last_seq == 0) { generations = linux_api.restored_generations }
+  i = 0
+  while (i < array_length(global.company_ac)) {
+    if (global.company_ac[i] != 0 or (i < array_length(global.company_short) and global.company_short[i] != 0)) {
+      if (!is_array(generations) or i >= count or generations[i] != frame.companies[i][9]) { return false }
+    }
+    i += 1
+  }
+  let next = []
+  i = 0
+  while (i < array_length(columns)) {
+    let old = variable_global_get(columns[i])
+    if (!is_array(old) or array_length(old) > 30 or (i < 6 and array_length(old) < count)) { return false }
+    let values = array_create(max(count, array_length(old)), 0)
+    array_copy(values, 0, old, 0, array_length(old))
+    let slot = 0
+    while (slot < count) {
+      values[slot] = frame.companies[slot][i]
+      slot += 1
+    }
+    array_push(next, values)
+    i += 1
+  }
+  i = 0
+  while (i < array_length(columns)) {
+    variable_global_set(columns[i], next[i])
+    i += 1
+  }
+  multiplayer.company_generations = next[9]
+  variable_global_set("numberofcompany", count)
+  variable_global_set("rynochek", frame.market)
+  variable_global_set("trend", frame.trend)
+  variable_global_set("cpi_rate", frame.cpi)
+  variable_global_set("nalog", frame.tax)
+  variable_global_set("kurs", frame.yen)
+  variable_global_set("nikkei", frame.nikkei)
+  variable_global_set("nikkei_price", frame.average)
+  variable_global_set("nikkei_number", frame.members)
+  variable_global_set("mikkei_level", frame.level)
+  variable_global_set("mikkei_divisor", frame.divisor)
+  if (variable_global_exists("newspaper") and is_struct(global.newspaper)
+      and variable_struct_exists(global.newspaper, "daily") and is_array(global.newspaper.daily)) {
+    let daily = global.newspaper.daily
+    let k = 0
+    while (k < array_length(daily)) {
+      let entry = daily[k]
+      if (is_struct(entry) and variable_struct_exists(entry, "d") and variable_struct_exists(entry, "lvl")) {
+        let age = floor(moment) - floor(entry.d)
+        if (age >= 0 and age < array_length(frame.week) and frame.week[age] > 0) {
+          entry.lvl = frame.week[age]
+        }
+      }
+      k += 1
+    }
+  }
+  variable_global_set("mydata", midnight)
+  -- A closing quote is already at the end of its day. While the stock
+  -- ledger is loading, the runner must not settle that day on its own.
+  -- Only the next ordered frame may trigger the controller's rollover.
+  if (linux_api.replaying) {
+    variable_instance_set(control, "mydatetime", midnight)
+    variable_instance_set(control, "timer", 0)
+  } else {
+    variable_instance_set(control, "mydatetime", moment)
+    variable_instance_set(control, "timer", min(frame.timer, 98))
+  }
+  variable_instance_set(control, "mymonth", frame.month)
+  variable_instance_set(control, "myweekday", frame.weekday)
+  variable_instance_set(control, "myday", frame.day)
+  if (changed_day) { variable_instance_set(control, "weekd_epoch", -1) }
+  let working = global.parttimework_days > 0 and frame.weekday > 0 and frame.weekday <= 3
+  let closed = frame.closed == 1 or working
+  variable_instance_set(control, "holyday", closed)
+  let exchange = linux_exchange()
+  if (instance_exists(exchange)) {
+    variable_instance_set(exchange, "holyday", closed or global.insader_zaborona == 1)
+    if (changed_day and linux_api.exchange == exchange and variable_instance_get(exchange, "timeout") > 0) {
+      variable_instance_set(exchange, "timeout", 0)
+    }
+  }
+  linux_api.exchange = exchange
+  if (frame.closed == 1) {
+    variable_global_set("stonks_mp_guest_stock_ui_closed_reason", "Market closed")
+  } else {
+    variable_global_set("stonks_mp_guest_stock_ui_closed_reason", "")
+  }
+  if (changed_day or linux_api.resume_stock) {
+    -- The runner's midnight can include a fractional second.
+    let pending_stock = external_call(linux_api.stock_day, linux_api.stock_revision, floor(midnight),
+        real(linux_api.last_seq == 0 or linux_api.resume_stock))
+    if (pending_stock < 0) { return false }
+    linux_api.stock_busy = pending_stock == 1
+  }
+  linux_api.last_day = midnight
+  linux_api.last_seq = frame.seq
+  -- Subsequent dates always run mp_before_day_rollover on the old day.
+  variable_global_set("stonks_mp_before_day_rollover_available", 1)
+  linux_api.advancing = false
+  return true
+}
+
+-- Save the result of catch-up through the game's own slot writer. Calling
+-- savegame during newday can record the old wallet with tomorrow's clock.
+linux_finish_replay = fun () {
+  if (!linux_api.authorized or !linux_api.registered or linux_registration or linux_api.loading
+      or linux_api.fetching or linux_api.replaying or linux_api.advancing or linux_api.stock_busy
+      or linux_api.last_seq == 0 or !is_undefined(linux_api.pending)
+      or global.current_save_slot != linux_api.slot or global.mydata != linux_api.last_day
+      or global.totalbankrupt != 0 or global.windowopen != 0 or global.stoptime != 0
+      or native_options_screen_active() or multiplayer.activity_out) { return }
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (!instance_exists(control) or variable_instance_get(control, "onlyload") >= 0
+      or variable_instance_get(control, "startgame2") != 0 or variable_instance_get(control, "newday") != 0
+      or instance_number(asset_get_index("o_window_q")) != 0) { return }
+  if (linux_api.recovered_day > 0) {
+    let day = string(linux_api.recovered_day)
+    linux_api.recovered_day = 0
+    mods_notify("Multiplayer", "The host resumed an earlier save. Your character resumed from "
+        + string_copy(day,1,4) + "/" + string_copy(day,5,2) + "/" + string_copy(day,7,2) + ".",
+        0, 0, asset_get_index("Pusto"), true, -1)
+    return
+  }
+  if (!linux_api.save_after_replay or global.vybrano != 1 or global.savedb_saveid != -1
+      or global.savedb_save_pending or global.savedb_switch_commit_pending) { return }
+  -- An exception may come after the asynchronous write has started.
+  -- Never blindly resubmit it, and leave normal monthly saves alone.
+  linux_api.save_after_replay = false
+  let save = method(control, asset_get_index("savegame"))
+  save(linux_api.slot, "auto", undefined)
+}
+
+linux_player_binding = fun (permit) {
+  let scope = external_call(linux_api.scope)
+  if (!native_hex(scope, 64)) { return "" }
+  return sha1_string_utf8(scope + permit.host + permit.world + permit.player + "-" + string(permit.incarnation))
+}
+
+-- Reconnect only from a settled day. Stock receipts in flight must go
+-- through the existing on-disk recovery path, never re-submit a Deal here.
+linux_retry_link = fun () {
+  if (linux_link_notice != "" or !linux_api.registered or linux_api.last_seq == 0
+      or linux_api.stock_busy or linux_api.advancing or linux_api.replaying
+      or linux_api.fetching or !is_undefined(linux_api.pending)
+      or linux_api.slot != global.current_save_slot or global.mydata != linux_api.last_day) { return false }
+  linux_link_notice = "Reconnecting..."
+  linux_api.authorized = false
+  linux_api.latest = ""
+  linux_api.started = get_timer()
+  linux_api.retry_at = linux_api.started + 750000
+  external_call(linux_api.stop)
+  return true
+}
+
+linux_wait_link = fun () {
+  -- Never roll a disconnected character forward using single-player prices.
+  let control = instance_find(asset_get_index("o_control"), 0)
+  if (instance_exists(control) and !linux_api.advancing) { variable_instance_set(control, "timer", 0) }
+  mouse_clear(mb_left)
+  mouse_clear(mb_right)
+  if (keyboard_check(vk_anykey)) {
+    let key = 1
+    while (key < 256) {
+      if (keyboard_check(key)) { keyboard_clear(key) }
+      key += 1
+    }
+  }
+  if (linux_link_notice != "Reconnecting...") { return true }
+  if (get_timer() - linux_api.started > 30000000) {
+    linux_cancel("Reconnection timed out.")
+    return true
+  }
+  if (linux_api.retry_at == 0) { return false }
+  if (get_timer() >= linux_api.retry_at) {
+    if (external_call(linux_api.reconnect, linux_api.address, linux_api.port) != 1) {
+      linux_cancel("Could not reopen the saved connection.")
+      return true
+    }
+    linux_api.retry_at = 0
+    linux_api.joining = true
+  }
+  return true
+}
+
+linux_session_step = fun () {
+  if (linux_link_notice != "" and linux_wait_link()) { return }
+  -- The Linux build currently joins Windows hosts. The shared menu handles
+  -- field editing and the existing native Multiplayer row handles selection.
+  if (!multiplayer.title_menu and variable_global_exists("stonks_mp_native_mp_focus_pending")
+      and variable_global_get("stonks_mp_native_mp_focus_pending") == 1) {
+    variable_global_set("stonks_mp_native_mp_focus_pending", 0)
+    mp_title_open("join")
+  }
+  if (variable_global_exists("stonks_mp_native_command")) {
+    let command = variable_global_get("stonks_mp_native_command")
+    if (command != "") {
+      variable_global_set("stonks_mp_native_command", "")
+      if (command == "stop") {
+        linux_cancel("Disconnected.")
+      } else if (multiplayer.session_role == "guest" and string_pos("join|", command) == 1) {
+        linux_api.address = multiplayer.native_address
+        linux_api.port = real(multiplayer.server_port)
+        if (external_call(linux_api.connect, linux_api.address, linux_api.port) != 1) {
+          linux_cancel("Check the server address and profile, then retry.")
+          return
+        }
+        linux_api.joining = true
+        linux_api.started = get_timer()
+      } else {
+        linux_cancel("Choose Join to connect to a Windows host.")
+      }
+    }
+  }
+  if (linux_link_notice == "" and linux_api.authorized and linux_api.registered and !linux_registration) { linux_stock_input() }
+  let n = 0
+  -- Character setup can start at the newest quote. Once playing, never
+  -- overwrite a held day with a later one while draining the worker queue.
+  -- On a live reconnect we already have a sequence and a current snapshot,
+  -- but still need to poll for the intervening days before applying it.
+  while (n < 16 and !linux_api.loading and (linux_api.stock_busy or linux_api.fetching
+      or (!linux_api.replaying and (linux_api.last_seq == 0 or linux_api.latest == "")))) {
+    let event_name = external_call(linux_api.poll)
+    if (event_name == "") { break }
+    n += 1
+    if (linux_api.joining or linux_api.authorized) {
+      if ((event_name == "Disconnected" or event_name == "Stopped") and linux_retry_link()) { return }
+      if (event_name == "Connected") {
+        if (external_call(linux_api.action, 1, json_stringify({kind:"actor_bootstrap"})) != "Queued") {
+          linux_cancel("Could not request your character.")
+          return
+        }
+      } else if (string_pos("Stock", event_name) == 1) {
+        let handled = false
+        do { handled = linux_stock_receive(event_name) } catch error { write_probe("Linux stock settlement interrupted") }
+        if (!handled) { linux_cancel("Stock settlement needs recovery. Rejoin with the same save.") return }
+      } else if (event_name == "StartingCash" and linux_api.requesting_cash) {
+        linux_api.requesting_cash = false
+        linux_api.grant = real(external_call(linux_api.data))
+      } else if (event_name == "GrantRejected") {
+        linux_cancel("The host could not confirm starting cash. Your save is preserved.")
+        return
+      } else if (event_name == "HistoryPage" and linux_api.fetching) {
+        -- Wait for a complete, validated closing market.
+      } else if (event_name == "HistoryDay" and linux_api.fetching) {
+        linux_api.history_days += 1
+        multiplayer.session_note = "Catching up... " + string(linux_api.history_days) + " days received."
+      } else if (event_name == "HistoryReady" and linux_api.fetching) {
+        linux_api.fetching = false
+        linux_api.replaying = true
+        linux_api.save_after_replay = true
+        if (linux_api.resume_stock) { return }
+        let launched = false
+        do { launched = linux_launch_restore() } catch error { write_probe("Linux restore interrupted") }
+        if (!launched) { linux_cancel("Could not open the saved character.") return }
+        linux_api.registered = true
+        variable_global_set("stonks_mp_client_character_phase", "waiting_save")
+        mp_guest_native_yield()
+        return
+      } else if (string_pos("History", event_name) == 1) {
+        linux_cancel("Could not recover the missing days. Your save is preserved.")
+        return
+      } else if (event_name == "WorldSnapshot") {
+        linux_api.latest = external_call(linux_api.data)
+        if (linux_api.resume_market) {
+          linux_api.resume_market = false
+          let gap = external_call(linux_api.history_begin, linux_civil_date(linux_api.last_day))
+          if (gap < 0) { linux_cancel("The host resumed a different day.") return }
+          linux_api.resume_stock = true
+          linux_api.history_days = 0
+          linux_api.fetching = gap > 0
+          if (linux_api.fetching) { return }
+        }
+      } else if (event_name == "WaitingForPermit" or event_name == "OldSnapshot") {
+        -- An early frame is superseded by the next authenticated host tick.
+      } else if (event_name == "ActionReceipt" and linux_api.joining) {
+        let session = external_call(linux_api.session)
+        if (!native_hex(session, 32)) {
+          linux_cancel("The host did not confirm this character.")
+          return
+        }
+        if (linux_link_notice != "") {
+          let permit = json_parse(external_call(linux_api.data), undefined, true)
+          if (session != multiplayer.native_session_id or !mp_guest_bootstrap_valid(permit)
+              or permit.phase != "native_client_owned" or linux_player_binding(permit) != linux_api.binding
+              or permit.creationEpoch != multiplayer.guest_bootstrap.creationEpoch
+              or permit.configurationRevision != multiplayer.guest_bootstrap.configurationRevision) {
+            linux_cancel("The host or character changed.")
+            return
+          }
+          linux_api.authorized = true
+          linux_api.joining = false
+          linux_api.resume_market = true
+          return
+        }
+        linux_api.authorized = true
+        linux_api.joining = false
+        multiplayer.native_session_id = session
+        multiplayer.session_ready = true
+        multiplayer.native_session_state = "connected"
+        variable_global_set("stonks_mp_client_character_phase", "idle")
+        variable_global_set("stonks_mp_native_actor_bootstrap", external_call(linux_api.data))
+      } else {
+        linux_cancel("Could not join this world. Your profile is preserved.")
+        return
+      }
+    }
+  }
+  if (linux_api.joining and get_timer() - linux_api.started > 15000000) {
+    linux_cancel("Host timed out. Try joining again.")
+  }
+  if (linux_api.fetching) { return }
+  if (linux_api.requesting_cash) {
+    if (get_timer() - linux_api.started > 15000000) { linux_cancel("Starting cash timed out. Try joining again.") }
+    return
+  }
+  if (linux_api.last_seq > 0 and (!linux_api.advancing or global.mydata != linux_api.last_day)) {
+    let active_control = instance_find(asset_get_index("o_control"), 0)
+    if (instance_exists(active_control) and variable_instance_get(active_control, "timer") > 98) {
+      variable_instance_set(active_control, "timer", 98)
+    }
+  }
+  -- Hold the local end-of-day trigger while the host decides a stock order.
+  -- The world continues, and the worker queues each distinct host date.
+  if (linux_api.stock_busy) { return }
+  -- A stock receipt can arrive on the first archived day. Keep the overlay
+  -- until the last live frame and its settlement have both finished.
+  if (linux_link_notice != "" and linux_api.authorized and !linux_api.resume_market
+      and !linux_api.resume_stock and !linux_api.replaying and !linux_api.advancing
+      and is_undefined(linux_api.pending) and linux_api.latest == "") {
+    linux_link_notice = ""
+  }
+  if (linux_api.save_after_replay or linux_api.recovered_day > 0) {
+    do { linux_finish_replay() } catch error {
+      linux_api.save_after_replay = false
+      linux_api.recovered_day = 0
+      write_probe("Linux catch-up save interrupted")
+    }
+  }
+  if (linux_api.authorized and is_struct(multiplayer.guest_bootstrap) and linux_api.latest != "") {
+    if (linux_api.binding == "") {
+      linux_api.binding = linux_player_binding(multiplayer.guest_bootstrap)
+      if (linux_api.binding == "") { linux_cancel("Could not verify this player profile.") return }
+      if (file_exists(mp_save_root + "multistonks-" + linux_api.binding + ".slot")) {
+        variable_global_set("stonks_mp_native_rejoin_selected", 1)
+      }
+    }
+    variable_global_set("stonks_mp_client_character_available", 1)
+    if (linux_registration and !linux_api.opening and !linux_api.loading and title_screen_active()
+        and !instance_exists(asset_get_index("o_slot_picker")) and !instance_exists(asset_get_index("o_startgame"))
+        and variable_instance_get(title_menu_instance(), "endpc") == 0) {
+      linux_cancel("Character creation cancelled.")
+      return
+    }
+    if (linux_api.opening) {
+      if (instance_exists(asset_get_index("o_slot_picker"))) {
+        linux_api.opening = false
+        variable_global_set("stonks_mp_client_character_phase", "picking_slot")
+      } else if (get_timer() - linux_api.started > 15000000) {
+        linux_api.opening = false
+        linux_registration = false
+        variable_global_set("stonks_mp_client_character_phase", "failed")
+        mp_title_open("character")
+        multiplayer.session_note = "Character setup could not open."
+      }
+      return
+    }
+    if (variable_global_exists("stonks_mp_client_character_request")
+        and variable_global_get("stonks_mp_client_character_request") == 1) {
+      let opened = false
+      let restore = mp_guest_native_rejoin_selected()
+      if (!restore and is_undefined(linux_api.grant)) {
+        -- The host records a durable character grant, so a committed seat
+        -- remains bound to the same credential when the server restarts.
+        let permit = multiplayer.guest_bootstrap
+        let request = json_stringify({kind:"native_cash_grant", configurationRevision:permit.configurationRevision,
+            creationEpoch:permit.creationEpoch, incarnation:permit.incarnation})
+        if (external_call(linux_api.action, 2, request) != "Queued") {
+          linux_cancel("Could not request starting cash.")
+          return
+        }
+        linux_api.requesting_cash = true
+        linux_api.started = get_timer()
+        return
+      }
+      variable_global_set("stonks_mp_client_character_request", 0)
+      do {
+        if (restore) { opened = linux_restore() }
+        else { opened = linux_open_character() }
+      } catch error {
+        write_probe("Linux character transition interrupted")
+      }
+      if (restore) {
+        if (opened) {
+          if (linux_api.fetching) { return }
+          linux_api.registered = true
+          linux_api.started = get_timer()
+          variable_global_set("stonks_mp_client_character_phase", "waiting_save")
+          mp_guest_native_yield()
+        } else {
+          linux_registration = false
+          variable_global_set("stonks_mp_client_character_phase", "failed")
+          multiplayer.session_note = "Could not verify the saved character. Save preserved."
+        }
+        return
+      }
+      if (opened or instance_exists(asset_get_index("o_slot_picker"))
+          or (instance_exists(title_menu_instance()) and variable_instance_get(title_menu_instance(), "endpc") != 0)) {
+        linux_api.opening = true
+        linux_registration = true
+        linux_api.registered = true
+        linux_api.started = get_timer()
+        variable_global_set("stonks_mp_client_character_phase", "opening_native")
+        mp_guest_native_yield()
+      } else {
+        variable_global_set("stonks_mp_client_character_phase", "failed")
+        multiplayer.session_note = "Character setup could not open."
+      }
+    }
+    if (linux_registration and linux_api.registered and !linux_api.loading and !is_undefined(linux_api.grant)
+        and instance_exists(asset_get_index("o_control")) and variable_global_exists("startmode") and global.startmode == 1
+        and variable_global_exists("current_save_slot") and linux_slot_valid(global.current_save_slot)
+        and global.money == multiplayer.guest_bootstrap.startingCash and global.start_money == multiplayer.guest_bootstrap.startingCash) {
+      variable_global_set("money", linux_api.grant)
+      variable_global_set("start_money", linux_api.grant)
+      linux_api.grant = undefined
+    }
+    if (linux_api.loading) {
+      let loaded = instance_find(asset_get_index("o_control"), 0)
+      if (!instance_exists(loaded) or !variable_global_exists("stonks_mp_native_world_ready")
+          or variable_global_get("stonks_mp_native_world_ready") != 1
+          or !variable_instance_exists(loaded, "onlyload") or variable_instance_get(loaded, "onlyload") >= 0) {
+        if (get_timer() - linux_api.started > 30000000) { linux_cancel("Character load timed out.") }
+        return
+      }
+      if (!variable_global_exists("current_save_slot") or global.current_save_slot != linux_api.slot or is_undefined(linux_api.wallet)) {
+        linux_cancel("This save belongs to a different slot.")
+        return
+      }
+      let title = title_menu_instance()
+      if (instance_exists(title)) { instance_destroy(title) }
+      variable_global_set("money", linux_api.wallet.cash)
+      variable_global_set("dolg", linux_api.wallet.debt)
+      linux_api.wallet = undefined
+      linux_registration = false
+      linux_api.loading = false
+      variable_global_set("stonks_mp_client_character_phase", "local_character")
+    }
+    if (linux_api.registered and !linux_registration and variable_global_exists("stonks_mp_native_world_ready")
+        and variable_global_get("stonks_mp_native_world_ready") == 1 and !is_undefined(mods_get_date())) {
+      if (!is_undefined(linux_api.grant)) {
+        linux_cancel("Character creation did not apply starting cash. Check your save before retrying.")
+        return
+      }
+      let applied = false
+      do {
+        if (is_undefined(linux_api.pending)) {
+          let data = linux_api.latest
+          if (linux_api.replaying) {
+            if (linux_api.history_days > 0) {
+              data = external_call(linux_api.history_take)
+              linux_api.history_days -= 1
+            } else { linux_api.replaying = false }
+          }
+          linux_api.pending = json_parse(data, undefined, true)
+        }
+        applied = linux_apply_market(linux_api.pending)
+      } catch error {
+        write_probe("Linux market application interrupted")
+      }
+      if (is_undefined(applied)) { return }
+      linux_api.pending = undefined
+      if (!applied) {
+        linux_cancel("Host data did not match this character.")
+      }
+      if (!linux_api.replaying) { linux_api.latest = "" }
+    }
+  }
+}

@@ -1,8 +1,12 @@
 #include "native-company-charts.hpp"
 #include <algorithm>
 #include <bit>
+#ifdef _WIN32
 #include <wincrypt.h>
 #pragma comment(lib,"crypt32.lib")
+#else
+#include <mbedtls/base64.h>
+#endif
 #include <cmath>
 
 namespace stonks::companycharts {
@@ -32,7 +36,7 @@ struct Reader {std::string_view b;std::size_t p=0;
  unsigned U(){const auto n=N();Need(n<=UINT32_MAX);return static_cast<unsigned>(n);}
  double D(){return std::bit_cast<double>(N());}
 };
-// Windows base64 fits the existing JSON string and frame limits. Legacy
+// Base64 fits the existing JSON string and frame limits. Legacy
 // hexadecimal pages remain byte-for-byte canonical for archived day replay.
 constexpr std::size_t MaxReportsRaw=MaxRaw-16*SeriesCount+65*clientworld::MaxCompanies+5+12*35+2*26;
 // v8 replaces each integral chart day with a four-byte day+1 and
@@ -49,16 +53,29 @@ static_assert(4*((MaxPaperRaw+2)/3+(MaxWorldRaw+2)/3)+Prefix.size()+Middle.size(
 std::string Base64(std::string_view raw){
  Need(raw.size()<=MaxWorldRaw);
  std::string out(4*((raw.size()+2)/3)+1,'\0');
+#ifdef _WIN32
  DWORD size=static_cast<DWORD>(out.size());
  Need(CryptBinaryToStringA(reinterpret_cast<const BYTE*>(raw.data()),static_cast<DWORD>(raw.size()),
       CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,out.data(),&size)!=0);
+#else
+ std::size_t size=0;
+ Need(mbedtls_base64_encode(reinterpret_cast<unsigned char*>(out.data()),out.size(),&size,
+      reinterpret_cast<const unsigned char*>(raw.data()),raw.size())==0);
+#endif
  Need(size+1==out.size());out.resize(size);return out;
 }
 std::string Unbase64(std::string_view text){
  Need(!text.empty()&&text.size()<=4080&&text.size()%4==0);
- std::string out(3060,'\0');DWORD size=3060;
+ std::string out(3060,'\0');
+#ifdef _WIN32
+ DWORD size=static_cast<DWORD>(out.size());
  Need(CryptStringToBinaryA(text.data(),static_cast<DWORD>(text.size()),CRYPT_STRING_BASE64|CRYPT_STRING_STRICT,
       reinterpret_cast<BYTE*>(out.data()),&size,nullptr,nullptr)!=0);
+#else
+ std::size_t size=0;
+ Need(mbedtls_base64_decode(reinterpret_cast<unsigned char*>(out.data()),out.size(),&size,
+      reinterpret_cast<const unsigned char*>(text.data()),text.size())==0);
+#endif
  out.resize(size);return out;
 }
 void AppendChunks(std::string& out,std::string_view raw){

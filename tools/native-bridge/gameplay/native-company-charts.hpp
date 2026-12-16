@@ -264,6 +264,7 @@ private:
     Assembler history_;
     std::optional<Frame> last_;
 };
+#ifdef _WIN32
 std::optional<Frame> Read(YYTK::YYTKInterface&,DWORD engineThread,std::int64_t controller,
     const clientworld::Snapshot&,std::uint64_t pageOrdinal,const char*& stage)noexcept;
 // Sole engine thread, after authenticated shared ApplyHost, outside originals.
@@ -297,4 +298,5 @@ private:
     double previousDay_=-1;
     const char* stage_="idle";bool faulted_=false;DWORD thread_=0;
 };
+#endif
 }

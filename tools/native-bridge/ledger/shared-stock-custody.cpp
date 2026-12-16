@@ -822,11 +822,6 @@ const char* Name(Code c)noexcept{switch(c){
  C(Committed);C(Duplicate);C(Missing);C(Conflict);C(InvalidInput);C(WrongWorld);C(UnknownPlayer);C(Stale);C(Capacity);C(Busy);default:return "StorageFailure";
 #undef C
 }}
-const char* Name(Outcome c)noexcept{switch(c){
-#define C(n) case Outcome::n:return #n
- C(Accepted);C(UnknownPlayer);C(RetiredIncarnation);C(QuoteMissing);C(QuoteMismatch);C(QuoteExpired);C(StalePlayer);C(StaleWorld);C(StaleMarket);C(StaleIssuer);C(IssuerUnavailable);C(InsufficientShares);C(SupplyExceeded);C(Cancelled);default:return "Overflow";
-#undef C
-}}
 #include "shared-property-custody.inc"
 
 }

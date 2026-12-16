@@ -1,5 +1,7 @@
 #pragma once
+#ifdef _WIN32
 #include <YYToolkit/YYTK_Shared.hpp>
+#endif
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -21,7 +23,9 @@ struct Clock {
     unsigned marketClosed=1; // shared exchange schedule; 0=open, 1=closed
     bool operator==(const Clock&)const=default;
 };
+#ifdef _WIN32
 std::optional<Clock> GuestClock(YYTK::YYTKInterface&,const Clock&)noexcept;
+#endif
 struct CharacterCell {
     bool text=false;double number=0;std::string value;
     bool operator==(const CharacterCell&)const=default;
@@ -60,6 +64,7 @@ std::optional<Snapshot> Decode(std::string_view)noexcept;
 bool Validate(const Snapshot&)noexcept;
 const char* Name(Code)noexcept;
 
+#ifdef _WIN32
 // No hooks/engine calls in construction. Sole trusted engine thread only.
 // Root must pass pinned-build guards. Writes compose outside Step/load/save/
 // daily originals. ReadHost also supports the checked regular before-rollover
@@ -116,4 +121,5 @@ private:
     // Observed only after a successful authenticated mirror; never a packet id.
     std::int64_t exchangeDayId_=-1,exchangeDay_=0;
 };
+#endif
 }
