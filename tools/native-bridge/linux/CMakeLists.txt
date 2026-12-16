@@ -14,13 +14,17 @@ set(GEN_FILES OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${MBEDTLS_ROOT}" mbedtls EXCLUDE_FROM_ALL)
 find_package(Threads REQUIRED)
-add_library(multistonks SHARED client.cpp ../transport/worker/session-worker.cpp
+find_library(SDL_AUDIO SDL2 REQUIRED)
+find_library(X_CLIENT X11 REQUIRED)
+find_library(X_RESOURCE XRes REQUIRED)
+add_library(multistonks SHARED client.cpp telephone.cpp ../transport/worker/session-worker.cpp
   ../client-character/native-client-cash-grant.cpp
   ../client-character/client-custody-protocol.cpp
   ../src/native-client-permit.cpp ../gameplay/action-json.cpp
   ../gameplay/native-client-world-codec.cpp ../gameplay/company-charts-data.cpp)
 target_compile_features(multistonks PRIVATE cxx_std_20)
-target_link_libraries(multistonks PRIVATE MbedTLS::mbedtls Threads::Threads)
+target_link_libraries(multistonks PRIVATE MbedTLS::mbedtls Threads::Threads
+  ${SDL_AUDIO} ${X_CLIENT} ${X_RESOURCE})
 set_target_properties(multistonks PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 # Retain the shared grant codec without linking the host-only ledger routines.
 set_source_files_properties(../client-character/native-client-cash-grant.cpp

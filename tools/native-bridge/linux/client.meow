@@ -8,6 +8,7 @@ linux_api = {
   stop: external_define(linux_lib, "mp_stop", dll_cdecl, ty_real, 0),
   poll: external_define(linux_lib, "mp_poll", dll_cdecl, ty_string, 0),
   friends: external_define(linux_lib, "mp_friends", dll_cdecl, ty_real, 1, ty_string),
+  phone: external_define(linux_lib, "mp_phone", dll_cdecl, ty_real, 1, ty_real),
   data: external_define(linux_lib, "mp_data", dll_cdecl, ty_string, 0),
   session: external_define(linux_lib, "mp_session", dll_cdecl, ty_string, 0),
   scope: external_define(linux_lib, "mp_save_scope", dll_cdecl, ty_string, 0),
@@ -1466,6 +1467,10 @@ linux_map_step = fun (on_map) {
   app.map_stamp = stamp
   linux_map_clock = {year:frame.year, month:frame.month, day:frame.day, timer:frame.timer}
   return true
+}
+
+linux_phone = fun (intent) {
+  variable_global_set("stonks_mp_phone_status", external_call(linux_api.phone, intent))
 }
 
 linux_friends_step = fun () {

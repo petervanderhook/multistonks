@@ -4,6 +4,7 @@ native_session_requested = file_exists("native-session-probe.enabled")
 linux_session_step = undefined
 linux_can_retire = undefined
 linux_character_live = undefined
+linux_phone = undefined
 linux_loss = ""
 linux_map_clock = undefined
 linux_title_visibility = undefined
@@ -8390,6 +8391,11 @@ draw_host_events = fun () {
   draw_set_valign(vertical)
 }
 
+phone_intent = fun (intent) {
+  if (!is_undefined(linux_phone)) { linux_phone(intent) }
+  else { variable_global_set("stonks_mp_local_phone", intent) }
+}
+
 -- A new press on the connected panel is required. Holding Answer through
 -- the transition or dragging from another button never starts the mic.
 update_player_audio = fun (held) {
@@ -8397,7 +8403,7 @@ update_player_audio = fun (held) {
   if (is_undefined(notice) or notice.player_call != "connected") { multiplayer.hung_up_id = 0 }
   if (is_undefined(notice) or notice.player_call != "connected" or !host_world_active()
       or notice.call_id == multiplayer.hung_up_id) {
-    if (multiplayer.listening_id != 0) { variable_global_set("stonks_mp_local_phone", 0) }
+    if (multiplayer.listening_id != 0) { phone_intent(0) }
     multiplayer.listening_id = 0
     multiplayer.talking_id = 0
     return
@@ -8410,7 +8416,7 @@ update_player_audio = fun (held) {
   if (multiplayer.talking_id == notice.call_id) { intent = -intent }
   -- Emit one press only. The native device stops on physical release.
   multiplayer.talking_id = 0
-  variable_global_set("stonks_mp_local_phone", intent)
+  phone_intent(intent)
 }
 
 -- Keep the native mousex/mousey helpers off the controls behind Mail.

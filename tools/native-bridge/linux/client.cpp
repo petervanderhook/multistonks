@@ -4,6 +4,7 @@
 #include "identity.hpp"
 #include "replay.hpp"
 #include "exchange.hpp"
+#include "telephone.hpp"
 #include "../gameplay/bar-visit.hpp"
 #include "../gameplay/friend-request.hpp"
 #include "../src/actor-bootstrap-protocol.hpp"
@@ -211,6 +212,7 @@ GM_API double mp_reconnect(const char* address, double port) noexcept {
 
 GM_API double mp_stop() noexcept try {
     auto& c=State();
+    stonks::linuxclient::MutePhone();
     c.worker.Stop();
     c.exchange={};
     c.deferredMarkets.clear();
@@ -231,6 +233,19 @@ GM_API const char* mp_history_take() noexcept try {
 
 static bool Whole(double value,double maximum) {
     return value>=0 && value<=maximum && value==std::floor(value);
+}
+
+GM_API double mp_phone(double intent) noexcept try {
+    auto& c=State();
+    if (!c.permitted || c.failed || !intent || !Whole(std::abs(intent),MaxExactRequestId)) {
+        stonks::linuxclient::MutePhone();
+        return 0;
+    }
+    return stonks::linuxclient::UpdatePhone(c.worker.GuestVoice(),
+        static_cast<stonks::voice::Id>(std::abs(intent)),intent<0);
+} catch (...) {
+    stonks::linuxclient::MutePhone();
+    return 3;
 }
 
 namespace {
