@@ -21,6 +21,7 @@ linux_api = {
   joining: false, authorized: false, latest: "", started: 0, opening: false,
   last_day: -1, last_seq: 0, registered: false, exchange: noone,
   advancing: false, pending: undefined,
+  map_days: [], map_bytes: 0, map_stamp: 0,
   requesting_cash: false, grant: undefined,
   fetching: false, replaying: false, history_days: 0, restore_path: "",
   save_after_replay: false, recovered_day: 0,
@@ -66,6 +67,9 @@ linux_title_visibility = fun (show) {
 
 linux_cancel = fun (note) {
   linux_restore_stop()
+  linux_map_clock = undefined
+  linux_api.map_days = []
+  linux_api.map_bytes = 0
   if (linux_link_notice != "" or (linux_api.registered and linux_api.last_seq > 0)) {
     linux_link_notice = "Connection lost. Reload required."
   }
@@ -609,7 +613,7 @@ linux_stock_input = fun () {
   if (!click and !enter) { return }
   if (click) { mouse_clear(mb_left) }
   if (enter) { keyboard_clear(vk_enter) }
-  if (linux_api.stock_busy or linux_api.advancing or linux_api.replaying or linux_api.last_seq == 0
+  if (linux_api.stock_busy or linux_api.advancing or linux_api.replaying or array_length(linux_api.map_days) > 0 or linux_api.last_seq == 0
       or variable_instance_get(panel, "holyday") == 1 or variable_instance_get(panel, "timeout") > 0) { return }
   let basket = variable_instance_get(panel, "comp_ac_buy")
   let orders = []
@@ -824,6 +828,10 @@ linux_retry_link = fun () {
       or linux_api.fetching or !is_undefined(linux_api.pending)
       or linux_api.slot != global.current_save_slot or global.mydata != linux_api.last_day) { return false }
   linux_link_notice = "Reconnecting..."
+  -- Recovery fetches every missing date from the last settled checkpoint.
+  linux_api.map_days = []
+  linux_api.map_bytes = 0
+  linux_map_clock = undefined
   linux_api.authorized = false
   linux_api.latest = ""
   linux_api.started = get_timer()
@@ -862,6 +870,51 @@ linux_wait_link = fun () {
   return true
 }
 
+-- The native city room advances its timer but does not run newday. Keep
+-- polling the authenticated host there. Only the HUD sees the live clock.
+-- Once back in the main room, feed the regular settlement path one closing
+-- quote per date before consuming newer worker events.
+linux_map_step = fun (on_map) {
+  let app = linux_api
+  if (app.last_seq == 0 or !app.authorized or !app.registered or app.loading
+      or app.replaying or app.resume_stock or app.resume_market or app.advancing
+      or !is_undefined(app.pending) or linux_registration or linux_link_notice != "") { return false }
+  let count = array_length(app.map_days)
+  if (!on_map) {
+    linux_map_clock = undefined
+    if (count > 0 and app.latest == "") {
+      app.latest = app.map_days[0]
+      app.map_bytes -= string_byte_length(app.latest)
+      array_delete(app.map_days, 0, 1)
+    }
+    return false
+  }
+  if (app.latest == "") { return true }
+  let frame = json_parse(app.latest, undefined, true)
+  let stamp = date_create_datetime(frame.year, frame.month, frame.day, 0, 0, 0)
+  let previous = app.last_day
+  if (count > 0) { previous = app.map_stamp }
+  if (stamp < previous or floor(stamp) > floor(previous) + 1) {
+    linux_cancel("City clock lost sync. Rejoin to recover the missing days.")
+    return true
+  }
+  if (count > 0 and stamp == previous) {
+    count -= 1
+    app.map_bytes -= string_byte_length(app.map_days[count])
+    array_delete(app.map_days, count, 1)
+  }
+  app.map_bytes += string_byte_length(app.latest)
+  if (count >= 366 or app.map_bytes > 8388608) {
+    linux_cancel("City history full. Rejoin to catch up.")
+    return true
+  }
+  array_push(app.map_days, app.latest)
+  app.latest = ""
+  app.map_stamp = stamp
+  linux_map_clock = {year:frame.year, month:frame.month, day:frame.day, timer:frame.timer}
+  return true
+}
+
 linux_session_step = fun () {
   if (linux_api.toolbar_key != 0) {
     keyboard_key_release(linux_api.toolbar_key)
@@ -896,13 +949,16 @@ linux_session_step = fun () {
     }
   }
   if (linux_link_notice == "" and linux_api.authorized and linux_api.registered and !linux_registration) { linux_stock_input() }
+  let city = asset_get_index("o_city_control")
+  let on_map = city >= 0 and instance_number(city) > 0
+  let draining = !on_map and array_length(linux_api.map_days) > 0
   let n = 0
   -- Character setup can start at the newest quote. Once playing, never
   -- overwrite a held day with a later one while draining the worker queue.
   -- On a live reconnect we already have a sequence and a current snapshot,
   -- but still need to poll for the intervening days before applying it.
   while (n < 16 and !linux_api.loading and (linux_api.stock_busy or linux_api.fetching
-      or (!linux_api.replaying and (linux_api.last_seq == 0 or linux_api.latest == "")))) {
+      or (!draining and !linux_api.replaying and (linux_api.last_seq == 0 or linux_api.latest == "")))) {
     let event_name = external_call(linux_api.poll)
     if (event_name == "") { break }
     n += 1
@@ -1006,6 +1062,7 @@ linux_session_step = fun () {
   -- Hold the local end-of-day trigger while the host decides a stock order.
   -- The world continues, and the worker queues each distinct host date.
   if (linux_api.stock_busy) { return }
+  if (linux_map_step(on_map)) { return }
   -- A stock receipt can arrive on the first archived day. Keep the overlay
   -- until the last live frame and its settlement have both finished.
   if (linux_link_notice != "" and linux_api.authorized and !linux_api.resume_market

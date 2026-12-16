@@ -2,6 +2,7 @@
 native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
 linux_session_step = undefined
+linux_map_clock = undefined
 linux_title_visibility = undefined
 linux_write_preferences = undefined
 linux_toolbar_step = undefined
@@ -4791,6 +4792,7 @@ activity_camera_update = fun (hud) {
 
 draw_activity_status = fun (x, y, width, layout) {
   let date = mods_get_date()
+  if (!is_undefined(linux_map_clock)) { date = linux_map_clock }
   if (is_undefined(date) or !variable_global_exists("money")) { return }
   let month = "0" + string(date.month)
   let day = "0" + string(date.day)
@@ -4800,11 +4802,12 @@ draw_activity_status = fun (x, y, width, layout) {
   -- replicates the controller's day progress from 0 to 100 at rollover.
   let control = instance_find(asset_get_index("o_control"), 0)
   let minutes = 0
-  if (is_real(date.hour)) { minutes = date.hour * 60 }
-  if (instance_exists(control) and variable_instance_exists(control, "timer")) {
+  if (!is_undefined(linux_map_clock)) {
+    minutes = linux_map_clock.timer * 1440 / 100
+  } else if (instance_exists(control) and variable_instance_exists(control, "timer")) {
     let progress = variable_instance_get(control, "timer")
     if (is_real(progress)) { minutes = progress * 1440 / 100 }
-  }
+  } else if (is_real(date.hour)) { minutes = date.hour * 60 }
   minutes = clamp(floor(minutes), 0, 1439)
   let hour = "0" + string(floor(minutes / 60))
   let minute = "0" + string(minutes % 60)
@@ -5478,6 +5481,7 @@ native_question_owns_input = fun () {
 }
 
 multiplayer_toolbar_visible = fun () {
+  if (!is_undefined(linux_map_clock)) { return false }
   if (instance_number(asset_get_index("o_bar")) > 0) { return false }
   -- The newspaper (tab 31) owns the footer, including its issue and page
   -- controls. Its arrows overlap the Exchange and Profile hit boxes.
@@ -10768,7 +10772,7 @@ multiplayer = {
       let palette = is_callable(pal_swap_set) and is_callable(pal_swap_reset)
           and variable_global_exists("my_pal_sprite") and variable_global_exists("theme")
       do {
-        if (!is_undefined(multiplayer.activity_camera)) { draw_news_ticker(true) }
+        if (!is_undefined(multiplayer.activity_camera) or !is_undefined(linux_map_clock)) { draw_news_ticker(true) }
         else if (!is_undefined(linux_session_step) and multiplayer_toolbar_visible()) { draw_news_ticker(false) }
         if (palette) {
           pal_swap_set(global.my_pal_sprite, global.theme, false)
