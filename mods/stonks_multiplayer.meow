@@ -7608,19 +7608,16 @@ trade_side = fun (row) {
   return "Give  "
 }
 
--- Keep the four inks legible on white paper, including bright yellow.
+-- Dark amber keeps rare titles readable on white paper.
 draw_trade_asset = fun (row, x, top, width, ink) {
   if (!variable_struct_exists(row, "art_rarity") or row.art_rarity < 0 or row.art_rarity > 3) {
     mail_text(x, top + 3, mail_fit(trade_name(row), width))
     return
   }
-  let colors = [make_color_rgb(80, 238, 132), make_color_rgb(202, 146, 255),
-                make_color_rgb(255, 225, 56), make_color_rgb(255, 101, 101)]
-  let title = mail_fit(trade_name(row), width - 6)
-  draw_set_color(make_color_rgb(26, 27, 47))
-  mail_rectangle(x, top, x + string_width(title) + 6, top + 15, false)
+  let colors = [make_color_rgb(0, 114, 51), make_color_rgb(120, 39, 178),
+                make_color_rgb(164, 87, 0), make_color_rgb(190, 22, 42)]
   draw_set_color(colors[row.art_rarity])
-  mail_text(x + 3, top + 3, title)
+  mail_text(x, top + 3, mail_fit(trade_name(row), width))
   draw_set_color(ink)
 }
 
