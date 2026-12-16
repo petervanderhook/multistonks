@@ -453,6 +453,13 @@ linux_day_step = fun () {
     i += 1
   }
   linux_hold_window(panels, instance_find(asset_get_index("o_fortune_breakdown"), 0), false, holds)
+  -- A birthday visit can start inside newday. Sae and her question own
+  -- independent stops. Suspend the bar's extra timer tick for settlement
+  -- and put the same visit back before drawing, without answering for her.
+  let bar = multiplayer.bar_visit
+  if (!is_undefined(bar) and instance_exists(bar) and (global.windowopen == 0 or count > 0)) {
+    linux_hold_window(panels, bar, true, holds)
+  }
   if (global.windowopen == 1 and array_length(panels) == 0) { return }
   linux_hold_window(panels, instance_find(asset_get_index("o_inventory"), 0), false, holds)
   linux_hold_window(panels, linux_exchange(), global.vybrano == 3, holds)
