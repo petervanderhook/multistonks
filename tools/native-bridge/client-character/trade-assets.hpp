@@ -1,4 +1,5 @@
 #pragma once
+#include "../gameplay/art-titles.hpp"
 #include "../ledger/stock-swap.hpp"
 #include <algorithm>
 #include <array>
@@ -40,12 +41,13 @@ inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view ro
         if(f[i].empty())return {};
         if(end!=row.npos)row.remove_prefix(end+1);
     }
+    std::array<double,11> values{};
     auto num=[&](unsigned i,double low,double high,bool integral=false){
         auto token=f[i];
         if(!art)while(token.starts_with(' '))token.remove_prefix(1);
         if(token.empty()||token.size()>30||token.find_first_not_of("0123456789.")!=token.npos
            ||token.front()=='.'||token.back()=='.'||(art&&token.size()>1&&token[0]=='0'&&token[1]!='.'))return false;
-        double n=0;const auto end=token.data()+token.size();
+        auto& n=values[i];const auto end=token.data()+token.size();
         auto [next,ec]=std::from_chars(token.data(),end,n,std::chars_format::fixed);
         return ec==std::errc{}&&next==end&&n>=low&&n<=high&&(!integral||std::floor(n)==n);
     };
@@ -58,7 +60,11 @@ inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view ro
             result.native.insert(pos+f[1].size(),1,'"');result.native.insert(pos,1,'"');
         }
         static constexpr const char* rarity[]{"Common","Uncommon","Rare","Very rare"};
-        result.label=std::string(rarity[f[0].front()-'0'])+" art #"+std::string(f[2].substr(0,f[2].find('.')));
+        const auto tier=static_cast<unsigned>(values[0]);
+        const auto frame=static_cast<unsigned>(values[2]);
+        const auto title=ArtTitle(tier,frame);
+        if(title.empty()) result.label=std::string(rarity[tier])+" art #"+std::to_string(frame);
+        else result.label=std::string(title)+" ("+rarity[tier]+")";
     }else{
         static constexpr std::string_view sprites[]{"sprcarshatchback","sprcarspickup","sprcarsvan2","sprcarnorm3",
             "sprcarnorm2","sprcarnorm1","sprcarlimusin","sprcarsvan1","sprcarscabriolet","sprcarsallsus"};
