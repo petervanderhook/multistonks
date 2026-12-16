@@ -107,7 +107,14 @@ struct NativeClientRejoin::Impl {
  enum class ReleaseStage {None,Quote,AwaitQuote,Execute,AwaitExecute,Recover,AwaitRecover};
  ReleaseStage releaseStage=ReleaseStage::None;std::uint64_t releaseRequest=0,releaseStarted=0,releaseNextAttempt=0;
  void At(const char* label){stage=label;}void State(Phase next){if(phase==next)return;phase=next;if(callbacks.log)callbacks.log(std::string("native_client_rejoin phase=")+Name(next)+" whole_actor_ready=0");}
- void Reject()noexcept{phase=Phase::Failed;reconstruction.failed=true;character.reset();resumedEpoch.reset();if(loaded)loaded->OriginalAborted();try{if(callbacks.log)callbacks.log(std::string("native_client_rejoin rejected stage=")+stage+" whole_actor_ready=0");}catch(...){}}
+ void Reject()noexcept{
+  phase=Phase::Failed;reconstruction.failed=true;character.reset();resumedEpoch.reset();if(loaded)loaded->OriginalAborted();
+  try{
+   if(waitDays&&callbacks.replayStatus)callbacks.replayStatus("Sync failed - reload");
+   waitDays=0;
+   if(callbacks.log)callbacks.log(std::string("native_client_rejoin rejected stage=")+stage+" whole_actor_ready=0");
+  }catch(...){}
+ }
  bool Thread()const{return engine&&thread&&GetCurrentThreadId()==thread;}
  std::optional<clientcharacter::JoinWorld> Joined()const{if(!Thread()||!callbacks.joinedWorld)return {};const auto value=callbacks.joinedWorld();const auto source=session->GetJoinBootstrap();return value&&source&&Same(*value,*source)?value:std::nullopt;}
  std::filesystem::path JournalRoot()const{Need(owner.has_value());const auto root=clientjournal::RootForIncarnation(callbacks.tradeJournalRoot,owner->authority.incarnation);Need(root.has_value());return *root;}
@@ -376,7 +383,7 @@ struct NativeClientRejoin::Impl {
  }
  bool Ready(const RValue& self){return UInt(Global("stonks_mp_native_world_ready"))==1&&UInt(Global("startmode"))==0&&Number(Member(self,"onlyload"))<0;}
  void EmptyPortfolio(){At("loaded_private_portfolio");for(const auto* name:{"company_ac","company_short","company_short_borrowed","company_pending_shares","company_pending_own"}){auto a=Global(name);std::size_t count=0;Need(a.m_Kind==VALUE_ARRAY&&AurieSuccess(engine->GetArraySize(a,count))&&count>=30&&count<=4096);for(std::size_t i=0;i<count;++i){RValue* cell=nullptr;Need(AurieSuccess(engine->GetArrayEntry(a,i,cell))&&cell&&Number(*cell)==0);}}}
- bool calendarWaiting=false;
+ unsigned waitDays=0;
  double savedHostDay=0;
  bool Calendar(const RValue& self,const WorldView& host){At("native_calendar_warmup");const auto global=Global("mydata"),date=Member(self,"mydatetime");const auto a=Number(global),b=Number(date),timer=Number(Member(self,"timer"));Need(timer>=0&&timer<=100);std::array<std::uint64_t,3> parts{};unsigned i=0;for(const auto* getter:{"date_get_year","date_get_month","date_get_day"}){const auto x=UInt(engine->CallBuiltin(getter,{global})),y=UInt(engine->CallBuiltin(getter,{date}));Need(x==y);parts[i++]=x;}Need(parts[0]>=1&&parts[0]<=9999&&parts[1]>=1&&parts[1]<=12&&parts[2]>=1&&parts[2]<=31&&std::floor(a)==std::floor(b));
   const auto hostDate=host.snapshot.clock.nativeDate;Need(std::isfinite(hostDate)&&hostDate>0&&hostDate<=static_cast<double>(custody::Max));
@@ -387,8 +394,19 @@ struct NativeClientRejoin::Impl {
   const auto& c=host.snapshot.clock;
   savedHostDay=clientworld::detail::HostSaveDay(hostDate,clientworld::detail::CivilDay(c.year,c.month,c.day),
       clientworld::detail::CivilDay(static_cast<unsigned>(parts[0]),static_cast<unsigned>(parts[1]),static_cast<unsigned>(parts[2])));
-  if(savedHostDay>std::floor(hostDate)){if(!calendarWaiting&&callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=1 saved_day="+std::to_string(savedHostDay)+" host_day="+std::to_string(std::floor(hostDate)));calendarWaiting=true;return false;}
-  if(calendarWaiting&&callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=0");calendarWaiting=false;return true;
+  if(savedHostDay>std::floor(hostDate)){
+   const auto days=static_cast<unsigned>(savedHostDay-std::floor(hostDate));
+   if(!waitDays&&callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=1 saved_day="+std::to_string(savedHostDay)+" host_day="+std::to_string(std::floor(hostDate)));
+   if(waitDays!=days&&callbacks.replayStatus)callbacks.replayStatus("Host "+std::to_string(days)+(days==1?" day behind":" days behind"));
+   waitDays=days;
+   return false;
+  }
+  if(waitDays){
+   if(callbacks.log)callbacks.log("native_client_rejoin waiting_host_calendar=0");
+   if(callbacks.replayStatus)callbacks.replayStatus({});
+   waitDays=0;
+  }
+  return true;
  }
  void CommitResumedEpoch(){At("checkpoint_commit_epoch");Need(checkpoint&&checkpointStore&&postWarmup&&postWarmup->observed&&postWarmup->code==(ownerNativeSave?clientcheckpointload::Code::OwnerNativeWarmupMatched:clientcheckpointload::Code::PostWarmupMatched)&&owner&&local&&controller&&GenerationMatches()&&InventoryMatches());
   const auto proof=reconciliation->Evidence();Need(proof.code==nativecheckpointreconcile::Code::Matched&&proof.currentStatus&&proof.comparison.code==clientreconcile::Code::Matched);
@@ -573,6 +591,34 @@ bool NativeClientRejoin::Begin(DWORD t,unsigned slot){auto& s=*impl_;try{
  s.At("local_creation_before_registration");
  creation::CreationStore creationJournal(s.callbacks.creationJournalRoot);
  auto savedCreation=creationJournal.LookupSlot("saveslot_"+std::to_string(slot));
+ const bool missing=savedCreation.code==creation::Code::Missing;
+ if(missing){
+  // The profile, authenticated permit, checkpoint and actual native file
+  // must agree. Never replace a conflicting or unreadable journal entry.
+  s.At("missing_creation_checkpoint");
+  const auto root=s.profile->NativeGameRoot();
+  const auto metadata=root.parent_path().parent_path()/"client-checkpoints";
+  Need(s.callbacks.tradedCheckpointResumeEnabled&&std::filesystem::is_regular_file(metadata/"client-checkpoint.sqlite3"));
+  clientcheckpointstore::Store store(metadata,root);
+  const auto& a=j->authority;
+  const auto head=store.LookupResourceHead(a.remoteWorld,a.player,a.incarnation);
+  Need(head.code==clientcheckpointstore::Code::Stored&&head.record);
+  const auto& observation=head.record->observation;
+  const auto& character=observation.frontier.character;
+  s.At("missing_creation_owner");
+  Need(detail::CheckpointOwner(slot,*j,character)&&observation.pendingRow.slot==character.localCreation.context.slotKey);
+  s.At("missing_creation_generation");
+  const auto& filename=observation.pendingRow.relativeMainPath;
+  const auto& main=observation.files.main;
+  Need(filename.ends_with(".save")&&detail::NativeFileGenerationMatches(root,filename.substr(0,filename.size()-5),main.byteCount,main.expectedSha256));
+  Need(store.CheckResumeParent(head.record->receiptId)==clientcheckpointstore::Code::Stored);
+  s.At("missing_creation_reservation");
+  const auto restored=creationJournal.RestoreAssignment(character.localCreation);
+  Need(restored.code==creation::Code::Committed||restored.code==creation::Code::Duplicate);
+  savedCreation=creationJournal.LookupSlot(character.localCreation.context.slotKey);
+  Need(savedCreation.record&&savedCreation.record->worldId==character.localCreation.worldId&&savedCreation.record->context==character.localCreation.context);
+  if(s.callbacks.log)s.callbacks.log("native_client_rejoin missing_assignment_restored=1 native_save_modified=0");
+ }
  Need(savedCreation.code==creation::Code::Committed&&savedCreation.record);
  const auto phase=savedCreation.record->phase;
  s.At(phase==creation::Phase::Cancelled?"cancelled_creation_checkpoint":
@@ -581,7 +627,7 @@ bool NativeClientRejoin::Begin(DWORD t,unsigned slot){auto& s=*impl_;try{
  if(phase!=savedCreation.record->phase&&s.callbacks.log)s.callbacks.log("native_client_rejoin saved_ticket_verified_from_checkpoint=1 journal_modified=0");
  s.At("trade_journal_preflight");
  const auto journal=clientjournal::RootForIncarnation(s.callbacks.tradeJournalRoot,j->authority.incarnation);Need(journal.has_value());
- const bool traded=!detail::NoTradeJournals(*journal);Need(!traded||s.callbacks.tradedCheckpointResumeEnabled);
+ const bool traded=missing||!detail::NoTradeJournals(*journal);Need(!traded||s.callbacks.tradedCheckpointResumeEnabled);
  s.owner=j;s.slot=slot;s.traded=traded;s.registration.reset();s.local.reset();s.character.reset();s.resumedEpoch.reset();s.checkpoint.reset();s.ownerNativeSave.reset();s.checkpointHistory.reset();s.checkpointStore.reset();s.reconciliation.reset();s.loaded.reset();s.postWarmup.reset();s.inventory={};
  s.loadLease=0;s.loadConsumed=false;s.loadOriginalReturned=false;s.loadScriptReturned=false;s.afterSaveLoad=false;s.startupActive=false;s.controller.reset();s.startupId.reset();s.path.clear();
  s.reconstruction={};s.reconstructionSelf=nullptr;s.reconstructionCode=nullptr;s.reconstructionChildCode=nullptr;s.reconstructionAlarmSelf=nullptr;s.reconstructionAlarmCode=nullptr;

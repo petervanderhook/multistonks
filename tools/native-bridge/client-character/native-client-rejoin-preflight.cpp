@@ -17,17 +17,20 @@ bool EligibleTicket(const creation::Record& r,unsigned slot,const clientcharacte
   &&c.slotKey=="saveslot_"+std::to_string(slot)&&c.requestedDifficulty==n.difficulty&&c.cashPreset==n.cashPreset&&c.companyCount==n.companyCount
   &&c.dividendsOption==n.dividendsOption&&c.luckOption==n.luckOption&&c.playerLimit==n.playerLimit&&c.clockRate==0.6&&n.clockRate==0.6;
  }catch(...){return false;}}
-bool CheckpointTicket(const creation::Record& r,unsigned slot,const clientcharacter::JoinWorld& j,
-                      const clientcharacter::LocalCharacter& saved)noexcept{
+bool CheckpointOwner(unsigned slot,const clientcharacter::JoinWorld& j,const clientcharacter::LocalCharacter& saved)noexcept{
  const auto& a=j.authority;const auto& old=saved.affinity;
  // Connection and session can change on rehost. World, owner, lifetime,
  // original assignment and all creation terms must still match exactly.
- return (r.phase==creation::Phase::Cancelled||r.phase==creation::Phase::Failed)&&r.nativeAssigned
-  &&saved.nativeCharacterPresent&&saved.nativeSaveListed&&EligibleTicket(saved.localCreation,slot,j)
-  &&r.worldId==saved.localCreation.worldId&&r.context==saved.localCreation.context
+ return saved.nativeCharacterPresent&&saved.nativeSaveListed&&EligibleTicket(saved.localCreation,slot,j)
   &&old.remoteWorld==a.remoteWorld&&old.remoteHost==a.remoteHost&&old.player==a.player
   &&old.incarnation==a.incarnation&&old.configurationRevision==a.configurationRevision
   &&old.creationEpoch==a.creationEpoch&&old.playerLimit==a.playerLimit;
+}
+bool CheckpointTicket(const creation::Record& r,unsigned slot,const clientcharacter::JoinWorld& j,
+                      const clientcharacter::LocalCharacter& saved)noexcept{
+ return (r.phase==creation::Phase::Cancelled||r.phase==creation::Phase::Failed)&&r.nativeAssigned
+  &&r.worldId==saved.localCreation.worldId&&r.context==saved.localCreation.context
+  &&CheckpointOwner(slot,j,saved);
 }
 bool NoTradeHostProof(const clientcharacter::JoinWorld& j,const clientcustody::Registration& p,const WorldView& v)noexcept{const auto& a=j.authority;
  return Nonzero(a.remoteWorld)&&Nonzero(a.player)&&Nonzero(a.remoteHost)&&a.remoteHost!=a.player&&Nonzero(a.session)&&a.incarnation&&a.incarnation<=custody::Max&&a.configurationRevision&&a.configurationRevision<=custody::Max&&a.creationEpoch&&a.creationEpoch<=custody::Max&&a.connectionGeneration&&a.connectionGeneration<=custody::Max

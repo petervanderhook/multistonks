@@ -23,11 +23,13 @@ public:
     ~NativeStockTime(); // installed state is retained for the process lifetime
     NativeStockTime(const NativeStockTime&)=delete;
     NativeStockTime& operator=(const NativeStockTime&)=delete;
-    // Sole trusted engine thread, outside all originals, with birza CLOSED.
+    // Sole trusted engine thread, outside all originals. If Exchange is
+    // still open, defer before touching any hooks and retry once closed.
     // Caller must already protect this module and YYTK for process lifetime.
     // This is the script-entry installation barrier; never call from
     // a worker or while another thread can invoke engine scripts.
     bool Install(DWORD engineThread);
+    bool WaitingForExchange()const noexcept;
     bool CanShutdown() const noexcept;
     bool Shutdown();
     StockTimeCounts Counts() const noexcept;

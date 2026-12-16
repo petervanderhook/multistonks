@@ -48,6 +48,9 @@ public:
     CreationStore(const CreationStore&)=delete;
     CreationStore& operator=(const CreationStore&)=delete;
     Result Prepare(const Context&);
+    // Reinsert an authenticated checkpoint's original assignment only into
+    // an empty reservation. Never re-run Prepare or allocate another ID.
+    Result RestoreAssignment(const Record&);
     // Read-only numbering hint. Prepare still arbitrates permanent reservations.
     std::optional<std::uint64_t> NextRequestId(const Key& session,const Key& host);
     Result MarkNativeAssigned(const Key& worldId,const Key& session,const Key& host);
@@ -58,6 +61,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    Result Insert(const Context&,const Key* restored);
     Result Transition(const Key&,const Key&,const Key&,Phase);
 };
 const char* CodeName(Code) noexcept;

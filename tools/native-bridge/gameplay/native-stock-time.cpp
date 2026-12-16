@@ -41,6 +41,7 @@ RValue& Refund(CInstance* s,CInstance* o,RValue& r,int n,RValue** a){return Nati
 struct NativeStockTime::Impl {
     YYTKInterface* engine=nullptr;AurieModule* module=nullptr;bool steam=false,attempted=false,enabled=false;
     DWORD thread=0;Scope scope;std::array<Hook,2> hooks{};
+    bool waitingForExchange=false;
     std::atomic<unsigned> calls{0};std::atomic<std::uint64_t> forwarded{0},adds{0},refunds{0},failures{0};
     const char* stage="uninstalled";
     bool Any()const{return hooks[0].installed||hooks[1].installed;}
@@ -69,8 +70,11 @@ NativeStockTime::~NativeStockTime(){if(impl_&&impl_->Any()){
 bool NativeStockTime::Install(DWORD thread){auto& s=*impl_;
     if(s.enabled)return thread==s.thread&&GetCurrentThreadId()==thread;
     if(s.attempted||!thread||thread!=GetCurrentThreadId()||!s.engine||!s.module||!s.scope||s.calls.load())return false;
-    s.attempted=true;s.thread=thread;
-    try{if(!s.Closed())throw 1;void* expected=nullptr;if(!activeState.compare_exchange_strong(expected,&s))throw 1;
+    s.waitingForExchange=false;
+    try{
+        if(!s.Closed()){s.waitingForExchange=true;return false;}
+        s.attempted=true;s.thread=thread;
+        void* expected=nullptr;if(!activeState.compare_exchange_strong(expected,&s))throw 1;
         auto* base=reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));if(!base)throw 1;
         const std::array<unsigned,2> entries=s.steam?std::array<unsigned,2>{0x1b781a0,0x1b787f0}:std::array<unsigned,2>{0x1b78520,0x1b78b70};
         for(unsigned i=0;i<2;++i){auto* p=base+entries[i];MEMORY_BASIC_INFORMATION m{};
@@ -88,7 +92,7 @@ bool NativeStockTime::Install(DWORD thread){auto& s=*impl_;
                 ||trampoline==h.entry||trampoline==reinterpret_cast<void*>(destinations[i]))throw 1;
         }
         s.enabled=true;s.stage="mp_stock_time_installed";return true;
-    }catch(...){s.enabled=false;s.stage=s.Any()?"partial_forward_only_restart_required":"install_rejected";
+    }catch(...){s.attempted=true;s.enabled=false;s.stage=s.Any()?"partial_forward_only_restart_required":"install_rejected";
         if(!s.Any()){void* own=&s;activeState.compare_exchange_strong(own,nullptr);}return false;}
 }
 RValue& NativeStockTime::Dispatch(unsigned which,CInstance* self,CInstance* other,RValue& result,int argc,RValue** args){
@@ -104,6 +108,7 @@ RValue& NativeStockTime::Dispatch(unsigned which,CInstance* self,CInstance* othe
         result=RValue();if(which)++s->refunds;else ++s->adds;return result;
     });
 }
+bool NativeStockTime::WaitingForExchange()const noexcept{return impl_->waitingForExchange;}
 bool NativeStockTime::CanShutdown()const noexcept{return !impl_->Any()&&!impl_->calls.load();}
 bool NativeStockTime::Shutdown(){if(!CanShutdown())return false;impl_->enabled=false;return true;}
 StockTimeCounts NativeStockTime::Counts()const noexcept{return {impl_->forwarded.load(),impl_->adds.load(),impl_->refunds.load(),impl_->failures.load()};}

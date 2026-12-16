@@ -146,20 +146,33 @@ std::optional<std::uint64_t> CreationStore::NextRequestId(const Key& session,con
         return highest+1;
     }catch(...){return {};}
 }
-Result CreationStore::Prepare(const Context& c){
+Result CreationStore::Prepare(const Context& c){return Insert(c,nullptr);}
+Result CreationStore::RestoreAssignment(const Record& r){
+    if(r.phase!=Phase::CharacterSelecting||!r.nativeAssigned||!Nonzero(r.worldId))return {Code::InvalidInput,{}};
+    return Insert(r.context,&r.worldId);
+}
+Result CreationStore::Insert(const Context& c,const Key* restored){
     if(c.mappingRevision!=2||!Valid(c))return {Code::InvalidInput,{}};
     try{
         auto& i=*impl_;Transaction tx(i.api,i.db);
         Statement old(i.api,i.db,"SELECT world,context,phase,native_assigned,session,host,request_id,slot FROM creations WHERE session=?1 AND host=?2 AND request_id=?3");
         old.Blob(1,c.session);old.Blob(2,c.host);old.Integer(3,c.requestId);
-        if(old.Next()){auto record=i.Read(old);return {record.context==c?Code::Duplicate:Code::Conflict,record};}
+        if(old.Next()){
+            auto record=i.Read(old);
+            const bool same=record.context==c&&(!restored||(record.worldId==*restored
+                &&record.nativeAssigned&&record.phase==Phase::CharacterSelecting));
+            return {same?Code::Duplicate:Code::Conflict,record};
+        }
+        if(restored&&i.World(*restored))return {Code::Conflict,{}};
         Statement slot(i.api,i.db,"SELECT world,context,phase,native_assigned,session,host,request_id,slot FROM creations WHERE slot=?1");slot.Blob(1,c.slotKey);
         if(slot.Next())return {Code::Conflict,i.Read(slot)};
         if(Statement::Scalar(i.api,i.db,"SELECT count(*) FROM creations")>=MaxRecords)return {Code::Capacity,{}};
-        Record record{c,RandomWorld(),Phase::Prepared,false};auto bytes=Encode(c);
+        Record record{c,restored?*restored:RandomWorld(),restored?Phase::CharacterSelecting:Phase::Prepared,restored!=nullptr};
+        auto bytes=Encode(c);
         if(bytes.size()>512)return {Code::InvalidInput,{}};
-        Statement write(i.api,i.db,"INSERT INTO creations VALUES(?1,?2,?3,?4,?5,?6,0,0)");
-        write.Blob(1,record.worldId);write.Blob(2,c.session);write.Blob(3,c.host);write.Integer(4,c.requestId);write.Blob(5,c.slotKey);write.Blob(6,bytes);write.Run();
+        Statement write(i.api,i.db,"INSERT INTO creations VALUES(?1,?2,?3,?4,?5,?6,?7,?8)");
+        write.Blob(1,record.worldId);write.Blob(2,c.session);write.Blob(3,c.host);write.Integer(4,c.requestId);write.Blob(5,c.slotKey);write.Blob(6,bytes);
+        write.Integer(7,static_cast<unsigned>(record.phase));write.Integer(8,record.nativeAssigned?1:0);write.Run();
         tx.Commit();return {Code::Committed,record};
     }catch(const DbError& e){return {Failure(e.code),{}};}catch(...){return {Code::StorageFailure,{}};}
 }

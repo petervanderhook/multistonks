@@ -32,6 +32,7 @@ struct Callbacks {
  // Local test rollout switch only; never a peer-controlled recovery permit.
  bool tradedCheckpointResumeEnabled=false;
  std::function<void(const std::string&)> log;
+ std::function<void(const std::string&)> replayStatus;
 };
 namespace detail {
 // Classify a local title hint only. The caller has already authenticated the
@@ -63,6 +64,7 @@ struct Reconstruction {
  bool Ready()const noexcept{return complete&&stepReturned&&alarmReturned&&!failed&&!stepActive&&!childActive&&!alarmActive;}
 };
 bool EligibleTicket(const creation::Record&,unsigned slot,const clientcharacter::JoinWorld&) noexcept;
+bool CheckpointOwner(unsigned slot,const clientcharacter::JoinWorld&,const clientcharacter::LocalCharacter&) noexcept;
 bool CheckpointTicket(const creation::Record&,unsigned slot,const clientcharacter::JoinWorld&,
                       const clientcharacter::LocalCharacter&) noexcept;
 bool RecoverTicket(creation::Record&,unsigned slot,const clientcharacter::JoinWorld&,

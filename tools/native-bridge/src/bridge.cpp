@@ -4990,8 +4990,20 @@ bool TickNativeRejoin(const char* activeNativeEvent,CInstance* actualSelf){
                     // is fenced until Prepare commits. Keep the tag untouched;
                     // the original picker still permits only empty slots.
                     const auto saved=journal.LookupSlot("saveslot_"+std::to_string(slot));
-                    if(saved.code==stonks::creation::Code::Missing)slots&=static_cast<std::uint16_t>(~(1u<<slot));
-                    else if(saved.code!=stonks::creation::Code::Committed)throw 1;
+                    if(saved.code==stonks::creation::Code::Missing){
+                        // A later checkpoint can outlive the creation journal.
+                        // Only an absent checkpoint permits fresh creation.
+                        // Begin verifies the saved assignment before registration.
+                        const auto root=multiplayerProfile->NativeGameRoot();
+                        const auto metadata=root.parent_path().parent_path()/"client-checkpoints";
+                        try{
+                            if(std::filesystem::exists(metadata/"client-checkpoint.sqlite3")){
+                                stonks::clientcheckpointstore::Store store(metadata,root);
+                                if(store.LookupResourceHead(a.remoteWorld,a.player,a.incarnation).code!=stonks::clientcheckpointstore::Code::Missing)continue;
+                            }
+                            slots&=static_cast<std::uint16_t>(~(1u<<slot));
+                        }catch(...){Log("native_client_rejoin checkpoint_probe_failed=1 creation_blocked=1");}
+                    }
                 }
             }
             if(nativeTitleLoadSelection&&!(slots&(1u<<nativeTitleLoadSelection->slot))){
@@ -5149,6 +5161,26 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
     // caching a frame is not applying it or enabling a character/wallet.
     latestAuthenticatedGuestWorld=stonks::clientrejoin::WorldView{context,*frame};
     latestAuthenticatedGuestWorldSource=joined;
+    // Install on the first authenticated frame, while still on the title or
+    // creation screen. A restored character can open Exchange while waiting
+    // for the host's date. At that point installation would be too late.
+    // Dispatch still forwards unchanged until the guest controller is bound.
+    if(!nativeGuestStockTime)return false;
+    if(!nativeGuestStockTimeAttempted){
+        if(!engineThread||GetCurrentThreadId()!=engineThread)return false;
+        nativeGuestStockTimeReady=nativeGuestStockTime->Install(engineThread);
+        if(nativeGuestStockTime->WaitingForExchange()){
+            rejoinDays.Status("Close Exchange to sync");
+            return false;
+        }
+        nativeGuestStockTimeAttempted=true;
+        Log(std::string("native_guest_stock_time ready=")+(nativeGuestStockTimeReady?"1":"0")+" stage="+nativeGuestStockTime->Stage());
+        if(nativeGuestStockTimeReady&&rejoinDays.shown=="Close Exchange to sync")rejoinDays.Status({});
+    }
+    if(!nativeGuestStockTimeReady||nativeGuestStockTime->Counts().scopeFailures){
+        rejoinDays.Status("Sync failed - reload");
+        return false;
+    }
     const auto local=CurrentLocalCharacter();
     if(!local){
         if(charts)pendingCompanyCharts.Observe(context,*charts);
@@ -5158,16 +5190,6 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
     if(affinity.session!=joined.session||affinity.remoteWorld!=joined.permit.world||affinity.player!=joined.player
         ||affinity.incarnation!=joined.permit.incarnation
         ||affinity.connectionGeneration!=joined.connectionGeneration||!nativeClientWorld->BindEngineThread(engineThread))return false;
-    // Install outside native originals, after actual character completion and
-    // before the first mirrored world can enable guest trading. The two native
-    // basket helpers must never advance/refund the host-owned clock on clients.
-    if(!nativeGuestStockTime)return false;
-    if(!nativeGuestStockTimeAttempted){
-        nativeGuestStockTimeAttempted=true;
-        nativeGuestStockTimeReady=nativeGuestStockTime->Install(engineThread);
-        Log(std::string("native_guest_stock_time ready=")+(nativeGuestStockTimeReady?"1":"0")+" stage="+nativeGuestStockTime->Stage());
-    }
-    if(!nativeGuestStockTimeReady||nativeGuestStockTime->Counts().scopeFailures)return false;
     if(!nativeWorldBinding||*nativeWorldBinding!=context||nativeWorldController!=local->controller){
         const auto restored=nativeClientRejoin?nativeClientRejoin->Current():std::nullopt;
         const bool returning=restored&&stonks::clientwallet::SameCharacter(*restored,*local);
@@ -5724,6 +5746,7 @@ AurieStatus InitializeBridge(AurieModule* module) {
                     rejoin.tradeJournalRoot=multiplayerProfile->NativeGameRoot().parent_path().parent_path()/"trade-state";
                     fs::create_directory(rejoin.tradeJournalRoot);
                     rejoin.joinedWorld=JoinedNativeWorld;
+                    rejoin.replayStatus=[](const std::string& message){rejoinDays.Status(message);};
                     rejoin.latestAuthenticatedWorld=[]{return latestAuthenticatedGuestWorld;};
                     rejoin.checkpointWorld=[]()->std::optional<stonks::nativecheckpointreconcile::AuthenticatedWorldSnapshot>{
                         if(!latestAuthenticatedGuestWorld||!latestAuthenticatedGuestWorldSource)return {};
