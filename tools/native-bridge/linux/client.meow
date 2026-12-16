@@ -35,7 +35,8 @@ linux_api = {
   fetching: false, replaying: false, history_days: 0, restore_path: "",
   save_after_replay: false, recovered_day: 0,
   retry_at: 0, resume_market: false, resume_stock: false, address: "", port: 0,
-  binding: "", slot: "", restored_generations: undefined, loading: false, wallet: undefined
+  binding: "", slot: "", restored_generations: undefined, loading: false, wallet: undefined,
+  restored_start: undefined
 }
 mp_save_root = external_call(external_define(linux_lib, "mp_save_root_path", dll_cdecl, ty_string, 0))
 variable_global_set("stonks_mp_native_api_version", 3)
@@ -119,6 +120,7 @@ linux_cancel = fun (note) {
   linux_api.orders = []
   linux_api.loading = false
   linux_api.wallet = undefined
+  linux_api.restored_start = undefined
   linux_api.binding = ""
   linux_api.slot = ""
   linux_api.restored_generations = undefined
@@ -220,7 +222,15 @@ linux_inspect_row = fun (row, slot) {
     if (!mp_guest_integer(saved.linux_stock_revision, 0)) { return undefined }
     revision = saved.linux_stock_revision
   }
-  return {path:path, date_key:date_key, revision:revision, generations:saved.short_generations}
+  -- The native load path can reset start_money to a preset even when the
+  -- wallet loads correctly. Read the baseline from this bound save only.
+  let baseline = undefined
+  let raw = saved.native_start
+  if (is_string(raw) and string_length(raw) > 0 and string_length(raw) <= 16
+      and string_digits(raw) == raw and mp_guest_integer(real(raw), 0)) {
+    baseline = real(raw)
+  }
+  return {path:path, date_key:date_key, revision:revision, generations:saved.short_generations, baseline:baseline}
 }
 
 -- A host can restart from a checkpoint older than our personal autosave.
@@ -280,6 +290,7 @@ linux_restore = fun () {
   if (saved.date_key != 0) { gap = external_call(linux_api.history_begin, saved.date_key) }
   if (gap < 0) { return false }
   linux_api.stock_revision = saved.revision
+  linux_api.restored_start = saved.baseline
   linux_api.restored_generations = saved.generations
   linux_api.slot = slot
   linux_api.restore_path = saved.path
@@ -1208,6 +1219,7 @@ linux_replacement_permit = fun () {
   linux_api.restore_path = ""
   linux_api.recovered_day = 0
   linux_api.restored_generations = undefined
+  linux_api.restored_start = undefined
   linux_api.stock_revision = 0
   linux_api.grant = undefined
   linux_api.retiring = false
@@ -1656,6 +1668,10 @@ linux_session_step = fun () {
       if (instance_exists(title)) { instance_destroy(title) }
       variable_global_set("money", linux_api.wallet.cash)
       variable_global_set("dolg", linux_api.wallet.debt)
+      if (!is_undefined(linux_api.restored_start)) {
+        variable_global_set("start_money", linux_api.restored_start)
+        linux_api.restored_start = undefined
+      }
       linux_api.wallet = undefined
       linux_registration = false
       linux_api.loading = false

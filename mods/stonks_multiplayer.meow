@@ -5218,6 +5218,8 @@ mp_read_local_mod_state = fun (source, slot) {
   let in_mods = false
   let in_local = false
   let saved_clock = undefined
+  let saved_start = undefined
+  let in_global = false
   let payload = undefined
   let index = 0
   while (index < array_length(lines)) {
@@ -5225,6 +5227,11 @@ mp_read_local_mod_state = fun (source, slot) {
     if (string_char_at(line, 1) == "[") {
       in_mods = line == "[mods]"
       in_local = line == "[local]"
+      in_global = line == "[global]"
+    }
+    if (!is_undefined(linux_session_step) and in_global and string_pos("start_money=", line) == 1) {
+      if (!is_undefined(saved_start)) { return undefined }
+      saved_start = string_delete(line, 1, 12)
     }
     if (!is_undefined(linux_session_step) and in_local and string_pos("mydatetime=", line) == 1) {
       if (!is_undefined(saved_clock)) { return undefined }
@@ -5262,7 +5269,10 @@ mp_read_local_mod_state = fun (source, slot) {
     index += 1
   }
   variable_global_set("stonks_mp_property_restore_stage", 9)
-  if (!is_undefined(linux_session_step) and is_struct(restored)) { restored.native_clock = saved_clock }
+  if (!is_undefined(linux_session_step) and is_struct(restored)) {
+    restored.native_clock = saved_clock
+    restored.native_start = saved_start
+  }
   return restored
 }
 
