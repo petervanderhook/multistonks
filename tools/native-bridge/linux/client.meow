@@ -36,7 +36,7 @@ linux_api = {
   requesting_cash: false, grant: undefined,
   fetching: false, replaying: false, history_days: 0, restore_path: "",
   save_after_replay: false, recovered_day: 0,
-  retry_at: 0, retry_until: 0, resume_market: false, resume_stock: false, address: "", port: 0,
+  retry_at: 0, retry_until: 0, days_behind: 32, resume_market: false, resume_stock: false, address: "", port: 0,
   binding: "", slot: "", restored_generations: undefined, loading: false, wallet: undefined,
   restored_start: undefined
 }
@@ -977,7 +977,16 @@ linux_decision_taken = fun () {
 
 linux_apply_market = fun (frame) {
   let control = instance_find(asset_get_index("o_control"), 0)
-  if (!instance_exists(control) or frame.seq < linux_api.last_seq) { return false }
+  if (!instance_exists(control)) { return false }
+  -- After a rollback the archived close can predate the last settled quote.
+  -- Rebind stock custody on that date without overwriting the live character.
+  if (linux_api.resume_stock and linux_api.replaying and linux_api.days_behind <= 31
+      and frame.seq <= linux_api.last_seq and linux_same_date(linux_api.last_day, frame)
+      and array_length(linux_api.orders) == 0) {
+    linux_api.stock_busy = external_call(linux_api.stock_day, linux_api.stock_revision, floor(linux_api.last_day), 1) == 1
+    return linux_api.stock_busy
+  }
+  if (frame.seq < linux_api.last_seq) { return false }
   let midnight = date_create_datetime(frame.year, frame.month, frame.day, 0, 0, 0)
   let moment = midnight + frame.fraction
   if (!linux_same_date(moment, frame) or midnight < linux_api.last_day) { return false }
@@ -1367,6 +1376,7 @@ linux_retry_link = fun () {
   linux_api.latest = ""
   let now = get_timer()
   linux_api.retry_until = now + 180000000
+  linux_api.days_behind = 32
   linux_api.retry_at = now + 750000
   external_call(linux_api.stop)
   return true
@@ -1561,6 +1571,10 @@ linux_session_step = fun () {
       if ((event_name == "Disconnected" or event_name == "Stopped" or event_name == "StockInterrupted")
           and linux_retry_link()) { return }
       if (event_name == "Connected") {
+        -- The transport can spend most of the join timeout retrying a saved
+        -- address. Give the authenticated host a fresh permit window without
+        -- extending the overall reconnect deadline.
+        linux_api.started = get_timer()
         if (external_call(linux_api.action, 1, 0) != "Queued") {
           linux_cancel("Could not request your character.")
           return
@@ -1612,13 +1626,16 @@ linux_session_step = fun () {
       } else if (event_name == "WorldSnapshot") {
         linux_api.latest = external_call(linux_api.data)
         if (linux_api.resume_market) {
-          -- A restored server may be one day behind this settled character.
-          -- Keep the reconnect lock and deadline until its live clock catches up.
+          -- Match the Windows one-month checkpoint window. Only progress
+          -- toward the settled date can extend the remaining reconnect time.
           let quote = json_parse(linux_api.latest, undefined, true)
-          if (array_length(linux_api.orders) == 0
-              and (linux_same_date(linux_api.last_day - 1, quote)
-              or (linux_same_date(linux_api.last_day, quote)
-              and (quote.seq < linux_api.last_seq or quote.timer < linux_api.last_timer)))) {
+          let behind = floor(linux_api.last_day) - floor(date_create_datetime(quote.year, quote.month, quote.day, 0, 0, 0))
+          if (array_length(linux_api.orders) == 0 and behind >= -1 and behind <= 31
+              and (behind > 0 or quote.seq <= linux_api.last_seq or (behind == 0 and quote.timer < linux_api.last_timer))) {
+            if (behind < linux_api.days_behind) {
+              linux_api.days_behind = behind
+              linux_api.retry_until = max(linux_api.retry_until, get_timer() + 30000000)
+            }
             linux_api.latest = ""
             return
           }

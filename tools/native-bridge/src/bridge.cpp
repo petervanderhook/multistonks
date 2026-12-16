@@ -4040,7 +4040,9 @@ struct LiveRecovery {
     stonks::game::JoinBootstrap owner{};
     std::uint64_t deadline=0;
     unsigned settled=0;
-    bool execution=false,checkout=false,reconnected=false,waitingForClock=false;
+    bool execution=false,checkout=false,reconnected=false;
+    static constexpr int MaxRollbackDays=31;
+    int daysBehind=MaxRollbackDays+1;
     std::optional<stonks::custody::Key> saving;
     std::optional<stonks::clientcharacter::LocalCharacter> saveOwner;
     std::uint64_t retryAt=0;
@@ -4199,15 +4201,23 @@ struct LiveRecovery {
         if(owner!=joined||!lastGuestWorldSnapshot){Reload("identity");return false;}
         const auto& prior=*lastGuestWorldSnapshot;
         const auto gap=stonks::clientworld::detail::NativeDayDistance(prior.clock.nativeDate,incoming.clock.nativeDate);
-        // A worker crash can restore yesterday's market while this idle
-        // character has already settled today. During the initial reconnect
-        // the queue coalesces unaccepted frames to the newest host quote.
-        // Never install an older frame or settle the same day a second time.
-        if(gap&&phase==Phase::Joining&&!reconnected&&!execution&&!checkout&&*gap>=-1&&*gap<=0
-            &&(*gap<0||incoming.sequence<=prior.sequence||incoming.clock.timer<prior.clock.timer)){
-            if(!waitingForClock){
-                waitingForClock=true;
-                rejoinDays.Status("Waiting for host clock...");
+        // Monthly checkpoints can leave an idle player up to one save cycle
+        // ahead. Keep their settled snapshot untouched until the rehost catches
+        // up. The initial reconnect queue coalesces unaccepted frames.
+        if(gap&&phase==Phase::Joining&&!reconnected&&!execution&&!checkout
+            &&*gap>=-MaxRollbackDays&&*gap<=1
+            &&(*gap<0||incoming.sequence<=prior.sequence||(*gap==0&&incoming.clock.timer<prior.clock.timer))){
+            // Give each newly reached day time to finish. Repeated packets,
+            // same-day ticks and retries cannot keep extending this wait.
+            // The first tick after midnight can still trail the old sequence.
+            const int remaining=(std::max)(0,-*gap);
+            if(remaining<daysBehind){
+                const bool first=daysBehind>MaxRollbackDays;
+                daysBehind=remaining;
+                deadline=(std::max)(deadline,GetTickCount64()+LocalWorkMs);
+                rejoinDays.Status(daysBehind?"Host "+std::to_string(daysBehind)
+                    +(daysBehind==1?" day behind":" days behind"):"Waiting for host clock...");
+                if(!first)return false;
                 Log("live_reconnect waiting_host_calendar=1 gap="+std::to_string(*gap)
                     +" prior="+std::to_string(prior.sequence)+" host="+std::to_string(incoming.sequence));
             }
