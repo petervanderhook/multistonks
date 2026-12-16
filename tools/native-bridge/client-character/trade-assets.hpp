@@ -12,6 +12,7 @@ struct TradeAsset {
     unsigned slot=0;
     std::uint64_t generation=0;
     std::string wire,native,label;
+    int artRarity=-1;
 };
 
 inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view row,bool native=false){
@@ -61,6 +62,7 @@ inline std::optional<TradeAsset> TradeAssetRow(unsigned slot,std::string_view ro
         }
         static constexpr const char* rarity[]{"Common","Uncommon","Rare","Very rare"};
         const auto tier=static_cast<unsigned>(values[0]);
+        result.artRarity=static_cast<int>(tier);
         const auto frame=static_cast<unsigned>(values[2]);
         const auto title=ArtTitle(tier,frame);
         if(title.empty()) result.label=std::string(rarity[tier])+" art #"+std::to_string(frame);

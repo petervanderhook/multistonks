@@ -7020,13 +7020,18 @@ trade_assets = fun (offer, assets) {
     let item = assets[i]
     if (item[0] > last and item[0] < 128) {
       last = item[0]
+      let tier = -1
+      if (item[0] >= 64 and array_length(item) > 3) { tier = item[3] }
       if (offer.state == "draft") {
-        array_push(offer.terms, { slot: item[0], generation: item[1], amount: 0, label: item[2] })
+        array_push(offer.terms, { slot: item[0], generation: item[1], amount: 0, label: item[2], art_rarity: tier })
       } else {
         let j = 0
         while (j < array_length(offer.terms)) {
           let row = offer.terms[j]
-          if (row.slot == item[0] and row.generation == item[1]) { row.label = item[2] }
+          if (row.slot == item[0] and row.generation == item[1]) {
+            row.label = item[2]
+            row.art_rarity = tier
+          }
           j += 1
         }
       }
@@ -7598,9 +7603,29 @@ trade_name = fun (row) {
   return global.company_name[row.slot]
 }
 
+trade_side = fun (row) {
+  if (row.amount < 0) { return "Get   " }
+  return "Give  "
+}
+
+-- Keep the four inks legible on white paper, including bright yellow.
+draw_trade_asset = fun (row, x, top, width, ink) {
+  if (!variable_struct_exists(row, "art_rarity") or row.art_rarity < 0 or row.art_rarity > 3) {
+    mail_text(x, top + 3, mail_fit(trade_name(row), width))
+    return
+  }
+  let colors = [make_color_rgb(80, 238, 132), make_color_rgb(202, 146, 255),
+                make_color_rgb(255, 225, 56), make_color_rgb(255, 101, 101)]
+  let title = mail_fit(trade_name(row), width - 6)
+  draw_set_color(make_color_rgb(26, 27, 47))
+  mail_rectangle(x, top, x + string_width(title) + 6, top + 15, false)
+  draw_set_color(colors[row.art_rarity])
+  mail_text(x + 3, top + 3, title)
+  draw_set_color(ink)
+}
+
 trade_line = fun (row) {
-  let side = "Give  "
-  if (row.amount < 0) { side = "Get   " }
+  let side = trade_side(row)
   let amount = abs(row.amount)
   if (row.slot < 30) {
     let unit = " shares of "
@@ -7659,7 +7684,14 @@ draw_trade = fun (ox, oy, blue, ink) {
     let top = oy + 84 + i * 19
     draw_set_color(ink)
     if (offer.tab == 4) {
-      mail_text(ox + 20, top + 3, mail_fit(trade_line(row), 466))
+      if (row.slot >= 64) {
+        let prefix = trade_side(row)
+        mail_text(ox + 20, top + 3, prefix)
+        let offset = string_width(prefix)
+        draw_trade_asset(row, ox + 20 + offset, top, 466 - offset, ink)
+      } else {
+        mail_text(ox + 20, top + 3, mail_fit(trade_line(row), 466))
+      }
     } else {
       let side = "-"
       if (row.amount > 0) { side = "Give " + string(row.amount) }
@@ -7677,7 +7709,7 @@ draw_trade = fun (ox, oy, blue, ink) {
         if (offer.field == i) { label += "_" }
         mail_button_face(ox + 123, top, ox + 307, top + 15, label, offer.field == i, blue, ink, 16777215)
       } else {
-        mail_text(ox + 20, top + 3, mail_fit(trade_name(row), 334))
+        draw_trade_asset(row, ox + 20, top, 334, ink)
       }
       if (offer.tab <= 1) {
         mail_button(ox + 315, top, ox + 361, top + 15, "Give", row.amount > 0, blue, ink)
