@@ -707,6 +707,18 @@ struct NativeClientTrades::Impl {
         if(!frame||frame->world!=q.context.world||frame->session!=q.context.session||slot>=frame->companies.size())return false;
         const auto& company=frame->companies[slot];return company.slot==slot&&company.generation==q.generation&&company.liquidation!=1&&!company.name.empty()
             &&gameplay::FreshWorldIssuer(frame->world,slot,company.generation)==q.issuer;}
+    bool UnreservedDraft()const noexcept{
+        // The anchor proves the pre-trade save completed. Register and
+        // quote can leave host metadata, but neither can execute an order.
+        if(!order||!orderAnchor||tradeCheckpoint||receipt||openingSave
+            ||wallet->BlocksNativeTrading()||wallet->RecoveryPending()||!wallet->CanShutdown())return false;
+        switch(phase){
+        case Phase::AwaitRegister:case Phase::AwaitQuote:return !quote;
+        case Phase::Register:case Phase::Quote:return !pendingRequest&&!quote;
+        case Phase::Reserve:return !pendingRequest&&quote.has_value();
+        default:return false;
+        }
+    }
     void Failure(const char* text){
         if(order&&order->offerId)OfferResult(order->offerId,false,text);
         else if(basket&&order)Skip(text);
@@ -900,24 +912,35 @@ std::optional<clientcharacter::LocalCharacter> NativeClientTrades::InterruptedSa
 }
 bool NativeClientTrades::RetainInterruptedExecution()noexcept{try{
     auto& s=*impl_;
+    if(!s.thread||s.thread!=GetCurrentThreadId()||!s.character||s.ClosureBusy()||s.AllocationBusy()
+        ||s.swap.locked||s.swap.request||!s.pendingTransfers.empty())return false;
     if(s.basket){s.Skip("Interrupted. Review remaining orders.");s.basket->next=static_cast<unsigned>(s.basket->rows.size());}
+    if(s.phase==Phase::Idle)return s.basket&&s.WalletQuiet();
+    if(s.UnreservedDraft()){
+        // Drain only our own old-channel reply. Do not feed a late quote
+        // into Reserve. Keep the draft until the same character reconnects.
+        if(s.pendingRequest){
+            auto result=s.session->TakeNativeActionResultFor(s.pendingRequest);
+            if(!result||!Same(s.character->affinity,result->source))return false;
+            s.pendingRequest=0;
+        }
+        return true;
+    }
     // A checkpoint has either a local draft before the first quote, or
     // a completed native transaction awaiting its save. Neither has an
     // outstanding host order. Keep the existing ticket through reconnect.
     if(s.phase==Phase::Checkpoint){
-        return s.thread&&s.thread==GetCurrentThreadId()&&s.character&&!s.quote&&!s.receipt
+        return !s.quote&&!s.receipt
             &&!s.pendingRequest&&!s.orderAnchor&&!s.wallet->BlocksNativeTrading()
-            &&!s.ClosureBusy()&&!s.AllocationBusy()&&!s.allocationFault
             &&s.wallet->CanShutdown();
     }
-    if(!s.thread||s.thread!=GetCurrentThreadId()||!s.character||!s.order||!s.quote||!s.orderAnchor
-        ||!s.wallet->BlocksNativeTrading()||s.wallet->RecoveryPending()||s.ClosureBusy()||s.AllocationBusy())return false;
+    if(!s.order||!s.quote||!s.orderAnchor||!s.wallet->BlocksNativeTrading()||s.wallet->RecoveryPending())return false;
     if(s.phase==Phase::AwaitExecute&&s.pendingRequest){
         // Drain just this request on the old channel. An unknown result
         // leaves escrow intact and schedules the same idempotent quote.
         if(auto r=s.session->TakeNativeActionResultFor(s.pendingRequest))s.Receive(std::move(*r));
     }
-    return (s.phase==Phase::AwaitExecute&&s.pendingRequest)
+    return (s.phase==Phase::Execute&&!s.pendingRequest)||(s.phase==Phase::AwaitExecute&&s.pendingRequest)
         ||s.phase==Phase::RetryExecute||(s.phase==Phase::Resolve&&s.receipt);
 }catch(...){return false;}}
 bool NativeClientTrades::ContinueInterruptedExecution(DWORD t)noexcept{try{
@@ -928,19 +951,17 @@ bool NativeClientTrades::ContinueInterruptedExecution(DWORD t)noexcept{try{
     if(!source||!current||!Same(s.character->affinity,*source)
         ||!clientwallet::SameCharacter(*current,*s.character))return false;
     // Do not process UI, request a new quote, or reserve a second time.
-    if(s.phase==Phase::Checkpoint){
-        s.CheckpointTrade();
-        // The draft has never reached escrow. Do not submit it against a
-        // new market after the displayed price may have changed.
-        if(s.phase==Phase::Register&&s.order){
-            s.Failure("Reconnected. Review the current price and submit your order again.");
-            if(s.callbacks.log)s.callbacks.log("native_client_trade interrupted_draft_cancelled before_escrow=1");
-        }
-    }
-    else {
+    if(s.phase==Phase::Checkpoint)s.CheckpointTrade();
+    if(s.UnreservedDraft()&&!s.pendingRequest){
+        s.Failure("Reconnected. Review the current price and submit your order again.");
+        if(s.callbacks.log)s.callbacks.log("native_client_trade interrupted_draft_cancelled before_escrow=1");
+    }else if(s.phase!=Phase::Checkpoint&&s.phase!=Phase::Idle){
         if(!RetainInterruptedExecution())return false;
         if(!s.pendingRequest&&GetTickCount64()>=s.nextAttempt)s.ExecuteOrResolve();
     }
+    // Normal Tick (including AdvanceBasket) is suspended during catch-up.
+    // Report already filled rows and leave the rest selected for review.
+    if(s.basket&&s.WalletQuiet())s.FinishBasket();
     return s.phase!=Phase::Recovery;
 }catch(...){return false;}}
 void NativeClientTrades::Tick(DWORD thread){try{impl_->Tick(thread);}catch(...){try{if(impl_->wallet->BlocksNativeTrading())impl_->Recovery();else impl_->Failure("The trade could not continue.");}catch(...){}}}
