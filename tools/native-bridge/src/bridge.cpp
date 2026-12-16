@@ -339,6 +339,11 @@ struct NativeClientDay {
     double targetDate=0;std::string diagnostic;
 };
 NativeClientDay nativeClientDay;
+struct BankBalances {
+    std::int64_t controller;
+    double cash,debt,deposit;
+};
+std::optional<BankBalances> bankBalances;
 std::unique_ptr<stonks::clientcharacter::NativeMultiplayerLoadGuard> nativeMultiplayerLoadGuard;
 bool multiplayerLoadGuardAttempted=false,multiplayerLoadGuardReady=false;
 std::optional<stonks::clientcharacter::NativeLoadSelection> nativeTitleLoadSelection;
@@ -1649,6 +1654,7 @@ void ProbeNativeFieldContext(CInstance* observedController) noexcept {try{
 // The old controller is gone. Start the next character with a fresh
 // mirror, including its per-controller write and reconstruction witnesses.
 void ResetDepartedGuest(){
+    bankBalances.reset();
     nativeClientCharacter->Invalidate();if(nativeClientRejoin)nativeClientRejoin->Invalidate();
     nativeRejoinAttempt.reset();nativeTitleLoadSelection.reset();latestAuthenticatedGuestWorld.reset();latestAuthenticatedGuestWorldSource.reset();lastGuestWorldSnapshot.reset();
     nativeClientWorld=std::make_unique<stonks::clientworld::NativeClientWorld>(engine,currentBuild==&builds[0],nativeCalendarObserver.get());
@@ -2916,6 +2922,44 @@ bool ClientRolloverAvailable()noexcept{try{
         &&nativeWorldBinding->connectionGeneration==joined->connectionGeneration
         &&lastGuestWorldSnapshot->world==joined->permit.world&&lastGuestWorldSnapshot->session==joined->session;
 }catch(...){return false;}}
+// The native bank changes the private ledger immediately. Capture a change
+// between frames, excluding daily accruals and scheduled payments performed
+// inside Pump. Keep the last sample for one frame when leaving the bank.
+void ObserveBankBalances(bool afterSettlement)noexcept{try{
+    const auto previous=bankBalances;
+    bankBalances.reset();
+    if(!clientCheckpointStoreEnabled||!nativeWorldBinding||!lastGuestWorldSnapshot
+        ||rejoinDays.Active()||nativeClientDay.faulted||nativeClientDay.active
+        ||nativeClientDay.controller!=nativeWorldController||nativeWorldController<0)return;
+    CInstance* global=nullptr;
+    if(!AurieSuccess(engine->GetGlobalInstance(&global))||!global)return;
+    const auto* tab=NumberRef(global,"vybrano");
+    bool inBank=false;
+    if(tab&&tab->ToDouble()==5){
+        const auto control=RolloverController();
+        if(!control)return;
+        const auto facility=RolloverMember(*control,"vybor_market");
+        inBank=IsFiniteRolloverNumber(facility)&&facility.ToDouble()==3;
+    }
+    if(!inBank&&!previous)return;
+    const auto read=[&](const char* name){
+        const auto* value=NumberRef(global,name);
+        if(!value||!IsFiniteRolloverNumber(*value))throw 1;
+        return value->ToDouble();
+    };
+    const BankBalances now{nativeWorldController,read("money"),read("dolg"),read("deposit")};
+    if(inBank)bankBalances=now;
+    if(afterSettlement||!previous||previous->controller!=now.controller
+        ||(now.cash==previous->cash&&now.debt==previous->debt&&now.deposit==previous->deposit))return;
+    const auto local=CurrentLocalCharacter();
+    if(!local||local->controller!=now.controller||pendingOpeningSave)return;
+    // Share the market-ready save queue with opening, monthly and catch-up
+    // saves. The normal checkpoint gate waits for trades and properties.
+    pendingOpeningSave=*local;
+    openingHistoryReady=false;
+    facilitiesSaveDeadline=0;
+    Log("client_checkpoint bank_change_queued=1");
+}catch(...){bankBalances.reset();}}
 // The native registration save is required to create the character, but
 // it contains the local seed market. Issue one normal, witnessed autosave
 // after the shared market and this character's wallet are both installed.
@@ -4524,10 +4568,13 @@ void OnCodeDispatch(EngineCodeEvent& event) {
                 if (!nativeSession->InitializeFreshActors(freshCapture->ObservedRecords()))
                     Log("Native fresh seed storage rejected; player spending remains disabled");
             }
+            ObserveBankBalances(false);
+            const auto settledBeforePump=nativeClientDay.completed;
             {
                 stonks::timing::Scope timing(transitionTiming,stonks::timing::Category::SessionPump);
                 nativeSession->Pump();
             }
+            if(nativeClientDay.completed!=settledBeforePump)ObserveBankBalances(true);
             if(liveRecovery.Tick()){
                 if(!event.CalledOriginal())event.Override(true);
                 return;
@@ -5230,6 +5277,7 @@ bool ConsumeNativeWorld(const stonks::game::JoinBootstrap& joined,std::string_vi
         openingHistoryReady=false;
         nativeCompanyChartDiagnostic.clear();
         nativeWorldBinding=context;nativeWorldController=local->controller;guestWorldReported=false;guestWorldDiagnostic.clear();
+        bankBalances.reset();
         lastGuestWorldSnapshot.reset();
         if(nativeClientDay.enabled){
             nativeClientDay.faulted=false;nativeClientDay.attempted=false;nativeClientDay.returned=false;
