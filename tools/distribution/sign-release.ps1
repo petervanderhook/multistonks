@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Archive)
 $ErrorActionPreference='Stop'
 $zip=(Resolve-Path -LiteralPath $Archive).Path
-if([IO.Path]::GetFileName($zip) -cnotmatch '^MultiStonks-[1-9][0-9]*\.zip$'){throw 'Unexpected installer name'}
+if([IO.Path]::GetFileName($zip) -cnotmatch '^MultiStonks-(?:[1-9][0-9]*|Linux-[1-9][0-9]{0,5}(?:\.[1-9][0-9]{0,5})?)\.zip$'){throw 'Unexpected installer name'}
 $p=[Security.Cryptography.CspParameters]::new(24)
 $p.KeyContainerName='MultiStonks release signing v1'
 $p.Flags=[Security.Cryptography.CspProviderFlags]::UseExistingKey

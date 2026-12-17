@@ -22,7 +22,11 @@ The launcher uses `~/.multistonks-native/default` for multiplayer saves and priv
 
 ## Update on Linux
 
-Close the game, extract the new native Linux ZIP into a fresh folder and launch it with the same profile. Your saves stay in `~/.multistonks-native`. If you set Steam launch options, point them to the new script.
+Starting with Linux 228.1, the launcher installs signed native Linux updates automatically. If GitHub is unavailable, it starts the installed version. To check without starting the game, run `bash MultiStonks.sh --check-updates`.
+
+If you have Linux 228, [download 228.1](https://github.com/petervanderhook/multistonks/releases/download/linux-228.1/MultiStonks-Linux-228.1.zip) once and extract it into the same folder. Keep using the same profile. Saves stay in `~/.multistonks-native`.
+
+Updates require Python 3 and `python3-cryptography`. Both come with Linux Mint 22.3 Xfce.
 
 ## Build
 
@@ -34,4 +38,4 @@ cmake --build build/linux --parallel
 cmake --install build/linux --prefix build/MultiStonks
 ```
 
-Keep the three files in `build/MultiStonks` together.
+Keep the files in `build/MultiStonks` together.

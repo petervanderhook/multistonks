@@ -13,13 +13,51 @@ fail() {
 
 script=$(realpath -e -- "$0")
 package=$(dirname -- "$script")
-[[ -f "$package/libmultistonks.so" && -f "$package/stonks_multiplayer.meow" ]] ||
-    fail "Extract all three native Linux files into the same folder."
+version=228.1
 [[ $package != *:* ]] || fail "Choose a MultiStonks folder without a colon."
 if (( $# == 0 )); then
     printf 'Steam Launch Options:\nbash %q %%command%%\n' "$script"
     exit 0
 fi
+
+# Keep the original Steam launch path stable. A complete, verified release
+# becomes visible in one rename. An interrupted download is never selected.
+select_release() {
+    selected=$package
+    current=$version
+    local cache="$package/.multistonks-updates" candidate
+    [[ -d $cache && ! -L $cache && -O $cache && $(stat -c %a -- "$cache") == 700 ]] || return 0
+    while read -r candidate; do
+        [[ $candidate =~ ^[1-9][0-9]{0,5}(\.[1-9][0-9]{0,5})?$ ]] || continue
+        [[ $candidate != "$version" ]] || break
+        [[ -d $cache/$candidate && ! -L $cache/$candidate &&
+           -f $cache/$candidate/MultiStonks.sh && -f $cache/$candidate/update.py &&
+           -f $cache/$candidate/libmultistonks.so && -f $cache/$candidate/stonks_multiplayer.meow ]] || continue
+        selected="$cache/$candidate"
+        current=$candidate
+        break
+    done < <(printf '%s\n' "$version" "$cache"/[0-9]* | sed 's|.*/||' | LC_ALL=C sort -Vr)
+}
+
+if [[ $1 == --updated ]]; then
+    shift
+elif [[ $1 != --native-game ]]; then
+    select_release
+    updater=(env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/python3 -I "$selected/update.py" "$package" "$current")
+    if [[ $1 == --check-updates ]]; then
+        exec "${updater[@]}" "$1"
+    fi
+    if timeout -k 1 10 "${updater[@]}" --auto; then
+        select_release
+    else
+        printf 'MultiStonks: Using installed Linux build %s.\n' "$current" >&2
+    fi
+    if [[ $selected != "$package" ]]; then
+        exec bash "$selected/MultiStonks.sh" --updated "$@"
+    fi
+fi
+[[ -f "$package/libmultistonks.so" && -f "$package/stonks_multiplayer.meow" ]] ||
+    fail "Extract the native Linux ZIP into one folder."
 
 # Steam may wrap the binary in a container. Change HOME and the library
 # search path only for the game itself, after Steam has set up its runtime.
