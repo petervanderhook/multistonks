@@ -1,6 +1,6 @@
 # Native Linux client for Steam
 
-Use the native Steam client for STONKS-9800 Linux build 27190177 to join a Windows host running the same MultiStonks build. Hosting requires Windows. Short sales, corporate actions, chart history and recovery are still in development.
+Use the native Steam client for STONKS-9800 Linux build 27190177 to join a Windows host running the same MultiStonks build. Hosting requires Windows. Short sales, chart history and some corporate actions are still in development.
 
 ## Play on Mint
 
@@ -26,7 +26,7 @@ To permanently delete a profile and its local files, close the game and run `bas
 
 Starting with Linux 228.1, the launcher installs signed native Linux updates automatically. If GitHub is unavailable, it starts the installed version. To check without starting the game, run `bash MultiStonks.sh --check-updates`.
 
-If you have Linux 228, [download 228.1](https://github.com/petervanderhook/multistonks/releases/download/linux-228.1/MultiStonks-Linux-228.1.zip) once and extract it into the same folder. Keep using the same profile. Saves stay in `~/.multistonks-native`.
+If you have Linux 228, [download 228.2](https://github.com/petervanderhook/multistonks/releases/download/linux-228.2/MultiStonks-Linux-228.2.zip) once and extract it into the same folder. Keep using the same profile. Saves stay in `~/.multistonks-native`.
 
 Updates require Python 3 and `python3-cryptography`. Both come with Linux Mint 22.3 Xfce.
 
