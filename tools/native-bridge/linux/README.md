@@ -20,6 +20,8 @@ Rejoin with the same profile to resume your character. If the save fails verific
 
 The launcher uses `~/.multistonks-native/default` for multiplayer saves and private credentials. To use a different profile, run `MULTISTONKS_PROFILE=Alex bash MultiStonks.sh --launch`. Use separate profiles for different worlds at the same address. Launch normally from Steam for singleplayer.
 
+To permanently delete a profile and its local files, close the game and run `bash MultiStonks.sh --delete-profile Alex`. Replace `Alex` with the profile name (`default` if you never set one) and type it again to confirm.
+
 ## Update on Linux
 
 Starting with Linux 228.1, the launcher installs signed native Linux updates automatically. If GitHub is unavailable, it starts the installed version. To check without starting the game, run `bash MultiStonks.sh --check-updates`.

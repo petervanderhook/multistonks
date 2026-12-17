@@ -1,4 +1,4 @@
--- Multiplayer development mod for Steam 0.11.0.5 and GOG 0.11.0.5.
+-- MultiStonks for Steam 0.11.0.5 and GOG 0.11.0.5.
 native_probe_logging = file_exists("native-clock-probe.enabled")
 native_session_requested = file_exists("native-session-probe.enabled")
 linux_session_step = undefined
@@ -1925,10 +1925,10 @@ title_menu_top = fun () {
 
 install_title_probe = fun () {
   write_probe("title layer starting")
-  let title_layer = layer_get_id("STONKS Multiplayer Prototype")
+  let title_layer = layer_get_id("MultiStonks")
   write_probe("title layer lookup " + string(title_layer))
   if (title_layer == -1) {
-    title_layer = layer_create(-5000, "STONKS Multiplayer Prototype")
+    title_layer = layer_create(-5000, "MultiStonks")
   }
   write_probe("title layer id " + string(title_layer))
   if (native_session_requested == 1) {
@@ -5271,7 +5271,7 @@ mp_read_local_mod_state = fun (source, slot) {
     let entry = entries[index]
     if (is_struct(entry) and variable_struct_exists(entry, "name")
         and variable_struct_exists(entry, "path") and variable_struct_exists(entry, "state")
-        and entry.name == "STONKS Multiplayer Prototype" and is_string(entry.path)
+        and (entry.name == "MultiStonks" or entry.name == "STONKS Multiplayer Prototype") and is_string(entry.path)
         and string_byte_length(entry.path) <= 1024
         and filename_name(entry.path) == "stonks_multiplayer.meow") {
       if (!is_undefined(restored)) { return undefined }
@@ -8817,7 +8817,7 @@ reload_development_mod = fun () {
   }
   close_session("Session closed for reload.")
   close_loopback_probe()
-  let title_layer = layer_get_id("STONKS Multiplayer Prototype")
+  let title_layer = layer_get_id("MultiStonks")
   if (title_layer != -1) {
     layer_script_end(title_layer, -1)
     layer_destroy(title_layer)
@@ -10326,8 +10326,8 @@ start_loopback_probe = fun () {
 }
 
 multiplayer = {
-  name: "STONKS Multiplayer Prototype",
-  description: "Private localhost multiplayer market prototype.",
+  name: "MultiStonks",
+  description: "Open-source multiplayer for STONKS-9800. Trade and invest with friends in a shared market.",
   saw_title_input: false,
   saw_title_draw: false,
   saw_title_layer: false,
@@ -10542,7 +10542,7 @@ multiplayer = {
       variable_global_set("stonks_mp_native_rejoin_selected", 0)
       close_session(note)
     }
-    if (at_title and (!multiplayer.was_title or layer_get_id("STONKS Multiplayer Prototype") == -1)) {
+    if (at_title and (!multiplayer.was_title or layer_get_id("MultiStonks") == -1)) {
       install_title_probe()
     }
     multiplayer.was_title = at_title

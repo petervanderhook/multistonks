@@ -80,7 +80,6 @@ public static partial class App {
   }
  }
 
- static string ProfilePath(string root,WorldSave world) {return Path.Combine(root,"p","c-"+world.id);}
  static string ExportSave(string root,string id,string destination) {
   var state=State(root);
   var world=state.worlds.Single(w=>w.id==id);

@@ -47,14 +47,40 @@ elif [[ $1 != --native-game ]]; then
     if [[ $1 == --check-updates ]]; then
         exec "${updater[@]}" "$1"
     fi
-    if timeout -k 1 10 "${updater[@]}" --auto; then
-        select_release
-    else
-        printf 'MultiStonks: Using installed Linux build %s.\n' "$current" >&2
+    if [[ $1 != --delete-profile ]]; then
+        if timeout -k 1 10 "${updater[@]}" --auto; then
+            select_release
+        else
+            printf 'MultiStonks: Using installed Linux build %s.\n' "$current" >&2
+        fi
     fi
     if [[ $selected != "$package" ]]; then
         exec bash "$selected/MultiStonks.sh" --updated "$@"
     fi
+fi
+
+valid_profile() { [[ $1 =~ ^[a-zA-Z0-9_-]{1,64}$ ]]; }
+private_folder() { [[ -d $1 && ! -L $1 && -O $1 && $(stat -c %a -- "$1") == 700 ]]; }
+[[ $HOME == /* ]] || fail "Missing home folder."
+root="$HOME/.multistonks-native"
+if [[ $1 == --delete-profile ]]; then
+    [[ $# == 2 && -t 0 ]] && valid_profile "$2" || fail "Run --delete-profile NAME in a terminal."
+    home="$root/$2"
+    private_folder "$root" && private_folder "$home" &&
+        private_folder "$home/.config" && private_folder "$home/.config/STONKS_9800" &&
+        private_folder "$home/.config/STONKS_9800/mods" &&
+        [[ -f "$home/.config/STONKS_9800/mods/stonks_multiplayer.meow" ]] ||
+        fail "No matching MultiStonks profile found."
+    exec 9<"$home"
+    flock -n 9 || fail "Close the game before deleting this profile."
+    printf 'Permanently delete %s, including local saves, settings and player identity?\n' "$2"
+    read -r -p 'Type the profile name to confirm: ' answer
+    [[ $answer == "$2" ]] || { echo 'Cancelled.'; exit 0; }
+    [[ "$home" -ef /proc/self/fd/9 ]] && private_folder "$root" && private_folder "$home" ||
+        fail "Profile changed. Try again."
+    rm -r --one-file-system -- "$home"
+    echo 'Profile deleted.'
+    exit 0
 fi
 [[ -f "$package/libmultistonks.so" && -f "$package/stonks_multiplayer.meow" ]] ||
     fail "Extract the native Linux ZIP into one folder."
@@ -93,19 +119,22 @@ verify "$game" bb3d827c1e3f94147a4e2d192f9f9c1eada925000eb8f769eaa7556689bde30c
 verify "$folder/assets/game.unx" c7449ec8ffd1625eae4d7b41f0957e1da7196d19b63ccb13cf166f4f1ab18041
 
 profile=${MULTISTONKS_PROFILE-default}
-[[ $profile =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || fail "Use 1-64 letters, numbers, underscores or hyphens for the profile."
-[[ $HOME == /* ]] || fail "Missing home folder."
-root="$HOME/.multistonks-native"
+valid_profile "$profile" || fail "Use 1-64 letters, numbers, underscores or hyphens for the profile."
 home="$root/$profile"
 mods="$home/.config/STONKS_9800/mods"
+new_profile=false
+[[ -e $home ]] || new_profile=true
 for path in "$root" "$home" "$home/.config" "$home/.config/STONKS_9800" "$mods" \
             "$home/.steam" "$home/.steam/sdk64" "$home/.steam/runtime"; do
     if [[ ! -e $path ]]; then mkdir -- "$path" || fail "Cannot create a private MultiStonks folder."; fi
-    [[ -d $path && ! -L $path && -O $path && $(stat -c %a -- "$path") == 700 ]] ||
+    private_folder "$path" ||
         fail "MultiStonks requires private profile folders owned by you."
 done
 exec 9<"$home"
 flock -n 9 || fail "This multiplayer profile is already running."
+if [[ $new_profile == true ]]; then
+    (set -C; printf '%s\n' '[global]' 'vol_music="0.200000"' 'vol_sound="0.500000"' > "$home/.config/STONKS_9800/settings.ini")
+fi
 
 # Replace only the generated mod and its enablement in this dedicated profile.
 temp=$(mktemp -d "$mods/.install.XXXXXXXX")
