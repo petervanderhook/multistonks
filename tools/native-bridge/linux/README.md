@@ -1,6 +1,6 @@
 # Native Linux client for Steam
 
-Experimental guest for STONKS-9800 Linux build 27190177. Use a test character and a Windows host built from the same revision. Short sales, corporate actions, chart history and recovery are still in development.
+Use the native Steam client for STONKS-9800 Linux build 27190177 to join a Windows host running the same MultiStonks build. Hosting requires Windows. Short sales, corporate actions, chart history and recovery are still in development.
 
 ## Play on Mint
 
@@ -19,6 +19,10 @@ In **Mail → Contacts**, select a player and choose **Call**. Press and hold **
 Rejoin with the same profile to resume your character. If the save fails verification, try **Restore character** again. **Start over → Confirm retirement** permanently retires the old character and lets you choose new perks in an empty slot.
 
 The launcher uses `~/.multistonks-native/default` for multiplayer saves and private credentials. To use a different profile, run `MULTISTONKS_PROFILE=Alex bash MultiStonks.sh --launch`. Use separate profiles for different worlds at the same address. Launch normally from Steam for singleplayer.
+
+## Update on Linux
+
+Close the game, extract the new native Linux ZIP into a fresh folder and launch it with the same profile. Your saves stay in `~/.multistonks-native`. If you set Steam launch options, point them to the new script.
 
 ## Build
 

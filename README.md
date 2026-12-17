@@ -6,11 +6,11 @@ Multiplayer for STONKS-9800 0.11.0.5.
 
 [Compile the installer](tools/distribution/README.md#full-installer) or [download the ZIP](https://github.com/petervanderhook/multistonks/releases/download/friend-test-228/MultiStonks-228.zip) and extract it. Then run `Multistonks.exe`.
 
-## Linux x64 (native Steam preview)
+## Linux x64 (native Steam)
 
 [Download the Linux 228 ZIP](https://github.com/petervanderhook/multistonks/releases/download/linux-228/MultiStonks-Linux-228.zip) to join a Windows 228 host. Extract it, open a terminal in the extracted folder and run `bash MultiStonks.sh --launch` with Steam running.
 
-[Setup and build instructions](tools/native-bridge/linux/README.md)
+Native Linux updates are manual. [Setup, updates and build instructions](tools/native-bridge/linux/README.md)
 
 ## Linux (Steam Proton preview, build 227 only)
 
