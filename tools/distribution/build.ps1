@@ -59,7 +59,7 @@ if($Release){
         $start=[BitConverter]::ToInt32($bytes,$p+20)
         $size=[BitConverter]::ToInt32($bytes,$p+16)
         $block=$encoding.GetString($bytes,$start,$size)
-        $pattern=[regex]::Escape($root)+'(?=(?:vendor|build\\deps)\\[^\x00]{1,240}\.(?:hpp|cpp|h|c)\x00)'
+        $pattern=[regex]::Escape($root)+'(?=(?:vendor|build\\deps|client-character)\\[^\x00]{1,240}\.(?:hpp|cpp|inc|h|c)\x00)'
         $block=[regex]::Replace($block,$pattern,$neutral)
         if($block.Length -ne $size){throw 'Unexpected source path width'}
         $encoding.GetBytes($block).CopyTo($bytes,$start)

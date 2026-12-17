@@ -4,9 +4,15 @@ Multiplayer for STONKS-9800 0.11.0.5.
 
 ## Windows x64 (Steam and GOG)
 
-[Compile the installer](tools/distribution/README.md#full-installer) or [download the ZIP](https://github.com/petervanderhook/multistonks/releases/download/friend-test-227/MultiStonks-227.zip) and extract it. Then run `Multistonks.exe`.
+[Compile the installer](tools/distribution/README.md#full-installer) or [download the ZIP](https://github.com/petervanderhook/multistonks/releases/download/friend-test-228/MultiStonks-228.zip) and extract it. Then run `Multistonks.exe`.
 
-## Linux (Steam Proton preview)
+## Linux x64 (native Steam preview)
+
+[Download the Linux 228 ZIP](https://github.com/petervanderhook/multistonks/releases/download/linux-228/MultiStonks-Linux-228.zip) to join a Windows 228 host. Extract it, open a terminal in the extracted folder and run `bash MultiStonks.sh --launch` with Steam running.
+
+[Setup and build instructions](tools/native-bridge/linux/README.md)
+
+## Linux (Steam Proton preview, build 227 only)
 
 [Download the Proton 227.3 ZIP](https://github.com/petervanderhook/multistonks/releases/download/proton-227.3/MultiStonks-Proton-227.3.zip) to join a Windows host running build 227. This experimental client still needs a live Linux playtest.
 
@@ -26,12 +32,11 @@ Keep the extracted folder and use the same Steam entry for your saves. Clear Lau
 
 For automatic updates, select **Check for updates** in the installed launcher and enter your GitHub token. Once saved, the launcher checks for signed Proton updates at startup.
 
-## Build 227 checksums
+## Build 228 checksums
 
 | File | SHA-256 |
 | --- | --- |
-| `MultiStonks-227.zip` | `efbbf0a7df01cb6d5f5d212b2cff16b0df1c39acb9316398b2370bd75a5b13aa` |
-| `Multistonks.exe` (Windows) | `32d059e022d50ad4716cdb1f9d074c7199febe740d7ffb03e6bc18a5d9f7268a` |
-| `MultiStonks-227-dependencies.zip` | `3601bc2600b80dc29d420826643f6b110e243dcade8a6a0a0c512965c0b39bbc` |
-| `MultiStonks-Proton-227.3.zip` | `1778e8347066b941af1c7dc550160e1cc60425fad3751fd13fc4e227cb074dd2` |
-| `Multistonks.exe` (Proton) | `57816635db743946dc5aef624abb8a234a57612cb0b8b24a3cb2c93c712c2efe` |
+| `MultiStonks-228.zip` | `e532e807dbca2ca36e00befd32d04e922f872352c31af56e387d6919246b787a` |
+| `Multistonks.exe` (Windows) | `b3f88d48be5e82bd2d5afed4872248ad1059f53b56b447565864887ad252ef6c` |
+| `MultiStonks-228-dependencies.zip` | `3601bc2600b80dc29d420826643f6b110e243dcade8a6a0a0c512965c0b39bbc` |
+| `MultiStonks-Linux-228.zip` | `50cc15fce2f3dd892541cb622511480ad68d3dd187a343f720e7cf4fb9dfd72f` |
