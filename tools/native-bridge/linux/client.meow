@@ -16,7 +16,7 @@ linux_api = {
   history_take: external_define(linux_lib, "mp_history_take", dll_cdecl, ty_string, 0),
   stock_day: external_define(linux_lib, "mp_stock_day", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
   stock_inspect: external_define(linux_lib, "mp_stock_inspect", dll_cdecl, ty_real, 3, ty_real, ty_real, ty_real),
-  closure: undefined, checking_closure: false,
+  closure: undefined, checking_closure: false, previous_supply: undefined,
   day_expense: external_define(linux_lib, "mp_day_expense", dll_cdecl, ty_real, 7, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real, ty_real),
   before_day: undefined, settled: undefined, save_change: false,
   bar_step: external_define(linux_lib, "mp_bar_step", dll_cdecl, ty_string, 5, ty_real, ty_real, ty_real, ty_real, ty_real),
@@ -127,6 +127,7 @@ linux_clear_character = fun () {
   linux_api.exchange = noone
   linux_api.stock_busy = false
   linux_api.stock_revision = 0
+  linux_api.previous_supply = undefined
   linux_api.closure = undefined
   linux_api.checking_closure = false
   linux_api.stock_until = 0
@@ -742,8 +743,90 @@ linux_apply_closure = fun (control, day) {
   return true
 }
 
+-- The bridge has verified this player's next split receipt. Mirror the
+-- native private portfolio rules without buying/selling or changing cash.
+linux_apply_split = fun (data) {
+  let slot = data[0]
+  let before = data[2]
+  let after = data[3]
+  let day = data[4]
+  let factor = data[6]
+  let reverse = data[7] == 1
+  if (slot >= global.numberofcompany or multiplayer.company_generations[slot] != data[1]
+      or data[5] != linux_api.stock_revision + 1 or day > floor(linux_api.last_day)
+      or after > global.company_number_a[slot]) { return false }
+  let fields = ["company_ac","company_short","company_ac_average","company_ac_bought_number",
+      "company_pending_shares","company_pending_own","company_day_sold","company_kupleno",
+      "company_riznycya","company_fsa_floor","company_split_day"]
+  let values = []
+  let i = 0
+  while (i < array_length(fields)) {
+    let column = variable_global_get(fields[i])
+    if (!is_array(column) or slot >= array_length(column) or !journey_number(column[slot])) { return false }
+    array_push(values, column[slot])
+    i += 1
+  }
+  -- A native day may already have applied the exact same split.
+  if (floor(values[10]) != day or values[0] != after) {
+    if (values[0] != before or values[1] < 0 or values[2] < 0) { return false }
+    let scale = factor
+    if (reverse) { scale = 1 / factor }
+    values[0] = after
+    values[2] = values[2] * before / after
+    if (reverse) {
+      values[1] = ceil(values[1] / factor)
+      values[3] = ceil(values[3] / factor)
+      values[7] = sign(values[7]) * ceil(abs(values[7]) / factor)
+    } else {
+      values[1] = round(values[1] * factor)
+      values[3] *= factor
+      values[7] *= factor
+    }
+    i = 4
+    while (i < 10) {
+      if (i != 7) { values[i] = round(values[i] * scale) }
+      i += 1
+    }
+    values[10] = day
+    i = 0
+    while (i < array_length(fields)) {
+      if (!journey_number(values[i])) { return false }
+      i += 1
+    }
+    i = 0
+    while (i < array_length(fields)) {
+      let updated = variable_global_get(fields[i])
+      updated[slot] = values[i]
+      variable_global_set(fields[i], updated)
+      i += 1
+    }
+  }
+  linux_api.stock_revision = data[5]
+  linux_api.save_change = true
+  linux_api.orders = []
+  let panel = linux_api.exchange
+  if (instance_exists(panel)) {
+    let caches = ["ac_vchera","comp_ac_start","comp_ac_buy"]
+    i = 0
+    while (i < array_length(caches)) {
+      let cache = variable_instance_get(panel, caches[i])
+      if (is_array(cache) and slot < array_length(cache)) {
+        cache[slot] = after
+        if (i == 2) { cache[slot] = 0 }
+        variable_instance_set(panel, caches[i], cache)
+      }
+      i += 1
+    }
+    linux_stock_note("Split applied. Review orders.")
+  }
+  return true
+}
+
 linux_stock_receive = fun (event_name) {
   if (event_name == "StockWait") { return true }
+  if (event_name == "StockSplit") {
+    return linux_apply_split(json_parse(external_call(linux_api.data), undefined, true))
+  }
   if (event_name == "StockInspect") {
     let i = 0
     while (i < global.numberofcompany) {
@@ -1172,10 +1255,22 @@ linux_apply_market = fun (frame) {
   } else {
     variable_global_set("stonks_mp_guest_stock_ui_closed_reason", "")
   }
-  if (changed_day or linux_api.resume_stock) {
+  -- An issue-size change triggers a ledger check, never a guessed split.
+  let supply_changed = false
+  let prior = linux_api.previous_supply
+  if (is_array(prior)) {
+    i = 0
+    while (i < count and i < array_length(prior)) {
+      if (global.company_ac[i] > 0 and prior[i] != next[1][i]) { supply_changed = true }
+      i += 1
+    }
+  }
+  linux_api.previous_supply = next[1]
+  if (changed_day or linux_api.resume_stock or supply_changed) {
     -- The runner's midnight can include a fractional second.
-    let pending_stock = external_call(linux_api.stock_day, linux_api.stock_revision, floor(midnight),
-        real(linux_api.last_seq == 0 or linux_api.resume_stock))
+    let mode = real(linux_api.last_seq == 0 or linux_api.resume_stock)
+    if (mode == 0 and supply_changed) { mode = 3 }
+    let pending_stock = external_call(linux_api.stock_day, linux_api.stock_revision, floor(midnight), mode)
     if (pending_stock < 0) { return false }
     linux_api.stock_busy = pending_stock == 1
   }
@@ -1588,7 +1683,11 @@ linux_session_step = fun () {
       } else if (string_pos("Stock", event_name) == 1) {
         let handled = false
         do { handled = linux_stock_receive(event_name) } catch error { write_probe("Linux stock settlement interrupted") }
-        if (!handled) { linux_cancel("Stock settlement needs recovery. Rejoin with the same save.") return }
+        if (!handled) {
+          linux_cancel("Stock settlement needs recovery. Rejoin with the same save.")
+          if (linux_link_notice != "") { linux_link_notice = "Could not verify stock holdings." }
+          return
+        }
       } else if (event_name == "RetirementConfirmed" and linux_api.retiring) {
         multiplayer.session_note = "Preparing your new character..."
       } else if (event_name == "ReplacementPermit" and linux_api.retiring) {

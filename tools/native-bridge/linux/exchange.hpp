@@ -14,7 +14,7 @@ namespace stonks::linuxclient {
 // receipt or fences a request it never executed. Never submit Execute twice.
 class Exchange {
     using Time=std::chrono::steady_clock;
-    enum class Phase {Idle, Register, Status, Quote, Execute, Recover, Inspect, Closure};
+    enum class Phase {Idle, Register, Status, Quote, Execute, Recover, Inspect, Closure, Split};
     Phase phase=Phase::Idle;
     custody::Context context{};
     std::uint64_t incarnation=0,revision=0,day=0,request=0;
@@ -48,6 +48,10 @@ class Exchange {
         deadline=Time::now()+std::chrono::seconds(12);
     }
     std::string File() const { return prefix+std::to_string(revision); }
+    void RequestSplit(const clientcustody::Status& status) {
+        inspection=status;
+        Queue(Phase::Split,clientcustody::SplitRequest(incarnation,revision,status.revisions.playerRevision));
+    }
     bool Save(std::string_view raw) const {
         auto body=std::to_string(day)+" "+std::to_string(slot)+" "+std::to_string(held)+" "+
             std::to_string(net)+" "+std::string(raw);
@@ -66,6 +70,12 @@ class Exchange {
         Descriptor fd(openat(directory,File().c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK));
         if(fd.get()<0 && errno==ENOENT) {
             if(revision==status.revisions.playerRevision) return false;
+            // The host advances a shareholder's revision for a split even
+            // though no local order exists. Ask for the exact next receipt.
+            if(status.hasSplits && status.revisions.playerRevision>revision) {
+                RequestSplit(status);
+                return true;
+            }
             // An issuer can disappear while the player is offline. There is
             // no local order to replay in that case. A missing file by itself
             // never authorizes a revision advance.
@@ -111,6 +121,41 @@ class Exchange {
         for(const auto& p:inspection->positions)
             if(p.issuer==key && p.generation==gen) return p.quantity;
         return 0;
+    }
+    const char* Split(transport::Event& event) {
+        if(!inspection) return Finish("StockFault");
+        const auto through=inspection->revisions.playerRevision;
+        auto row=clientcustody::ReadSplit(event.actionJson,*inspection,revision);
+        if(!row) {
+            // hasSplits includes past actions too. A subsequent closure is
+            // proved independently against the complete portfolio below.
+            if(through==revision+1 && clientcustody::ReadError(event.actionJson)=="custody_split_missing") {
+                local={};
+                phase=Phase::Inspect;
+                return "StockInspect";
+            }
+            return Finish("StockFault");
+        }
+        const auto& r=row->receipt;
+        if(r.Swap() || r.playerRevision!=revision+1 ||
+           (r.playerRevision==through && Quantity(r.issuer,r.generation)!=r.after))
+            return Finish("StockFault");
+        unsigned index=0;
+        while(index<custody::MaxIssuers && Issuer(context.world,index,r.generation)!=r.issuer) ++index;
+        if(index==custody::MaxIssuers) return Finish("StockFault");
+        inspection.reset();
+        // Don't bring a future position into an earlier dividend settlement.
+        if(r.day>day) {
+            nextDay=r.day;
+            return Finish(ordering ? "StockChanged" : "StockReady");
+        }
+        event.actionJson="["+std::to_string(index)+","+std::to_string(r.generation)+","+
+            std::to_string(r.before)+","+std::to_string(r.after)+","+std::to_string(r.day)+","+
+            std::to_string(r.playerRevision)+","+std::to_string(r.factor)+","+(r.reverse?"1]":"0]");
+        revision=r.playerRevision;
+        ordering=false;
+        Queue(Phase::Status,clientcustody::StatusRequest(incarnation));
+        return "StockSplit";
     }
     const char* Closure(transport::Event& event) {
         const auto c=clientcustody::ReadCompanyClosure(event.actionJson,context,incarnation,issuer,generation);
@@ -192,10 +237,10 @@ public:
         Queue(Phase::Register,clientcustody::RegisterRequest(grant.configurationRevision,incarnation));
         return true;
     }
-    bool Advance(std::uint64_t date) {
+    bool Advance(std::uint64_t date,bool supplyChanged=false) {
         if(!initialized || Busy() || date<day) return false;
         day=date;
-        if(!nextDay || day<nextDay) return false;
+        if(nextDay ? day<nextDay : !supplyChanged) return false;
         nextDay=0;
         Queue(Phase::Status,clientcustody::StatusRequest(incarnation));
         return true;
@@ -244,13 +289,20 @@ public:
                 } catch(const std::runtime_error&) { return Finish("StockFault"); }
                 return Finish("StockReady");
             }
-            if(status->revisions.playerRevision!=revision) return Finish("StockChanged");
+            if(status->revisions.playerRevision!=revision) {
+                if(status->hasSplits) {
+                    RequestSplit(*status);
+                    return "StockWait";
+                }
+                return Finish("StockChanged");
+            }
             std::uint64_t actual=0;
             for(const auto& p:status->positions) if(p.issuer==issuer && p.generation==generation) actual=p.quantity;
             if(actual!=held || (side==custody::Side::Sell && quantity>held)) return Finish("StockChanged");
             Queue(Phase::Quote,clientcustody::QuoteRequest(issuer,side,quantity,incarnation,revision,status->revisions.marketRevision));
             return "StockWait";
         }
+        if(phase==Phase::Split) return Split(event);
         if(phase==Phase::Closure) return Closure(event);
         if(phase==Phase::Quote) {
             auto q=clientcustody::ReadQuote(raw,context);

@@ -13,7 +13,7 @@ fail() {
 
 script=$(realpath -e -- "$0")
 package=$(dirname -- "$script")
-version=228.1
+version=228.2
 [[ $package != *:* ]] || fail "Choose a MultiStonks folder without a colon."
 if (( $# == 0 )); then
     printf 'Steam Launch Options:\nbash %q %%command%%\n' "$script"
